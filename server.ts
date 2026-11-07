@@ -1,0 +1,2912 @@
+import express from 'express';
+import multer from 'multer';
+import { alignPhrasesToWhisper, WhisperWord } from './alignment';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { execFile, spawn } from 'child_process';
+import { promisify } from 'util';
+import dotenv from 'dotenv';
+import { GoogleGenAI, Type } from '@google/genai';
+import {
+  AsrProviderId,
+  CaptionsProject,
+  DEFAULT_RETRO_GRADING,
+  EmojiSuggestion,
+  JobRecord,
+  RenderStatusEvent,
+  Word,
+} from './src/types/studio';
+import {
+  clampNonOverlappingCaptions,
+  detectSilentGapsForEmojis,
+  generateHyperframesHtml,
+  generateSrtContent,
+  generateWindowsBatchScript,
+  normalizeUrduText,
+  segmentWordsToCaptions,
+  verifyHyperframesComposition,
+} from './src/utils/urduSegmenter';
+import { createInitialSampleJobs, REFERENCE_PUNJABI_WORDS } from './src/utils/samplePresets';
+
+const envPath = process.env.UCS_ENV_PATH || path.resolve(process.env.UCS_USER_DATA_DIR || process.cwd(), '.env');
+dotenv.config({ path: envPath });
+// Keep the project-local .env workflow working when the desktop app has no user config yet.
+if (process.env.UCS_USER_DATA_DIR && !process.env.GEMINI_API_KEY) {
+  dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+}
+const envGeminiApiKey = process.env.GEMINI_API_KEY?.trim() || '';
+
+const execFileAsync = promisify(execFile);
+const app = express();
+app.use(express.json({ limit: '50mb' }));
+
+const STORAGE_BASE = process.env.UCS_USER_DATA_DIR || process.cwd();
+const DATA_ROOT = path.resolve(STORAGE_BASE, 'data', 'jobs');
+const UPLOAD_ROOT = path.resolve(STORAGE_BASE, 'data', 'uploads');
+const FONT_ROOT = path.resolve(STORAGE_BASE, 'data', 'fonts');
+const BUNDLED_FONT_ROOT = path.resolve(process.env.UCS_APP_ROOT || process.cwd(), 'public', 'fonts');
+const DEFAULT_URDU_FONT = 'NotoNastaliqUrdu.ttf';
+const APP_SETTINGS_PATH = path.resolve(STORAGE_BASE, 'data', 'app-settings.json');
+fs.mkdirSync(DATA_ROOT, { recursive: true });
+fs.mkdirSync(UPLOAD_ROOT, { recursive: true });
+fs.mkdirSync(FONT_ROOT, { recursive: true });
+try {
+  const bundledFont = path.join(BUNDLED_FONT_ROOT, DEFAULT_URDU_FONT);
+  const runtimeFont = path.join(FONT_ROOT, DEFAULT_URDU_FONT);
+  if (fs.existsSync(bundledFont) && !fs.existsSync(runtimeFont)) {
+    fs.copyFileSync(bundledFont, runtimeFont);
+  }
+} catch {}
+
+type AppSettings = { tourSeen: boolean; geminiApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string };
+const defaultAppSettings: AppSettings = { tourSeen: process.env.UCS_TOUR_DEFAULT_SEEN === '1' };
+let appSettings: AppSettings = { ...defaultAppSettings };
+try {
+  if (fs.existsSync(APP_SETTINGS_PATH)) {
+    appSettings = { ...defaultAppSettings, ...JSON.parse(fs.readFileSync(APP_SETTINGS_PATH, 'utf8')) };
+  }
+} catch {
+  appSettings = { ...defaultAppSettings };
+}
+
+const whisperVenvDir = path.resolve(STORAGE_BASE, 'runtime', 'whisper-venv');
+const bundledWhisperPython = process.platform === 'win32'
+  ? path.join(whisperVenvDir, 'Scripts', 'python.exe')
+  : path.join(whisperVenvDir, 'bin', 'python');
+if (appSettings.whisperPythonPath && fs.existsSync(appSettings.whisperPythonPath)) {
+  process.env.PYTHON_CMD = appSettings.whisperPythonPath;
+} else if (fs.existsSync(bundledWhisperPython)) {
+  process.env.PYTHON_CMD = bundledWhisperPython;
+}
+
+type SetupInstallState = {
+  active: boolean;
+  stage: string;
+  message: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  model?: string;
+  error?: string;
+};
+let setupInstallState: SetupInstallState = {
+  active: false,
+  stage: 'idle',
+  message: '',
+  downloadedBytes: 0,
+  totalBytes: 0,
+};
+let setupChild: ReturnType<typeof spawn> | null = null;
+let setupPauseRequested = false;
+
+function stopSetupChild(): void {
+  try {
+    setupChild?.kill();
+  } catch {}
+}
+process.once('exit', stopSetupChild);
+process.once('SIGINT', () => {
+  stopSetupChild();
+  process.exit(0);
+});
+process.once('SIGTERM', () => {
+  stopSetupChild();
+  process.exit(0);
+});
+
+const whisperHubCacheDir = path.resolve(
+  process.env.HF_HOME || path.join(process.env.USERPROFILE || process.env.HOME || STORAGE_BASE, '.cache', 'huggingface'),
+  'hub'
+);
+const WHISPER_MODELS: Record<string, { title: string; bytes: number }> = {
+  tiny: { title: 'Tiny (fastest, lower accuracy)', bytes: 76 * 1024 * 1024 },
+  small: { title: 'Small (recommended)', bytes: 466 * 1024 * 1024 },
+  medium: { title: 'Medium (good accuracy, slower)', bytes: 1.5 * 1024 * 1024 * 1024 },
+  'large-v3-turbo': { title: 'Large v3 Turbo (best offline accuracy)', bytes: Math.round(1.55 * 1024 * 1024 * 1024) },
+};
+// faster-whisper downloads most models from Systran; a few aliases live in other repositories.
+const WHISPER_REPO_OVERRIDES: Record<string, string> = {
+  'large-v3-turbo': 'mobiuslabsgmbh/faster-whisper-large-v3-turbo',
+};
+function whisperRepoName(modelName: string): string {
+  const safe = modelName.replace(/[^a-zA-Z0-9._/-]/g, '').replace(/^\/+|\/+$/g, '');
+  return WHISPER_REPO_OVERRIDES[safe] ?? (safe.includes('/') ? safe : `Systran/faster-whisper-${safe}`);
+}
+const whisperSetupPauseFile = path.join(STORAGE_BASE, '.whisper-download.pause');
+const whisperModelSetupScript = path.resolve(
+  process.env.UCS_APP_ROOT || process.cwd(),
+  'scripts',
+  'whisper_model_setup.py'
+);
+function selectedWhisperModel(): string {
+  const candidate = appSettings.whisperModel || process.env.WHISPER_MODEL || 'small';
+  return Object.hasOwn(WHISPER_MODELS, candidate) ? candidate : 'small';
+}
+
+function directorySizeBytes(dir: string): number {
+  if (!fs.existsSync(dir)) return 0;
+  let total = 0;
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const entryPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) total += directorySizeBytes(entryPath);
+      else if (entry.isFile() || entry.isSymbolicLink()) total += fs.statSync(entryPath).size;
+    }
+  } catch {}
+  return total;
+}
+
+function blobProgressBytes(dir: string): number {
+  try {
+    // A resumable download may briefly have an old and a new partial of the same
+    // blob on disk. Count only the largest partial per blob so progress does not jump.
+    let total = 0;
+    const partials = new Map<string, number>();
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+      let size = 0;
+      try {
+        size = fs.statSync(path.join(dir, entry.name)).size;
+      } catch {
+        continue;
+      }
+      if (entry.name.endsWith('.incomplete')) {
+        const hash = entry.name.split('.', 1)[0];
+        partials.set(hash, Math.max(partials.get(hash) ?? 0, size));
+      } else {
+        total += size;
+      }
+    }
+    for (const size of partials.values()) total += size;
+    return total;
+  } catch {
+    return 0;
+  }
+}
+
+function cachedWhisperModelBytes(modelName = selectedWhisperModel()): number {
+  const modelCacheDir = path.join(whisperHubCacheDir, `models--${whisperRepoName(modelName).replace('/', '--')}`);
+  const blobsBytes = blobProgressBytes(path.join(modelCacheDir, 'blobs'));
+  const snapshotBytes = directorySizeBytes(path.join(modelCacheDir, 'snapshots'));
+  // Without symlink support Hugging Face keeps the finished files in the snapshot
+  // folder. Use the larger side so hard links or copies are never counted twice.
+  return Math.max(blobsBytes, snapshotBytes) || directorySizeBytes(modelCacheDir);
+}
+
+/** Clears a stale install result after a successful model switch so old errors stop showing. */
+function resetSetupInstallState(modelName = selectedWhisperModel()): void {
+  setupInstallState = {
+    active: false,
+    stage: 'idle',
+    message: '',
+    downloadedBytes: cachedWhisperModelBytes(modelName),
+    totalBytes: WHISPER_MODELS[modelName]?.bytes ?? 0,
+    model: modelName,
+  };
+}
+
+function isWhisperModelCached(modelName = selectedWhisperModel()): boolean {
+  const safeModelName = modelName.replace(/[^a-zA-Z0-9._/-]/g, '').replace(/^\/+|\/+$/g, '');
+  if (!safeModelName) return false;
+  const repoName = whisperRepoName(safeModelName);
+  const snapshotRoot = path.join(whisperHubCacheDir, `models--${repoName.replace('/', '--')}`, 'snapshots');
+  try {
+    for (const snapshot of fs.readdirSync(snapshotRoot)) {
+      const modelFile = path.join(snapshotRoot, snapshot, 'model.bin');
+      if (fs.existsSync(modelFile) && fs.statSync(modelFile).size > 1024 * 1024) return true;
+    }
+  } catch {}
+  return false;
+}
+
+async function probePython(candidate: { command: string; args: string[] }): Promise<{ path: string; version: string; fasterWhisper: boolean } | null> {
+  try {
+    const { stdout: versionOut, stderr: versionErr } = await execFileAsync(
+      candidate.command,
+      [...candidate.args, '--version'],
+      { timeout: 5000, windowsHide: true }
+    );
+    const version = `${versionOut || versionErr}`.trim().split(/\r?\n/)[0];
+    const { stdout: executable } = await execFileAsync(
+      candidate.command,
+      [...candidate.args, '-c', 'import sys; print(sys.executable)'],
+      { timeout: 5000, windowsHide: true }
+    );
+    let fasterWhisper = false;
+    try {
+      await execFileAsync(candidate.command, [...candidate.args, '-c', 'import faster_whisper'], {
+        timeout: 8000,
+        windowsHide: true,
+      });
+      fasterWhisper = true;
+    } catch {}
+    return { path: executable.trim().split(/\r?\n/)[0], version, fasterWhisper };
+  } catch {
+    return null;
+  }
+}
+
+type PythonCandidate = { command: string; args: string[] };
+
+function pythonCandidates(): PythonCandidate[] {
+  const candidates: PythonCandidate[] = [];
+  const seen = new Set<string>();
+  const add = (candidate: PythonCandidate) => {
+    const key = `${candidate.command}\0${candidate.args.join('\0')}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      candidates.push(candidate);
+    }
+  };
+
+  const configured = process.env.PYTHON_CMD || appSettings.whisperPythonPath;
+  if (configured) add({ command: configured, args: [] });
+  if (fs.existsSync(bundledWhisperPython)) add({ command: bundledWhisperPython, args: [] });
+  if (process.platform === 'win32') {
+    add({ command: 'py', args: ['-3'] });
+    add({ command: 'python', args: [] });
+    add({ command: 'python3', args: [] });
+  } else {
+    add({ command: 'python3', args: [] });
+    add({ command: 'python', args: [] });
+  }
+  return candidates;
+}
+
+let whisperPythonCache: { candidate: PythonCandidate | null; checkedAt: number } | null = null;
+const WHISPER_PYTHON_CACHE_MS = 15_000;
+
+/** Finds a Python executable that can actually import faster-whisper, wherever it is installed. */
+async function resolveWhisperPython(): Promise<PythonCandidate | null> {
+  if (whisperPythonCache && Date.now() - whisperPythonCache.checkedAt < WHISPER_PYTHON_CACHE_MS) {
+    return whisperPythonCache.candidate;
+  }
+  let found: PythonCandidate | null = null;
+  for (const candidate of pythonCandidates()) {
+    const probed = await probePython(candidate);
+    if (probed?.fasterWhisper) {
+      found = candidate;
+      break;
+    }
+  }
+  whisperPythonCache = { candidate: found, checkedAt: Date.now() };
+  return found;
+}
+
+function clearWhisperPythonCache(): void {
+  whisperPythonCache = null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// MMS forced aligner: gives Gemini's (accurate) text exact per-word timings, replacing Whisper
+// for timing. Lives in its own Python environment so it never disturbs the Whisper install.
+// ---------------------------------------------------------------------------------------------
+const ALIGNER_MODEL_BYTES = Math.round(1.27 * 1024 * 1024 * 1024); // model.safetensors only
+const ALIGNER_PACKAGES_BYTES = 450 * 1024 * 1024; // CPU PyTorch + transformers, approximate
+const alignerRuntimeDir = path.resolve(STORAGE_BASE, 'runtime');
+const alignerVenvDir = path.join(alignerRuntimeDir, 'aligner-venv');
+const alignerPython = process.platform === 'win32'
+  ? path.join(alignerVenvDir, 'Scripts', 'python.exe')
+  : path.join(alignerVenvDir, 'bin', 'python');
+const alignerHfHome = path.join(alignerRuntimeDir, 'aligner-hf');
+const alignerReadyMarker = path.join(alignerRuntimeDir, 'aligner-ready.txt');
+const alignerScript = path.resolve(process.env.UCS_APP_ROOT || process.cwd(), 'scripts', 'mms_align.py');
+const alignerSetupScript = path.resolve(process.env.UCS_APP_ROOT || process.cwd(), 'scripts', 'mms_align_setup.py');
+
+type AlignerInstallState = {
+  active: boolean;
+  stage: 'idle' | 'preparing' | 'torch' | 'packages' | 'model' | 'complete' | 'error';
+  message: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  error?: string;
+};
+let alignerInstallState: AlignerInstallState = {
+  active: false,
+  stage: 'idle',
+  message: '',
+  downloadedBytes: 0,
+  totalBytes: ALIGNER_PACKAGES_BYTES + ALIGNER_MODEL_BYTES,
+};
+let alignerChild: ReturnType<typeof spawn> | null = null;
+
+function isAlignerReady(): boolean {
+  if (process.env.ASR_MMS === 'off') return false;
+  return fs.existsSync(alignerPython) && fs.existsSync(alignerReadyMarker) && fs.existsSync(alignerScript);
+}
+
+/** A manually downloaded copy of the model (model.safetensors + the small .json files) takes priority over downloading. */
+function localAlignerModelDir(): string | null {
+  const roots = [STORAGE_BASE, process.env.UCS_APP_ROOT || process.cwd()];
+  for (const root of roots) {
+    const dir = path.join(root, 'models', 'mms-aligner');
+    if (fs.existsSync(path.join(dir, 'model.safetensors')) && fs.existsSync(path.join(dir, 'config.json'))) return dir;
+  }
+  return null;
+}
+
+function alignerEnv(): NodeJS.ProcessEnv {
+  const localModel = localAlignerModelDir();
+  return {
+    ...process.env,
+    ...(localModel ? { UCS_ALIGNER_MODEL: localModel } : {}),
+    HF_HOME: alignerHfHome,
+    HF_HUB_DISABLE_SYMLINKS_WARNING: '1',
+    HF_HUB_DISABLE_XET: '1', // plain HTTP downloads resume reliably; Xet can hang on some Windows setups
+    TOKENIZERS_PARALLELISM: 'false',
+    PYTHONIOENCODING: 'utf-8',
+  };
+}
+
+type MmsPhraseResult = { ok: boolean; score: number; words: { text: string; start: number; end: number }[] };
+
+/**
+ * Runs scripts/mms_align.py: finds when every word of the given phrases is spoken.
+ * Returns one result per phrase (same order), or null when the aligner is unavailable or fails.
+ */
+async function runMmsAlign(
+  audioPath: string,
+  phrases: RawPhrase[],
+  language: string,
+  durationSec: number,
+  onStatus?: (message: string, progress: number) => void,
+  signal?: AbortSignal
+): Promise<MmsPhraseResult[] | null> {
+  if (!isAlignerReady() || !fs.existsSync(audioPath) || phrases.length === 0) return null;
+  const dir = path.dirname(audioPath);
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const wavPath = path.join(dir, `mms-input-${stamp}.wav`);
+  const phrasesPath = path.join(dir, `mms-phrases-${stamp}.json`);
+  const outPath = path.join(dir, `mms-words-${stamp}.json`);
+  try {
+    await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', ['-y', '-i', audioPath, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wavPath], { windowsHide: true });
+    fs.writeFileSync(phrasesPath, JSON.stringify(phrases.map((p) => ({ start: p.start, end: p.end, text: p.text }))), 'utf8');
+    onStatus?.('Matching every word to the audio for exact timing…', 86);
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(alignerPython, [alignerScript, wavPath, phrasesPath, outPath, language], {
+        windowsHide: true,
+        env: alignerEnv(),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stderr = '';
+      // CPU alignment takes roughly a second or two per second of audio at worst; allow generous headroom.
+      const timeoutMs = Math.max(120_000, Math.min(30 * 60_000, durationSec * 6_000));
+      const timeout = setTimeout(() => killProcessTree(child), timeoutMs);
+      const onAbort = () => killProcessTree(child);
+      if (signal) {
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const finish = () => {
+        clearTimeout(timeout);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      child.stdout.on('data', (chunk: Buffer) => {
+        const percent = chunk.toString().match(/PROGRESS:(\d{1,3})/g)?.pop()?.match(/(\d{1,3})/);
+        if (percent) onStatus?.(`Matching every word to the audio… ${Math.min(100, Number(percent[1]))}%`, 86 + Math.round(Math.min(100, Number(percent[1])) * 0.1));
+      });
+      child.stderr.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000); });
+      child.once('error', (err) => { finish(); reject(err); });
+      child.once('close', (code) => {
+        finish();
+        if (code === 0) resolve();
+        else reject(new Error(stderr.trim().split(/[\r\n]+/).slice(-3).join(' ') || `The aligner exited with code ${code}.`));
+      });
+    });
+    const parsed = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    return Array.isArray(parsed) && parsed.length === phrases.length ? parsed : null;
+  } catch (err: any) {
+    console.warn('MMS timing unavailable:', String(err?.message || err).split('\n')[0]);
+    return null;
+  } finally {
+    for (const p of [wavPath, phrasesPath, outPath]) {
+      try {
+        fs.rmSync(p, { force: true });
+      } catch {}
+    }
+  }
+}
+
+/** Tidies aligner output: letter-level peaks are short, so stretch words to the next one and remove overlaps. */
+function refineAlignedWords(words: Word[], durationSec: number): Word[] {
+  const out = words.map((w) => ({ ...w }));
+  for (let i = 0; i < out.length; i++) {
+    const next = out[i + 1];
+    let start = Math.max(0, out[i].start - 0.04); // a letter's peak sits slightly after the word begins
+    if (i > 0) start = Math.max(start, out[i - 1].end);
+    let end = Math.max(out[i].end + 0.06, start + 0.12);
+    if (next) {
+      const gap = next.start - end;
+      end = gap <= 0.35 ? next.start : Math.min(end + 0.12, next.start);
+    }
+    out[i].start = Number(clampTime(start, durationSec).toFixed(2));
+    out[i].end = Number(clampTime(Math.max(end, start + 0.1), durationSec).toFixed(2));
+  }
+  return out;
+}
+
+function killProcessTree(child: ReturnType<typeof spawn> | null | undefined): void {
+  if (!child || child.killed) return;
+  try {
+    if (process.platform === 'win32' && child.pid) {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    } else {
+      child.kill('SIGKILL');
+    }
+  } catch {}
+}
+
+async function getSystemSetupStatus() {
+  const candidates = process.env.PYTHON_CMD
+    ? [{ command: process.env.PYTHON_CMD, args: [] }]
+    : process.platform === 'win32'
+      ? [{ command: 'py', args: ['-3'] }, { command: 'python', args: [] }]
+      : [{ command: 'python3', args: [] }, { command: 'python', args: [] }];
+  let python: Awaited<ReturnType<typeof probePython>> = null;
+  for (const candidate of candidates) {
+    python = await probePython(candidate);
+    if (python) break;
+  }
+  if (python && fs.existsSync(bundledWhisperPython)) {
+    const venv = await probePython({ command: bundledWhisperPython, args: [] });
+    if (venv) python = venv;
+  }
+
+  let ffmpeg: { installed: boolean; version?: string } = { installed: false };
+  try {
+    const { stdout, stderr } = await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', ['-version'], {
+      timeout: 5000,
+      windowsHide: true,
+    });
+    ffmpeg = { installed: true, version: `${stdout || stderr}`.trim().split(/\r?\n/)[0] };
+  } catch {}
+
+  const modelName = selectedWhisperModel();
+  const modelInfo = WHISPER_MODELS[modelName];
+  const cachedModelBytes = cachedWhisperModelBytes(modelName);
+  const installModelName = setupInstallState.model;
+  if (
+    setupInstallState.active &&
+    (setupInstallState.stage === 'model' || setupInstallState.stage === 'paused') &&
+    installModelName &&
+    Object.hasOwn(WHISPER_MODELS, installModelName)
+  ) {
+    // Keep the active download panel in step with the bytes on disk. The stall
+    // watcher only refreshes every 10 seconds, which made progress look frozen.
+    const installTotal = WHISPER_MODELS[installModelName].bytes;
+    setupInstallState.downloadedBytes = Math.min(cachedWhisperModelBytes(installModelName), installTotal);
+    setupInstallState.totalBytes = installTotal;
+  }
+  let freeDiskBytes: number | undefined;
+  try { freeDiskBytes = Number(fs.statfsSync(STORAGE_BASE).bavail) * Number(fs.statfsSync(STORAGE_BASE).bsize); } catch {}
+  return {
+    geminiApiKeyConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    python: python ? { installed: true, path: python.path, version: python.version } : { installed: false },
+    fasterWhisper: { installed: Boolean(python?.fasterWhisper), isolated: python?.path === bundledWhisperPython },
+    ffmpeg,
+    whisperModel: {
+      name: `Whisper ${modelName} (multilingual)`,
+      model: modelName,
+      options: Object.entries(WHISPER_MODELS).map(([id, info]) => {
+        const downloadedBytes = Math.min(cachedWhisperModelBytes(id), info.bytes);
+        return {
+          id,
+          label: info.title,
+          totalBytes: info.bytes,
+          downloadedBytes,
+          cached: isWhisperModelCached(id),
+        };
+      }),
+      cached: isWhisperModelCached(modelName),
+      downloadedBytes: Math.min(cachedModelBytes, modelInfo.bytes),
+      totalBytes: modelInfo.bytes,
+      estimated: true,
+    },
+    freeDiskBytes,
+    install: setupInstallState,
+    aligner: {
+      ready: isAlignerReady(),
+      title: 'Exact word timing (MMS aligner)',
+      totalBytes: ALIGNER_PACKAGES_BYTES + ALIGNER_MODEL_BYTES,
+      downloadedBytes: isAlignerReady() ? ALIGNER_PACKAGES_BYTES + ALIGNER_MODEL_BYTES : alignerInstallState.downloadedBytes,
+      install: alignerInstallState,
+    },
+  };
+}
+
+function getSafeStorage(): any | null {
+  const storage = (globalThis as any).ucsSafeStorage;
+  return storage && typeof storage.isEncryptionAvailable === 'function' ? storage : null;
+}
+
+function secureStorageAvailable(): boolean {
+  try {
+    return !!getSafeStorage()?.isEncryptionAvailable();
+  } catch {
+    return false;
+  }
+}
+
+if (appSettings.geminiApiKeyEncrypted && secureStorageAvailable()) {
+  try {
+    const storage = getSafeStorage();
+    process.env.GEMINI_API_KEY = storage.decryptString(
+      Buffer.from(appSettings.geminiApiKeyEncrypted, 'base64')
+    );
+  } catch (err: any) {
+    console.warn('Could not decrypt the saved Gemini API key:', String(err?.message || err));
+  }
+}
+
+function publicAppSettings() {
+  return {
+    tourSeen: appSettings.tourSeen,
+    geminiApiKeyConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    canSecurelyStoreApiKey: secureStorageAvailable(),
+  };
+}
+
+function persistAppSettings(): void {
+  fs.mkdirSync(path.dirname(APP_SETTINGS_PATH), { recursive: true });
+  const tempPath = `${APP_SETTINGS_PATH}.tmp`;
+  fs.writeFileSync(tempPath, JSON.stringify(appSettings, null, 2), 'utf8');
+  fs.renameSync(tempPath, APP_SETTINGS_PATH);
+}
+
+app.use('/media', express.static(UPLOAD_ROOT));
+app.use('/fonts', express.static(FONT_ROOT));
+
+const fontUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, FONT_ROOT),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase();
+      const base = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_');
+      cb(null, `${base}${ext}`);
+    },
+  }),
+  limits: { fileSize: 40 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (['.ttf', '.otf', '.woff', '.woff2'].includes(ext)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only .ttf, .otf, .woff, and .woff2 fonts are supported'));
+    }
+  },
+});
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, UPLOAD_ROOT),
+    filename: (_req, file, cb) => {
+      const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
+      cb(null, `${Date.now()}_${safeName}`);
+    },
+  }),
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const allowedExtensions = new Set([
+      '.mp4', '.mov', '.webm', '.mkv', '.m4v', '.avi',
+      '.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac',
+    ]);
+    const looksLikeMedia =
+      allowedExtensions.has(ext) ||
+      file.mimetype.startsWith('video/') ||
+      file.mimetype.startsWith('audio/');
+    if (looksLikeMedia) {
+      cb(null, true);
+    } else {
+      const error = new Error('Please upload a video or audio file (MP4, MOV, WebM, MP3, WAV, and similar).') as Error & { statusCode?: number };
+      error.statusCode = 400;
+      cb(error);
+    }
+  },
+  limits: { fileSize: 250 * 1024 * 1024 },
+});
+
+function getGenAIClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error(`Gemini API key is missing. Add GEMINI_API_KEY=your_key to ${envPath}, then restart Urdu Caption Studio.`);
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function cleanErrorMessage(err: any): string {
+  const raw = err?.message || String(err || 'Unknown error');
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed?.error?.message) return parsed.error.message;
+  } catch {}
+  return raw;
+}
+
+function getFileSha256(filePath: string): string | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    // Hash in fixed-size chunks so a large video never has to fit in memory at once.
+    const hash = crypto.createHash('sha256');
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      let bytesRead = 0;
+      while ((bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+        hash.update(buffer.subarray(0, bytesRead));
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    return hash.digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+const jobsMap = new Map<string, JobRecord>();
+const transcriptHashCache = new Map<string, Word[]>();
+const sseClients = new Map<string, Set<express.Response>>();
+const renderingJobs = new Set<string>();
+
+function sanitizeJobOutputs(job: JobRecord): void {
+  if (!job.outputs) return;
+  const jobDir = path.join(DATA_ROOT, job.id);
+  const outputFiles: Record<keyof NonNullable<JobRecord['outputs']>, string[]> = {
+    mp4: ['out', 'final.mp4'],
+    mov: ['out', 'overlay.mov'],
+    webm: ['out', 'overlay.webm'],
+    srt: ['captions.srt'],
+  };
+  for (const key of Object.keys(outputFiles) as (keyof typeof outputFiles)[]) {
+    if (!fs.existsSync(path.join(jobDir, ...outputFiles[key]))) delete job.outputs[key];
+  }
+}
+
+function persistJobFiles(job: JobRecord): void {
+  const jobDir = path.join(DATA_ROOT, job.id);
+  const outDir = path.join(jobDir, 'out');
+  const fontsDir = path.join(jobDir, 'fonts');
+  const overlayDir = path.join(jobDir, 'overlay');
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(fontsDir, { recursive: true });
+  fs.mkdirSync(overlayDir, { recursive: true });
+
+  // Make each job folder self-contained for the Hyperframes CLI. Uploaded videos live in
+  // UPLOAD_ROOT; the generated index.html and render-windows.cmd both expect input.mp4 here.
+  const sourceVideoName = path.basename(job.project.video?.file || '');
+  const sourceVideoPath = sourceVideoName ? path.join(UPLOAD_ROOT, sourceVideoName) : '';
+  const bundledVideoPath = path.join(jobDir, 'input.mp4');
+  if (sourceVideoPath && fs.existsSync(sourceVideoPath)) {
+    try {
+      const sourceSize = fs.statSync(sourceVideoPath).size;
+      const bundledSize = fs.existsSync(bundledVideoPath) ? fs.statSync(bundledVideoPath).size : -1;
+      if (sourceSize !== bundledSize) fs.copyFileSync(sourceVideoPath, bundledVideoPath);
+    } catch {}
+  }
+
+  fs.writeFileSync(path.join(jobDir, 'job.meta.json'), JSON.stringify(job, null, 2), 'utf-8');
+  fs.writeFileSync(path.join(jobDir, 'captions.json'), JSON.stringify(job.project, null, 2), 'utf-8');
+  fs.writeFileSync(path.join(jobDir, 'transcript.json'), JSON.stringify(job.project.words, null, 2), 'utf-8');
+  fs.writeFileSync(path.join(jobDir, 'index.html'), generateHyperframesHtml(job.project, 'composite'), 'utf-8');
+  // Keep the overlay composition in its own folder: Hyperframes treats every root-level
+  // HTML file with data-composition-id as a second entry point and fails the check.
+  fs.writeFileSync(path.join(overlayDir, 'index.html'), generateHyperframesHtml(job.project, 'overlay', '../'), 'utf-8');
+  try {
+    fs.rmSync(path.join(jobDir, 'index.overlay.html'), { force: true });
+  } catch {}
+  fs.writeFileSync(path.join(jobDir, 'captions.srt'), generateSrtContent(job.project.captions), 'utf-8');
+  fs.writeFileSync(path.join(jobDir, 'render-windows.cmd'), generateWindowsBatchScript(job.id, job.project), 'utf-8');
+
+  const defaultFontSource = path.join(FONT_ROOT, DEFAULT_URDU_FONT);
+  const bundledDefaultFont = path.join(BUNDLED_FONT_ROOT, DEFAULT_URDU_FONT);
+  const defaultFontDest = path.join(fontsDir, DEFAULT_URDU_FONT);
+  if (!fs.existsSync(defaultFontDest)) {
+    try {
+      if (fs.existsSync(defaultFontSource)) fs.copyFileSync(defaultFontSource, defaultFontDest);
+      else if (fs.existsSync(bundledDefaultFont)) fs.copyFileSync(bundledDefaultFont, defaultFontDest);
+    } catch {}
+  }
+
+  if (job.project.style?.customFontName) {
+    const srcFont = path.join(FONT_ROOT, job.project.style.customFontName);
+    const destFont = path.join(fontsDir, job.project.style.customFontName);
+    if (fs.existsSync(srcFont) && !fs.existsSync(destFont)) {
+      try {
+        fs.copyFileSync(srcFont, destFont);
+      } catch {}
+    }
+  }
+}
+
+function loadExistingJobsFromDisk(): void {
+  for (const sampleJob of createInitialSampleJobs()) {
+    jobsMap.set(sampleJob.id, sampleJob);
+    persistJobFiles(sampleJob);
+  }
+
+  try {
+    const entries = fs.readdirSync(DATA_ROOT, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const jobId = entry.name;
+      if (jobsMap.has(jobId)) continue;
+
+      const metaPath = path.join(DATA_ROOT, jobId, 'job.meta.json');
+      const captionsPath = path.join(DATA_ROOT, jobId, 'captions.json');
+
+      let loadedJob: JobRecord | null = null;
+      if (fs.existsSync(metaPath)) {
+        try {
+          loadedJob = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as JobRecord;
+        } catch {}
+      }
+
+      if (!loadedJob && fs.existsSync(captionsPath)) {
+        try {
+          const project = JSON.parse(fs.readFileSync(captionsPath, 'utf-8')) as CaptionsProject;
+          const cleanTitle = (project.video?.file || jobId).replace(/^\d+_/, '');
+          loadedJob = {
+            id: jobId,
+            title: cleanTitle,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            status: project.captions?.length > 0 ? 'completed' : 'idle',
+            progress: project.captions?.length > 0 ? 100 : 0,
+            statusMessage:
+              project.captions?.length > 0
+                ? `Loaded ${project.captions.length} Urdu captions`
+                : 'Ready to transcribe',
+            asrProvider: 'gemini-free',
+            windowsShortPath: `C:\\ucs\\jobs\\${jobId}`,
+            project,
+            checkResult: verifyHyperframesComposition(project),
+          };
+        } catch {}
+      }
+
+      if (loadedJob) {
+        sanitizeJobOutputs(loadedJob);
+        if (!loadedJob.sampleType && loadedJob.project?.video && !loadedJob.project.video.nativeWidth) {
+          loadedJob.project.video.nativeWidth = 1280;
+          loadedJob.project.video.nativeHeight = 720;
+          loadedJob.project.video.width = 1280;
+          loadedJob.project.video.height = 720;
+          loadedJob.project.video.aspect = 'original';
+          loadedJob.project.video.fitMode = 'contain';
+          loadedJob.project.video.blurPadding = true;
+          loadedJob.project.video.zoom = 1;
+          loadedJob.project.video.panX = 0;
+          loadedJob.project.video.panY = 0;
+          persistJobFiles(loadedJob);
+        }
+        jobsMap.set(loadedJob.id, loadedJob);
+        // Index any non-empty word transcript by the video file's SHA-256 hash
+        if (loadedJob.project?.words?.length > 0 && loadedJob.project?.video?.file) {
+          const mediaPath = path.join(UPLOAD_ROOT, loadedJob.project.video.file);
+          const hash = getFileSha256(mediaPath);
+          if (hash && !containsDevanagari(loadedJob.project.words.map((word) => word.text).join(' '))) {
+            transcriptHashCache.set(hash, loadedJob.project.words);
+          }
+        }
+      }
+    }
+
+    // Backfill any identical uploaded files (e.g. duplicate Sample.mp4 uploads) that had empty captions due to 503
+    for (const job of jobsMap.values()) {
+      if (job.project.captions.length === 0 && job.project.video?.file) {
+        const mediaPath = path.join(UPLOAD_ROOT, job.project.video.file);
+        const hash = getFileSha256(mediaPath);
+        const cachedWords = hash ? transcriptHashCache.get(hash) : undefined;
+        if (cachedWords && cachedWords.length > 0 && !containsDevanagari(cachedWords.map((word) => word.text).join(' '))) {
+          job.project.words = cachedWords;
+          job.project.captions = segmentWordsToCaptions(cachedWords, job.project.video.duration);
+          job.project.emojiSegments = detectSilentGapsForEmojis(
+            job.project.captions,
+            job.project.video.duration,
+            job.project.style.emojis
+          );
+          job.checkResult = verifyHyperframesComposition(job.project);
+          job.status = 'completed';
+          job.progress = 100;
+          job.statusMessage = `Created ${job.project.captions.length} Urdu captions (${cachedWords.length} words)`;
+          persistJobFiles(job);
+        }
+      }
+    }
+  } catch {}
+}
+
+export function clearDesktopSessionData(): void {
+  const sampleIds = new Set(createInitialSampleJobs().map((job) => job.id));
+  try {
+    for (const entry of fs.readdirSync(DATA_ROOT, { withFileTypes: true })) {
+      if (entry.isDirectory() && !sampleIds.has(entry.name)) {
+        fs.rmSync(path.join(DATA_ROOT, entry.name), { recursive: true, force: true });
+      }
+    }
+    for (const entry of fs.readdirSync(UPLOAD_ROOT, { withFileTypes: true })) {
+      fs.rmSync(path.join(UPLOAD_ROOT, entry.name), { recursive: true, force: true });
+    }
+  } catch (err: any) {
+    console.warn('Could not clear the previous desktop session:', String(err?.message || err));
+  }
+  for (const [id, job] of jobsMap) {
+    if (!job.sampleType) jobsMap.delete(id);
+  }
+  transcriptHashCache.clear();
+}
+
+if (process.env.UCS_SESSION_ONLY === '1') clearDesktopSessionData();
+loadExistingJobsFromDisk();
+
+function broadcastJobEvent(event: RenderStatusEvent): void {
+  const clients = sseClients.get(event.jobId);
+  if (!clients) return;
+  const payload = `data: ${JSON.stringify(event)}\n\n`;
+  for (const res of clients) {
+    res.write(payload);
+  }
+}
+
+function clampTime(t: number, durationSec: number): number {
+  return Math.min(durationSec, Math.max(0, t));
+}
+
+interface RawPhrase {
+  start: number;
+  end: number;
+  text: string;
+}
+
+function containsDevanagari(text: string): boolean {
+  return /[\u0900-\u097F]/u.test(text);
+}
+
+/** Parses "start|end|urdu text" lines into phrases (no sample-text fallback, unlike parseWordsOutput). */
+function parsePipePhrases(rawText: string, durationSec: number): RawPhrase[] {
+  const out: RawPhrase[] = [];
+  const lines = rawText
+    .replace(/^```[a-z]*\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => /^\d+(\.\d+)?\s*\|\s*\d+(\.\d+)?\s*\|/.test(l));
+  for (const line of lines) {
+    const [startStr, endStr, ...rest] = line.split('|');
+    const start = Math.max(0, parseFloat(startStr) || 0);
+    const end = Math.min(durationSec, Math.max(start + 0.3, parseFloat(endStr) || start + 1.5));
+    const text = normalizeUrduText(rest.join('|'));
+    if (text.split(/\s+/).filter(Boolean).length > 0) out.push({ start, end, text });
+  }
+  return out;
+}
+
+/** Spreads a phrase's words evenly across its time range (used when Whisper timing is not available). */
+function spreadPhraseWords(phrase: RawPhrase, durationSec: number): Word[] {
+  const tokens = normalizeUrduText(phrase.text).split(/\s+/).filter(Boolean);
+  const segEnd = Math.min(durationSec, phrase.end);
+  const step = (segEnd - phrase.start) / Math.max(1, tokens.length);
+  return tokens.map((tok, idx) => {
+    const wStart = phrase.start + idx * step;
+    return {
+      text: tok,
+      start: Number(wStart.toFixed(2)),
+      end: Number((wStart + Math.max(0.15, step * 0.92)).toFixed(2)),
+      confidence: 0.88,
+    };
+  });
+}
+
+/**
+ * Asks local Whisper (scripts/whisper_words.py) when each word is spoken. Only the times are used.
+ * Returns null when Python / faster-whisper is not installed or anything goes wrong.
+ */
+async function runWhisperWords(
+  audioPath: string,
+  language = 'ur',
+  onStatus?: (message: string, progress: number) => void,
+  pythonOverride?: PythonCandidate,
+  signal?: AbortSignal
+): Promise<(WhisperWord & { text?: string })[] | null> {
+  if (process.env.ASR_WHISPER === 'off') return null;
+  const appRoot = process.env.UCS_APP_ROOT || process.cwd();
+  const script = path.resolve(appRoot, 'scripts', 'whisper_words.py');
+  if (!fs.existsSync(script)) {
+    if (onStatus) throw new Error('The local Whisper helper is missing from this installation. Reinstall the app update and try again.');
+    console.warn(`Whisper timing unavailable: helper script not found at ${script}`);
+    return null;
+  }
+  if (!fs.existsSync(audioPath)) return null;
+  const python = pythonOverride ?? (await resolveWhisperPython());
+  if (!python) {
+    if (onStatus) {
+      throw new Error('Python with faster-whisper was not found. Open More → System setup and install Whisper first.');
+    }
+    console.warn('Whisper timing unavailable: Python with faster-whisper was not found.');
+    return null;
+  }
+  const dir = path.dirname(audioPath);
+  const wavPath = audioPath.toLowerCase().endsWith('.wav') ? audioPath : path.join(dir, 'whisper-input.wav');
+  const outPath = path.join(dir, 'whisper-words.json');
+  try {
+    if (wavPath !== audioPath) {
+      await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', ['-y', '-i', audioPath, '-vn', '-ac', '1', '-ar', '16000', wavPath]);
+    }
+    onStatus?.('Loading the local Whisper model. The first run can take a few minutes.', 58);
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(python.command, [...python.args, script, wavPath, outPath, selectedWhisperModel(), language], {
+        windowsHide: true,
+        env: process.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stderr = '';
+      const timeout = setTimeout(() => killProcessTree(child), Math.max(60_000, Number(process.env.WHISPER_TIMEOUT_MS) || 20 * 60_000));
+      const onAbort = () => killProcessTree(child);
+      if (signal) {
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const finish = () => {
+        clearTimeout(timeout);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      child.stdout.on('data', (chunk: Buffer) => {
+        const message = chunk.toString().trim();
+        if (message.includes('Transcribing audio')) onStatus?.('Whisper model loaded. Recognizing speech and word timings on this computer…', 68);
+        if (message.includes('retrying without the filter')) onStatus?.('Checking again without voice filtering so sung or quiet vocals are not missed…', 75);
+        const percent = message.match(/PROGRESS:(\d{1,3})/);
+        if (percent) {
+          const fraction = Math.min(100, Number(percent[1])) / 100;
+          onStatus?.(`Recognizing speech locally… ${Math.round(fraction * 100)}% of the audio processed.`, 68 + Math.round(fraction * 14));
+        }
+      });
+      child.stderr.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000); });
+      child.once('error', (err) => { finish(); reject(err); });
+      child.once('close', (code) => {
+        finish();
+        if (code === 0) resolve();
+        else reject(new Error(stderr.trim().split(/[\r\n]+/).slice(-3).join(' ') || (code === null ? 'Whisper took too long and was stopped.' : `Whisper exited with code ${code}.`)));
+      });
+    });
+    const parsed = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    onStatus?.('Whisper finished listening. Building caption lines from its word timings.', 82);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch (err: any) {
+    console.warn('Whisper timing unavailable:', String(err?.message || err).split('\n')[0]);
+    if (onStatus) {
+      const detail = String(err?.message || '').split(/[\r\n]+/).filter(Boolean).slice(-1)[0];
+      throw new Error(detail ? `Whisper could not process this audio: ${detail}` : 'Whisper could not process this audio. Check the model installation and try again.');
+    }
+    return null;
+  } finally {
+    for (const p of [outPath, wavPath !== audioPath ? wavPath : '']) {
+      if (p) {
+        try {
+          fs.rmSync(p, { force: true });
+        } catch {}
+      }
+    }
+  }
+}
+
+/**
+ * Parses compact pipe-delimited lines ("start|end|urdu phrase") OR JSON arrays OR plain Urdu text into Word[]
+ */
+function parseWordsOutput(rawText: string, durationSec: number): Word[] {
+  const cleaned = rawText
+    .replace(/^```[a-z]*\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  // 1. Check for compact pipe format: start|end|urdu text
+  const pipeLines = cleaned
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => /^\d+(\.\d+)?\s*\|\s*\d+(\.\d+)?\s*\|/.test(l));
+
+  if (pipeLines.length > 0) {
+    const extractedWords: Word[] = [];
+    for (const line of pipeLines) {
+      const [startStr, endStr, ...rest] = line.split('|');
+      const segStart = Math.max(0, parseFloat(startStr) || 0);
+      const segEnd = Math.min(durationSec, Math.max(segStart + 0.3, parseFloat(endStr) || segStart + 1.5));
+      const phrase = normalizeUrduText(rest.join('|'));
+      const tokens = phrase.split(/\s+/).filter(Boolean);
+      if (tokens.length === 0) continue;
+
+      const step = (segEnd - segStart) / tokens.length;
+      tokens.forEach((tok, idx) => {
+        const wStart = segStart + idx * step;
+        const wEnd = wStart + Math.max(0.15, step * 0.92);
+        extractedWords.push({
+          text: tok,
+          start: Number(wStart.toFixed(2)),
+          end: Number(wEnd.toFixed(2)),
+          confidence: 0.88,
+        });
+      });
+    }
+    if (extractedWords.length > 0) return extractedWords;
+  }
+
+  // 2. Check for JSON array
+  const jsonMatch = cleaned.match(/\[[\s\S]*\]/);
+  if (jsonMatch) {
+    try {
+      const arr = JSON.parse(jsonMatch[0]);
+      if (Array.isArray(arr) && arr.length > 0) {
+        const mapped = arr
+          .map((w: any) => ({
+            text: normalizeUrduText(String(w.text || w.word || '')),
+            start: Number(Number(w.start ?? 0).toFixed(2)),
+            end: Number(Number(w.end ?? 0.5).toFixed(2)),
+            confidence: Number(Number(w.confidence ?? 0.92).toFixed(2)),
+          }))
+          .filter((w) => w.text.length > 0);
+        if (mapped.length > 0) return mapped;
+      }
+    } catch {}
+  }
+
+  // 3. Plain Urdu text fallback
+  const tokens = normalizeUrduText(cleaned)
+    .split(/\s+/)
+    .filter((tok) => tok.length > 0 && !/^[a-zA-Z0-9_:[\]{}",.|]+$/.test(tok));
+
+  if (tokens.length > 0) {
+    const startOffset = 0.6;
+    const usableDur = Math.max(2.0, durationSec - 1.2);
+    const step = usableDur / tokens.length;
+
+    return tokens.map((tok, i) => ({
+      text: tok,
+      start: Number((startOffset + i * step).toFixed(2)),
+      end: Number((startOffset + (i + 0.9) * step).toFixed(2)),
+      confidence: 0.9,
+    }));
+  }
+
+  return [];
+}
+
+const DEFAULT_GEMINI_MODELS = [
+  ...(process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : []),
+  // Google retires models for new keys (2.5 is already gone for some), so list newest first and
+  // keep the older ones only as last resorts for keys that can still use them.
+  'gemini-3.5-flash',
+  'gemini-flash-latest',
+  'gemini-3.5-flash-lite',
+  'gemini-3.7-flash',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+];
+
+/**
+ * Resilient multi-model caller with exponential backoff across all available free Gemini models
+ */
+async function generateWithFallback(
+  models: string[],
+  buildParams: (modelName: string) => any
+): Promise<string> {
+  const ai = getGenAIClient();
+  let lastError: any = null;
+
+  for (const modelName of models) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const params = buildParams(modelName);
+        const resp = await ai.models.generateContent(params);
+        if (resp.text && resp.text.trim().length > 0) {
+          return resp.text.trim();
+        }
+      } catch (err: any) {
+        lastError = err;
+        const msg = cleanErrorMessage(err).toLowerCase();
+        // If daily quota or model unavailability is hit, retry is pointless—advance to next model immediately
+        const isExhaustedOrNotFound =
+          msg.includes('quota') ||
+          msg.includes('per day limit') ||
+          msg.includes('limit: 20') ||
+          msg.includes('not found') ||
+          msg.includes('no longer available');
+        if (
+          !isExhaustedOrNotFound &&
+          (msg.includes('high demand') ||
+            msg.includes('overloaded') ||
+            msg.includes('503') ||
+            msg.includes('429') ||
+            msg.includes('unavailable'))
+        ) {
+          await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+          continue;
+        }
+        break;
+      }
+    }
+  }
+
+  throw lastError || new Error('Transcription service temporarily busy');
+}
+
+interface AsrProvider {
+  id: AsrProviderId;
+  transcribe(
+    audioOrVideoPath: string | undefined,
+    opts: {
+      language: 'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru';
+      durationSec: number;
+      promptHint?: string;
+      originalVideoPath?: string;
+      leadingSilenceSec?: number;
+      onProgress?: (doneParts: number, totalParts: number) => void;
+      onStatus?: (message: string, progress: number) => void;
+    }
+  ): Promise<Word[]>;
+}
+
+const geminiFreeAsrProvider: AsrProvider = {
+  id: 'gemini-free',
+  async transcribe(audioOrVideoPath, opts) {
+    // 1. Check SHA-256 content cache first so re-transcribing or re-uploading the same clip is instant & never hits 503
+    const hashTarget = opts.originalVideoPath || audioOrVideoPath;
+    const fileHash = hashTarget ? getFileSha256(hashTarget) : null;
+    const alignedCacheKey = fileHash ? `${fileHash}:aligned-v1` : null;
+    const phraseCacheKey = fileHash ? `${fileHash}:gemini-v1` : null;
+    const alignerReady = isAlignerReady();
+    const mmsCacheKey = fileHash ? `${fileHash}:aligned-mms-v1` : null;
+    if (alignerReady && mmsCacheKey && transcriptHashCache.has(mmsCacheKey)) {
+      const mmsCached = transcriptHashCache.get(mmsCacheKey)!;
+      if (!containsDevanagari(mmsCached.map((word) => word.text).join(' '))) return mmsCached;
+      transcriptHashCache.delete(mmsCacheKey);
+    }
+    // The MMS aligner replaces Whisper as the timing source whenever it is installed.
+    const whisperModelReady = !alignerReady && (process.env.ASR_WHISPER === 'on' ||
+      (fs.existsSync(bundledWhisperPython) && isWhisperModelCached()));
+    if (process.env.ASR_WHISPER !== 'off' && whisperModelReady && alignedCacheKey && transcriptHashCache.has(alignedCacheKey)) {
+      const alignedCached = transcriptHashCache.get(alignedCacheKey)!;
+      if (!containsDevanagari(alignedCached.map((word) => word.text).join(' '))) return alignedCached;
+      transcriptHashCache.delete(alignedCacheKey);
+    }
+    // Older cache entries hold words timed without the aligner; skip them so installing the
+    // aligner actually improves a clip that was transcribed before (the MMS key is checked above).
+    for (const key of alignerReady ? [] : [phraseCacheKey, fileHash]) {
+      if (!key) continue;
+      const cached = transcriptHashCache.get(key);
+      if (!cached) continue;
+      if (containsDevanagari(cached.map((word) => word.text).join(' '))) {
+        transcriptHashCache.delete(key);
+        continue;
+      }
+      return cached;
+    }
+
+    const candidateModels = DEFAULT_GEMINI_MODELS;
+
+    const transcribeChunk = async (
+      chunkPath: string | undefined,
+      chunkDurationSec: number
+    ): Promise<string> => {
+      let mediaPart: { inlineData: { mimeType: string; data: string } } | null = null;
+
+      if (chunkPath && fs.existsSync(chunkPath)) {
+        const stat = fs.statSync(chunkPath);
+        if (stat.size <= 19 * 1024 * 1024) {
+          const ext = path.extname(chunkPath).toLowerCase();
+          const mimeType =
+            ext === '.mp3'
+              ? 'audio/mp3'
+              : ext === '.wav'
+              ? 'audio/wav'
+              : ext === '.ogg'
+              ? 'audio/ogg'
+              : ext === '.webm'
+              ? 'video/webm'
+              : 'video/mp4';
+          mediaPart = {
+            inlineData: { mimeType, data: fs.readFileSync(chunkPath).toString('base64') },
+          };
+        }
+      }
+
+      // Use ultra-compact pipe format ("start|end|urdu line") so response is 5x smaller & faster and avoids 503 timeouts
+      const compactPrompt = `Listen to this spoken or sung Urdu / Punjabi audio clip (${chunkDurationSec.toFixed(1)}s total) and transcribe every phrase with its start and end timestamp in seconds, measured from the very beginning of THIS clip.
+Rules:
+1. Write strictly in Perso-Arabic Urdu (Nastaliq) script. Preserve Punjabi words (تسی، ایڈی، اودے، ویکھ، گئیاں، ملنگ) in Urdu script.
+2. Listen for any quiet or silent lead-in. Do not place the first caption at 0 unless a voice is already audible at 0. Start each timestamp when the words are actually heard, not when the clip begins. Never exceed ${chunkDurationSec.toFixed(1)}s.
+3. Keep each phrase short (about 2-6 words) and make its timestamps match when it is actually heard.
+4. Output ONLY one line per phrase in this exact format:
+start_seconds|end_seconds|Urdu phrase text
+5. If nothing is spoken or sung in this clip, output nothing.
+Example:
+0.6|2.1|تسی شعر سنایا نا۔
+2.4|4.2|ایڈی وی او سونی نہیں`;
+
+      const transcribed = await generateWithFallback(candidateModels, (modelName) => {
+        const parts: any[] = [];
+        if (mediaPart) parts.push(mediaPart);
+        parts.push({ text: compactPrompt });
+        return { model: modelName, contents: { parts } };
+      });
+
+      if (!containsDevanagari(transcribed)) return transcribed;
+
+      // Some models ignore the requested Urdu script and return Hindi/Devanagari.
+      // Repair only the script while preserving the recognized words and timestamps.
+      console.warn('Transcription returned Devanagari; requesting a script-only Urdu conversion.');
+      const scriptRepairPrompt = `Convert the caption text below from Devanagari to Perso-Arabic Urdu/Punjabi script for an Urdu captioning app.
+Do not translate, summarize, add, remove, or rephrase any words. Keep the same language and pronunciation, including Punjabi dialect words. Preserve every timestamp and the exact start|end|text line format. Return only the corrected lines.
+
+${transcribed}`;
+      const repaired = await generateWithFallback(candidateModels, (modelName) => ({
+        model: modelName,
+        contents: scriptRepairPrompt,
+      }));
+      const sourceLines = transcribed.split('\n').map((line) => line.trim()).filter((line) => /^\d+(\.\d+)?\s*\|\s*\d+(\.\d+)?\s*\|/.test(line));
+      const repairedLines = repaired.split('\n').map((line) => line.trim()).filter((line) => /^\d+(\.\d+)?\s*\|\s*\d+(\.\d+)?\s*\|/.test(line));
+      if (sourceLines.length === 0 || sourceLines.length !== repairedLines.length) {
+        throw new Error('The transcription model could not convert the captions to Urdu script. Please retry transcription.');
+      }
+      const scriptCorrected = repairedLines.map((line, index) => {
+        const [start, end] = sourceLines[index].split('|');
+        const [, , ...caption] = line.split('|');
+        return `${start.trim()}|${end.trim()}|${caption.join('|').trim()}`;
+      }).join('\n');
+      if (containsDevanagari(scriptCorrected)) {
+        throw new Error('The transcription model returned Hindi script instead of Urdu. Please retry or choose another transcription provider.');
+      }
+      return scriptCorrected;
+    };
+
+    // Whisper is optional. Skip it unless this app has the Python runtime and the selected
+    // model already cached; never make a user wait for a surprise model download mid-transcription.
+    // The time budget grows with clip length (it used to be a flat 12s, which most clips exceeded,
+    // so Whisper silently fell back to Gemini's rough times).
+    const whisperTimeout = Number(process.env.WHISPER_TIMEOUT_MS) > 0
+      ? Math.max(1_000, Number(process.env.WHISPER_TIMEOUT_MS))
+      : Math.min(120_000, Math.max(12_000, Math.round(opts.durationSec * 1_500)));
+    const whisperController = new AbortController();
+    let whisperTimer: ReturnType<typeof setTimeout> | undefined;
+    const whisperPromise: Promise<WhisperWord[] | null> =
+      audioOrVideoPath && process.env.ASR_WHISPER !== 'off' && whisperModelReady
+        ? Promise.race([
+            runWhisperWords(audioOrVideoPath, 'ur', undefined, undefined, whisperController.signal),
+            new Promise<null>((resolve) => {
+              whisperTimer = setTimeout(() => {
+                whisperController.abort();
+                resolve(null);
+              }, whisperTimeout);
+            }),
+          ]).finally(() => {
+            if (whisperTimer) clearTimeout(whisperTimer);
+            whisperController.abort();
+          })
+        : Promise.resolve(null);
+
+    // Split the audio into short chunks so timestamps stay accurate and the whole clip is covered
+    const CHUNK_SEC = 30;
+    const canChunk =
+      !!audioOrVideoPath && fs.existsSync(audioOrVideoPath) && opts.durationSec > CHUNK_SEC * 1.2;
+    const phrases: RawPhrase[] = [];
+    let fallbackWords: Word[] | null = null;
+    let complete = true;
+
+    if (canChunk) {
+      const chunkDir = path.dirname(audioOrVideoPath!);
+      let lastError: any = null;
+      let succeeded = 0;
+      const chunkCount = Math.ceil(opts.durationSec / CHUNK_SEC);
+      const chunkPhrases: RawPhrase[][] = Array.from({ length: chunkCount }, () => []);
+      const failedChunks = new Set<number>();
+
+      const processChunk = async (i: number) => {
+        failedChunks.add(i);
+        const offset = i * CHUNK_SEC;
+        const chunkDur = Math.min(CHUNK_SEC, opts.durationSec - offset);
+        if (chunkDur < 0.5) {
+          failedChunks.delete(i);
+          return;
+        }
+        const chunkPath = path.join(chunkDir, `chunk-${i}.mp3`);
+        try {
+          await execFileAsync('ffmpeg', [
+            '-y',
+            '-ss',
+            String(offset),
+            '-t',
+            String(chunkDur),
+            '-i',
+            audioOrVideoPath!,
+            '-vn',
+            '-ac',
+            '1',
+            '-ar',
+            '16000',
+            '-b:a',
+            '32k',
+            chunkPath,
+          ]);
+          const text = await transcribeChunk(chunkPath, chunkDur);
+          succeeded++;
+          failedChunks.delete(i);
+          chunkPhrases[i] = parsePipePhrases(text, chunkDur).map((p) => ({
+            ...p,
+            start: Number((p.start + offset).toFixed(2)),
+            end: Number((p.end + offset).toFixed(2)),
+          }));
+        } catch (err) {
+          lastError = err;
+        } finally {
+          try {
+            fs.unlinkSync(chunkPath);
+          } catch {}
+          opts.onProgress?.(chunkCount - failedChunks.size, chunkCount);
+        }
+      };
+
+      // Transcribe a few chunks at a time (kept low to stay inside free-tier rate limits)
+      const CONCURRENCY = 2;
+      let nextChunk = 0;
+      await Promise.all(
+        Array.from({ length: Math.min(CONCURRENCY, chunkCount) }, async () => {
+          while (nextChunk < chunkCount) {
+            const i = nextChunk++;
+            await processChunk(i);
+          }
+        })
+      );
+      // Retry any chunk that failed (usually a rate limit), one at a time with a pause
+      for (let attempt = 0; attempt < 2 && failedChunks.size > 0; attempt++) {
+        for (const i of [...failedChunks]) {
+          await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+          await processChunk(i);
+        }
+      }
+      if (failedChunks.size > 0) {
+        complete = false;
+        console.warn(`Transcription: ${failedChunks.size} chunk(s) failed after retries: ${[...failedChunks].join(', ')}`);
+      }
+      for (const part of chunkPhrases) phrases.push(...part);
+      if (succeeded === 0) throw lastError || new Error('Transcription service temporarily busy');
+    } else {
+      const text = await transcribeChunk(audioOrVideoPath, opts.durationSec);
+      const parsed = parsePipePhrases(text, opts.durationSec);
+      if (parsed.length > 0) phrases.push(...parsed);
+      else fallbackWords = parseWordsOutput(text, opts.durationSec);
+    }
+    phrases.sort((a, b) => a.start - b.start);
+
+    // Some models treat the first voice as t=0 even when the clip starts with silence.
+    // FFmpeg detects a true silent lead-in during extraction; use it to correct that global offset.
+    if (opts.leadingSilenceSec && opts.leadingSilenceSec >= 0.4 && phrases.length > 0) {
+      const firstStart = phrases[0].start;
+      if (firstStart < opts.leadingSilenceSec - 0.25) {
+        const offset = opts.leadingSilenceSec - firstStart;
+        phrases.forEach((phrase) => {
+          phrase.start = Number(Math.min(opts.durationSec, phrase.start + offset).toFixed(2));
+          phrase.end = Number(Math.min(opts.durationSec, Math.max(phrase.start + 0.3, phrase.end + offset)).toFixed(2));
+        });
+        console.log(`Transcription: corrected ${offset.toFixed(2)}s of leading silence.`);
+      }
+    }
+
+    // Keep Gemini phrase timestamps unshifted by default; any fixed offset can create drift across a clip.
+    // Set ASR_TIMING_OFFSET_SEC explicitly only when a measured source-specific offset exists.
+    const envOffset = Number(process.env.ASR_TIMING_OFFSET_SEC);
+    const timingOffset = Number.isFinite(envOffset) && process.env.ASR_TIMING_OFFSET_SEC ? envOffset : 0;
+    const shiftWord = (w: Word): Word => ({
+      ...w,
+      start: Number(clampTime(w.start + timingOffset, opts.durationSec).toFixed(2)),
+      end: Number(clampTime(w.end + timingOffset, opts.durationSec).toFixed(2)),
+    });
+
+    let aligned: Word[];
+    let whisperUsable = true;
+    let mmsPlaced = 0;
+    if (fallbackWords) {
+      aligned = fallbackWords.map(shiftWord);
+    } else {
+      opts.onStatus?.('Finding exact word timing...', 86);
+      // Preferred timing source: the MMS forced aligner times Gemini's own words directly.
+      const mmsResults = alignerReady && audioOrVideoPath && phrases.length > 0
+        ? await runMmsAlign(audioOrVideoPath, phrases, opts.language, opts.durationSec, opts.onStatus)
+        : null;
+      const whisperWords = await whisperPromise;
+      whisperUsable = !!whisperWords && whisperWords.length > 0;
+      const result = whisperUsable
+        ? alignPhrasesToWhisper(
+            phrases.map((p) => ({
+              start: p.start,
+              end: p.end,
+              tokens: normalizeUrduText(p.text).split(/\s+/).filter(Boolean),
+            })),
+            whisperWords!
+          )
+        : null;
+      aligned = [];
+      let matchedCount = 0;
+      phrases.forEach((p, i) => {
+        const mms = mmsResults?.[i];
+        if (mms?.ok && mms.words.length > 0) {
+          mmsPlaced++;
+          aligned.push(
+            ...refineAlignedWords(
+              mms.words.map((w) => ({
+                text: w.text,
+                start: Number(clampTime(w.start, opts.durationSec).toFixed(2)),
+                end: Number(clampTime(w.end, opts.durationSec).toFixed(2)),
+                confidence: Math.min(0.99, Math.max(0.6, 0.6 + mms.score * 0.4)),
+              })),
+              opts.durationSec
+            )
+          );
+        } else if (result?.matched[i]) {
+          matchedCount++;
+          for (const w of result.words[i]) {
+            aligned.push({
+              text: w.text,
+              start: Number(clampTime(w.start, opts.durationSec).toFixed(2)),
+              end: Number(clampTime(w.end, opts.durationSec).toFixed(2)),
+              confidence: 0.95,
+            });
+          }
+        } else {
+          aligned.push(...spreadPhraseWords(p, opts.durationSec).map(shiftWord));
+        }
+      });
+      aligned.sort((a, b) => a.start - b.start);
+      console.log(
+        alignerReady
+          ? `MMS timing: ${mmsResults ? `placed ${mmsPlaced} of ${phrases.length} phrases` : 'failed, used Gemini times'}`
+          : `Whisper timing: ${whisperUsable ? `placed ${matchedCount} of ${phrases.length} phrases` : 'not available, used Gemini times'}`
+      );
+    }
+
+    // Keep complete Gemini results and Whisper-refined results in separate keys for instant retries.
+    if (fileHash && aligned.length > 0 && complete) {
+      transcriptHashCache.set(phraseCacheKey!, aligned);
+      transcriptHashCache.set(fileHash, aligned);
+      if (whisperUsable) transcriptHashCache.set(alignedCacheKey!, aligned);
+      if (mmsPlaced > 0 && mmsCacheKey) transcriptHashCache.set(mmsCacheKey, aligned);
+    }
+    return aligned;
+  },
+};
+
+const localWhisperAsrProvider: AsrProvider = {
+  id: 'local-whisper',
+  async transcribe(audioPath, opts) {
+    if (!audioPath || !fs.existsSync(audioPath)) throw new Error('The audio file is missing. Please upload the video again.');
+    if (setupInstallState.active) {
+      throw new Error('System setup is still downloading a speech model. Wait for it to finish, then try again.');
+    }
+    const python = await resolveWhisperPython();
+    if (!python) {
+      throw new Error(
+        'Free offline captions are not installed yet. Open More → System setup and install Whisper first (Python with faster-whisper was not found).'
+      );
+    }
+    const modelName = selectedWhisperModel();
+    if (!isWhisperModelCached(modelName)) {
+      throw new Error(
+        `The ${modelName} speech model is not downloaded yet. Open More → System setup → Offline captions and download it, or switch to a model marked Downloaded.`
+      );
+    }
+    const hashTarget = opts.originalVideoPath || audioPath;
+    const cacheKey = hashTarget ? `${getFileSha256(hashTarget)}:whisper-${modelName}-${opts.language}` : null;
+    if (cacheKey) {
+      const cached = transcriptHashCache.get(cacheKey);
+      if (cached?.length) return cached;
+    }
+    const language = opts.language === 'pa-Arab' ? 'ur' : opts.language === 'pa-Guru' ? 'pa' : opts.language;
+    const rawWords = await runWhisperWords(audioPath, language, opts.onStatus, python);
+    if (!rawWords?.length) throw new Error('Whisper could not recognize any words after checking with and without voice filtering. Confirm the selected language and try a clip with clearer vocals.');
+    const words: Word[] = rawWords.flatMap((word) => {
+      const text = normalizeUrduText(String(word.text || '').trim());
+      const start = Number(word.s);
+      const end = Number(word.e);
+      return text && Number.isFinite(start) && Number.isFinite(end) && end > start
+        ? [{ text, start: Math.max(0, start), end: Math.min(opts.durationSec, end), confidence: 0.9 }]
+        : [];
+    });
+    if (words.length === 0) throw new Error('Whisper recognized speech but returned no usable word timings. Please try again.');
+    if ((opts.language === 'ur' || opts.language === 'pa-Arab') && containsDevanagari(words.map((word) => word.text).join(' '))) {
+      throw new Error('Whisper detected Hindi script for this clip. Choose Hindi or Auto in the language menu, or select Punjabi Shahmukhi if the speaker is using Punjabi.');
+    }
+    if (cacheKey) transcriptHashCache.set(cacheKey, words);
+    return words;
+  },
+};
+
+function getAsrProvider(id: AsrProviderId): AsrProvider {
+  return id === 'local-whisper' ? localWhisperAsrProvider : geminiFreeAsrProvider;
+}
+
+// ============================================================================
+// API Routes
+// ============================================================================
+
+app.get('/api/app-settings', (_req, res) => {
+  res.json(publicAppSettings());
+});
+
+app.put('/api/app-settings', (req, res) => {
+  if (typeof req.body?.tourSeen === 'boolean') appSettings.tourSeen = req.body.tourSeen;
+  try {
+    persistAppSettings();
+    res.json(publicAppSettings());
+  } catch (err: any) {
+    res.status(500).json({ error: cleanErrorMessage(err) });
+  }
+});
+
+app.put('/api/app-settings/gemini-api-key', (req, res) => {
+  const apiKey = String(req.body?.apiKey || '').trim();
+  if (!apiKey) {
+    res.status(400).json({ error: 'Paste your Gemini API key first.' });
+    return;
+  }
+  if (!secureStorageAvailable()) {
+    res.status(503).json({ error: 'Encrypted key storage is unavailable in this app session.' });
+    return;
+  }
+  try {
+    const storage = getSafeStorage();
+    appSettings.geminiApiKeyEncrypted = storage.encryptString(apiKey).toString('base64');
+    process.env.GEMINI_API_KEY = apiKey;
+    persistAppSettings();
+    res.json(publicAppSettings());
+  } catch (err: any) {
+    res.status(500).json({ error: cleanErrorMessage(err) });
+  }
+});
+
+app.delete('/api/app-settings/gemini-api-key', (_req, res) => {
+  delete appSettings.geminiApiKeyEncrypted;
+  if (envGeminiApiKey) process.env.GEMINI_API_KEY = envGeminiApiKey;
+  else delete process.env.GEMINI_API_KEY;
+  try {
+    persistAppSettings();
+    res.json(publicAppSettings());
+  } catch (err: any) {
+    res.status(500).json({ error: cleanErrorMessage(err) });
+  }
+});
+
+app.get('/api/system/setup', async (_req, res) => {
+  try {
+    res.json(await getSystemSetupStatus());
+  } catch (err: any) {
+    res.status(500).json({ error: cleanErrorMessage(err) });
+  }
+});
+
+function runSetupChild(command: string, args: string[], stage: string, modelName = selectedWhisperModel()): Promise<void> {
+  return new Promise((resolve, reject) => {
+    setupInstallState.stage = stage;
+    setupInstallState.message = stage === 'installing' ? 'Installing faster-whisper and its Python packages…' : `Downloading the Whisper ${modelName} model…`;
+    const child = spawn(command, args, { windowsHide: true, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    setupChild = child;
+    let outputBuffer = '';
+    let errorBuffer = '';
+    let modelStallError = '';
+    let lastModelBytes = cachedWhisperModelBytes(modelName);
+    let lastModelProgressAt = Date.now();
+    const stallWatch = stage === 'model' ? setInterval(() => {
+      const model = WHISPER_MODELS[modelName];
+      const currentBytes = cachedWhisperModelBytes(modelName);
+      setupInstallState.downloadedBytes = Math.min(currentBytes, model.bytes);
+      setupInstallState.totalBytes = model.bytes;
+      if (currentBytes > lastModelBytes) {
+        lastModelBytes = currentBytes;
+        lastModelProgressAt = Date.now();
+      } else if (setupPauseRequested) {
+        // A paused download intentionally stops growing; do not treat it as stalled.
+        lastModelProgressAt = Date.now();
+      } else if (Date.now() - lastModelProgressAt >= 120_000) {
+        modelStallError = `The ${modelName} model download has not advanced for 2 minutes (${(currentBytes / (1024 * 1024)).toFixed(1)} MB received). Check that this computer can reach huggingface.co and its file-download host, then retry. Any completed files will be kept.`;
+        child.kill();
+      }
+    }, 10_000) : undefined;
+    const consume = (chunk: Buffer, isError: boolean) => {
+      const text = chunk.toString();
+      outputBuffer = (outputBuffer + text).slice(-12000);
+      if (isError) errorBuffer = (errorBuffer + text).slice(-12000);
+      const lines = outputBuffer.split(/[\r\n]+/).filter(Boolean);
+      const latest = lines[lines.length - 1]?.replace(/\u001b\[[0-9;]*m/g, '').trim();
+      if (latest) {
+        setupInstallState.message = latest.includes('warnings.warn(message)')
+          ? 'Windows cache notice. Download continues normally.'
+          : latest.slice(-240);
+      }
+
+      const sizeMatch = latest?.match(/Downloading\s+(.+?)\s+\(([\d.]+)\s*(B|kB|MB|GB)\)/i);
+      if (sizeMatch) {
+        const unit = sizeMatch[3].toLowerCase();
+        const multiplier = unit === 'gb' ? 1024 ** 3 : unit === 'mb' ? 1024 ** 2 : unit === 'kb' ? 1024 : 1;
+        setupInstallState.message = `Downloading ${sizeMatch[1].split(/[\\/]/).pop()}`;
+        setupInstallState.downloadedBytes = 0;
+        setupInstallState.totalBytes = Math.round(Number(sizeMatch[2]) * multiplier);
+      }
+      const percentMatch = latest?.match(/(\d{1,3})%/);
+      if (percentMatch && setupInstallState.totalBytes > 0) {
+        setupInstallState.downloadedBytes = Math.floor(setupInstallState.totalBytes * Math.min(100, Number(percentMatch[1])) / 100);
+      }
+      if (stage === 'model') {
+        const model = WHISPER_MODELS[modelName];
+        setupInstallState.downloadedBytes = Math.min(cachedWhisperModelBytes(modelName), model.bytes);
+        setupInstallState.totalBytes = model.bytes;
+      }
+    };
+    child.stdout.on('data', (chunk: Buffer) => consume(chunk, false));
+    child.stderr.on('data', (chunk: Buffer) => consume(chunk, true));
+    child.once('error', (err) => {
+      if (setupChild === child) setupChild = null;
+      if (stallWatch) clearInterval(stallWatch);
+      reject(err);
+    });
+    child.once('close', (code) => {
+      if (setupChild === child) setupChild = null;
+      if (stallWatch) clearInterval(stallWatch);
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      reject(new Error(modelStallError || errorBuffer.trim().split(/[\r\n]+/).filter((line) => !line.includes('warnings.warn(message)')).slice(-3).join(' ') || `${stage} process exited with code ${code}`));
+    });
+  });
+}
+
+app.post('/api/system/setup/install-whisper', async (req, res) => {
+  if (setupInstallState.active || alignerInstallState.active) {
+    res.status(409).json({ error: 'A setup task is already running.' });
+    return;
+  }
+
+  const requestedModel = String(req.body?.model || selectedWhisperModel());
+  if (!Object.hasOwn(WHISPER_MODELS, requestedModel)) {
+    res.status(400).json({ error: 'Choose Tiny, Small, Medium, or Large v3 Turbo for the Whisper model.' });
+    return;
+  }
+
+  const existingPython = await resolveWhisperPython();
+  // Selecting a model that is already downloaded should be instant. Re-running the whole
+  // installer here made model selection feel broken and could take several minutes.
+  if (existingPython && isWhisperModelCached(requestedModel)) {
+    appSettings.whisperModel = requestedModel;
+    persistAppSettings();
+    resetSetupInstallState(requestedModel);
+    res.json({ selected: true, status: await getSystemSetupStatus() });
+    return;
+  }
+
+  if (!fs.existsSync(whisperModelSetupScript)) {
+    res.status(500).json({
+      error: 'The model download helper is missing from this installation. Reinstall the app update, then try again.',
+    });
+    return;
+  }
+
+  try {
+    const stats = fs.statfsSync(STORAGE_BASE);
+    const freeBytes = Number(stats.bavail) * Number(stats.bsize);
+    const missingModelBytes = Math.max(0, WHISPER_MODELS[requestedModel].bytes - cachedWhisperModelBytes(requestedModel));
+    if (freeBytes < missingModelBytes + 300 * 1024 * 1024) {
+      res.status(409).json({ error: `There is not enough free space for this model. Free ${Math.ceil((missingModelBytes + 300 * 1024 * 1024 - freeBytes) / (1024 * 1024))} MB, then try again.` });
+      return;
+    }
+  } catch {}
+
+  let sourcePython: PythonCandidate | null = null;
+  if (!existingPython) {
+    const candidates: PythonCandidate[] = process.platform === 'win32'
+      ? [{ command: 'py', args: ['-3'] }, { command: 'python', args: [] }]
+      : [{ command: 'python3', args: [] }, { command: 'python', args: [] }];
+    for (const candidate of candidates) {
+      if (await probePython(candidate)) {
+        sourcePython = candidate;
+        break;
+      }
+    }
+    if (!sourcePython) {
+      res.status(409).json({
+        error: 'Python 3 is required before Whisper can be installed. Install Python 3.10–3.13 from python.org, enable “Add python.exe to PATH”, then reopen System Setup.',
+        pythonDownloadUrl: 'https://www.python.org/downloads/windows/',
+      });
+      return;
+    }
+  }
+
+  try {
+    fs.rmSync(whisperSetupPauseFile, { force: true });
+  } catch {}
+  setupInstallState = {
+    active: true,
+    stage: 'preparing',
+    message: existingPython ? `Preparing the ${requestedModel} model download…` : 'Creating an isolated Whisper environment…',
+    downloadedBytes: cachedWhisperModelBytes(requestedModel),
+    totalBytes: WHISPER_MODELS[requestedModel].bytes,
+    model: requestedModel,
+  };
+  setupPauseRequested = false;
+  setupChild = null;
+  res.status(202).json({ started: true });
+
+  void (async () => {
+    try {
+      const python: PythonCandidate = existingPython ?? { command: bundledWhisperPython, args: [] };
+      if (!existingPython) {
+        fs.mkdirSync(path.dirname(whisperVenvDir), { recursive: true });
+        await runSetupChild(sourcePython!.command, [...sourcePython!.args, '-m', 'venv', whisperVenvDir], 'preparing', requestedModel);
+        await runSetupChild(bundledWhisperPython, ['-m', 'pip', 'install', '--upgrade', '--progress-bar', 'on', 'faster-whisper'], 'installing', requestedModel);
+        appSettings.whisperPythonPath = bundledWhisperPython;
+        process.env.PYTHON_CMD = bundledWhisperPython;
+        clearWhisperPythonCache();
+      }
+
+      await runSetupChild(
+        python.command,
+        [...python.args, whisperModelSetupScript, requestedModel, '--pause-file', whisperSetupPauseFile],
+        'model',
+        requestedModel
+      );
+
+      // Only switch the active model after every file is on disk, so a failed or interrupted
+      // download never leaves the app pointing at a model it cannot use.
+      appSettings.whisperModel = requestedModel;
+      persistAppSettings();
+      clearWhisperPythonCache();
+      setupInstallState = {
+        active: false,
+        stage: 'complete',
+        message: `${WHISPER_MODELS[requestedModel].title} is installed and active.`,
+        downloadedBytes: WHISPER_MODELS[requestedModel].bytes,
+        totalBytes: WHISPER_MODELS[requestedModel].bytes,
+        model: requestedModel,
+      };
+    } catch (err: any) {
+      setupPauseRequested = false;
+      setupInstallState = {
+        ...setupInstallState,
+        active: false,
+        stage: 'error',
+        error: cleanErrorMessage(err),
+        message: 'Whisper setup did not finish. Your previous model is still active.',
+      };
+    } finally {
+      try {
+        fs.rmSync(whisperSetupPauseFile, { force: true });
+      } catch {}
+      setupPauseRequested = false;
+    }
+  })();
+});
+
+/** Runs one installer command for the aligner, keeping alignerInstallState up to date. */
+function runAlignerStep(command: string, args: string[], stage: AlignerInstallState['stage'], message: string, baseBytes: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    alignerInstallState = { ...alignerInstallState, stage, message, downloadedBytes: baseBytes, error: undefined };
+    const child = spawn(command, args, { windowsHide: true, env: alignerEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    alignerChild = child;
+    let errorBuffer = '';
+    let lastModelBytes = 0;
+    let lastProgressAt = Date.now();
+    let stallError = '';
+    const watch = setInterval(() => {
+      if (stage !== 'model') return;
+      const bytes = directorySizeBytes(alignerHfHome);
+      alignerInstallState.downloadedBytes = Math.min(ALIGNER_PACKAGES_BYTES + ALIGNER_MODEL_BYTES, baseBytes + bytes);
+      if (bytes > lastModelBytes) {
+        lastModelBytes = bytes;
+        lastProgressAt = Date.now();
+      } else if (Date.now() - lastProgressAt >= 180_000) {
+        stallError = 'The alignment model download has not advanced for 3 minutes. Check that this computer can reach huggingface.co, then retry. Completed files are kept.';
+        child.kill();
+      }
+    }, 2_000);
+    const consume = (chunk: Buffer, isError: boolean) => {
+      const text = chunk.toString();
+      if (isError) errorBuffer = (errorBuffer + text).slice(-8000);
+      if (stage === 'torch' || stage === 'packages') {
+        // pip draws progress bars ("-----  3.7/13.1 MB"); show only readable status lines.
+        const latest = text.replace(/\u001b\[[0-9;]*m/g, '').split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !/[-━╸]{4,}/.test(l)).pop();
+        if (latest) alignerInstallState.message = `${message} ${latest.slice(0, 120)}`;
+      }
+    };
+    child.stdout.on('data', (c: Buffer) => consume(c, false));
+    child.stderr.on('data', (c: Buffer) => consume(c, true));
+    child.once('error', (err) => { clearInterval(watch); if (alignerChild === child) alignerChild = null; reject(err); });
+    child.once('close', (code) => {
+      clearInterval(watch);
+      if (alignerChild === child) alignerChild = null;
+      if (code === 0) resolve();
+      else reject(new Error(stallError || errorBuffer.trim().split(/[\r\n]+/).filter((l) => !/warn/i.test(l)).slice(-3).join(' ') || `Setup step exited with code ${code}`));
+    });
+  });
+}
+
+app.post('/api/system/setup/install-aligner', async (_req, res) => {
+  if (alignerInstallState.active || setupInstallState.active) {
+    res.status(409).json({ error: 'A setup task is already running. Wait for it to finish.' });
+    return;
+  }
+  if (isAlignerReady()) {
+    res.json({ ready: true, status: await getSystemSetupStatus() });
+    return;
+  }
+  if (!fs.existsSync(alignerSetupScript) || !fs.existsSync(alignerScript)) {
+    res.status(500).json({ error: 'The aligner helper scripts are missing from this installation. Reinstall the app update, then try again.' });
+    return;
+  }
+  const needed = ALIGNER_PACKAGES_BYTES + ALIGNER_MODEL_BYTES + 400 * 1024 * 1024;
+  try {
+    const stats = fs.statfsSync(STORAGE_BASE);
+    const freeBytes = Number(stats.bavail) * Number(stats.bsize);
+    if (freeBytes < needed) {
+      res.status(409).json({ error: `There is not enough free space. Free ${Math.ceil((needed - freeBytes) / (1024 * 1024))} MB, then try again.` });
+      return;
+    }
+  } catch {}
+
+  let sourcePython: PythonCandidate | null = null;
+  if (!fs.existsSync(alignerPython)) {
+    const candidates: PythonCandidate[] = process.platform === 'win32'
+      ? [{ command: 'py', args: ['-3'] }, { command: 'python', args: [] }]
+      : [{ command: 'python3', args: [] }, { command: 'python', args: [] }];
+    for (const candidate of candidates) {
+      if (await probePython(candidate)) {
+        sourcePython = candidate;
+        break;
+      }
+    }
+    if (!sourcePython) {
+      res.status(409).json({
+        error: 'Python 3 is required before the aligner can be installed. Install Python 3.10 or newer from python.org, enable “Add python.exe to PATH”, then reopen System Setup.',
+        pythonDownloadUrl: 'https://www.python.org/downloads/windows/',
+      });
+      return;
+    }
+  }
+
+  alignerInstallState = {
+    active: true,
+    stage: 'preparing',
+    message: 'Preparing a separate Python environment for exact word timing…',
+    downloadedBytes: 0,
+    totalBytes: ALIGNER_PACKAGES_BYTES + ALIGNER_MODEL_BYTES,
+  };
+  res.status(202).json({ started: true });
+
+  void (async () => {
+    try {
+      fs.mkdirSync(alignerRuntimeDir, { recursive: true });
+      fs.mkdirSync(alignerHfHome, { recursive: true });
+      if (sourcePython) {
+        await runAlignerStep(sourcePython.command, [...sourcePython.args, '-m', 'venv', alignerVenvDir], 'preparing', 'Creating the aligner environment…', 0);
+      }
+      await runAlignerStep(
+        alignerPython,
+        ['-m', 'pip', 'install', '--upgrade', '--disable-pip-version-check', '--index-url', 'https://download.pytorch.org/whl/cpu', 'torch'],
+        'torch',
+        'Installing the speech engine (PyTorch, CPU)…',
+        20 * 1024 * 1024
+      );
+      await runAlignerStep(
+        alignerPython,
+        ['-m', 'pip', 'install', '--upgrade', '--disable-pip-version-check', 'transformers', 'uroman', 'numpy', 'huggingface_hub'],
+        'packages',
+        'Installing helper packages…',
+        ALIGNER_PACKAGES_BYTES * 0.8
+      );
+      await runAlignerStep(alignerPython, [alignerSetupScript, alignerReadyMarker], 'model', 'Downloading the alignment model…', ALIGNER_PACKAGES_BYTES);
+      alignerInstallState = {
+        active: false,
+        stage: 'complete',
+        message: 'Exact word timing is installed and active.',
+        downloadedBytes: ALIGNER_PACKAGES_BYTES + ALIGNER_MODEL_BYTES,
+        totalBytes: ALIGNER_PACKAGES_BYTES + ALIGNER_MODEL_BYTES,
+      };
+    } catch (err: any) {
+      if (!alignerInstallState.active && alignerInstallState.stage === 'idle') return; // cancelled by the user
+      alignerInstallState = {
+        ...alignerInstallState,
+        active: false,
+        stage: 'error',
+        error: cleanErrorMessage(err),
+        message: 'Exact word timing did not finish installing. Captions still work with the previous timing method.',
+      };
+    }
+  })();
+});
+
+app.post('/api/system/setup/cancel-aligner', (_req, res) => {
+  if (!alignerInstallState.active) {
+    res.json({ cancelled: false });
+    return;
+  }
+  killProcessTree(alignerChild);
+  alignerInstallState = { ...alignerInstallState, active: false, stage: 'idle', message: 'Install cancelled. Completed downloads are kept.', error: undefined };
+  res.json({ cancelled: true });
+});
+
+app.post('/api/system/setup/pause', async (_req, res) => {
+  if (!setupInstallState.active) {
+    res.status(409).json({ error: 'No setup task is running.' });
+    return;
+  }
+  if (setupInstallState.stage !== 'model') {
+    res.status(409).json({ error: 'Pause becomes available once the model download starts.' });
+    return;
+  }
+  const modelName = setupInstallState.model || selectedWhisperModel();
+  try {
+    fs.writeFileSync(whisperSetupPauseFile, 'paused');
+  } catch (err: any) {
+    res.status(500).json({ error: `Could not pause the download: ${cleanErrorMessage(err)}` });
+    return;
+  }
+  setupPauseRequested = true;
+  const totalBytes = WHISPER_MODELS[modelName].bytes;
+  const downloadedBytes = Math.min(cachedWhisperModelBytes(modelName), totalBytes);
+  setupInstallState = {
+    ...setupInstallState,
+    stage: 'paused',
+    message: 'Download paused. The partial file is kept and will continue from here.',
+    downloadedBytes,
+    totalBytes,
+  };
+  res.json({ paused: true, status: await getSystemSetupStatus() });
+});
+
+app.post('/api/system/setup/resume', async (_req, res) => {
+  if (!setupInstallState.active || setupInstallState.stage !== 'paused') {
+    res.status(409).json({ error: 'There is no paused download to resume.' });
+    return;
+  }
+  if (!setupChild) {
+    res.status(409).json({ error: 'The download process is no longer running. Start the download again.' });
+    return;
+  }
+  try {
+    fs.rmSync(whisperSetupPauseFile, { force: true });
+  } catch {}
+  setupPauseRequested = false;
+  const modelName = setupInstallState.model || selectedWhisperModel();
+  setupInstallState = {
+    ...setupInstallState,
+    stage: 'model',
+    message: `Resuming the Whisper ${modelName} download…`,
+  };
+  res.json({ resumed: true, status: await getSystemSetupStatus() });
+});
+
+app.post('/api/system/setup/use-model', async (req, res) => {
+  if (setupInstallState.active) {
+    res.status(409).json({ error: 'Wait for the current setup task to finish, then switch models.' });
+    return;
+  }
+  const requestedModel = String(req.body?.model || '');
+  if (!Object.hasOwn(WHISPER_MODELS, requestedModel)) {
+    res.status(400).json({ error: 'Choose Tiny, Small, Medium, or Large v3 Turbo for the Whisper model.' });
+    return;
+  }
+  if (!isWhisperModelCached(requestedModel)) {
+    res.status(409).json({ error: `The ${requestedModel} model is not downloaded yet. Download it first.` });
+    return;
+  }
+  if (!(await resolveWhisperPython())) {
+    res.status(409).json({ error: 'Install the offline speech engine before switching models.' });
+    return;
+  }
+  appSettings.whisperModel = requestedModel;
+  persistAppSettings();
+  resetSetupInstallState(requestedModel);
+  res.json({ selected: true, status: await getSystemSetupStatus() });
+});
+
+app.get('/api/jobs', (_req, res) => {
+  const list = Array.from(jobsMap.values()).sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt)
+  );
+  res.json({
+    jobs: list,
+    environment: {
+      windowsShortRoot: process.env.UCS_JOBS_ROOT || DATA_ROOT,
+      defaultAsrProvider: process.env.ASR_PROVIDER || 'local-whisper',
+      hyperframesVersion: '0.9.6',
+    },
+  });
+});
+
+app.get('/api/jobs/:id', (req, res) => {
+  const job = jobsMap.get(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: 'Job not found' });
+    return;
+  }
+  res.json(job);
+});
+
+app.delete('/api/jobs/:id', (req, res) => {
+  const jobId = req.params.id;
+  const job = jobsMap.get(jobId);
+  if (!job) {
+    res.status(404).json({ error: 'Job not found' });
+    return;
+  }
+  if (job.sampleType) {
+    res.status(400).json({ error: 'Built-in reference sample clips cannot be deleted.' });
+    return;
+  }
+  jobsMap.delete(jobId);
+  // Clean up any connected SSE clients for this deleted job
+  const clients = sseClients.get(jobId);
+  if (clients) {
+    for (const client of clients) {
+      try {
+        client.write(
+          `data: ${JSON.stringify({
+            jobId,
+            stage: 'idle',
+            progress: 0,
+            message: 'Job was deleted',
+          })}\n\n`
+        );
+        client.end();
+      } catch {}
+    }
+    sseClients.delete(jobId);
+  }
+  try {
+    const jobDir = path.join(DATA_ROOT, jobId);
+    if (fs.existsSync(jobDir)) {
+      fs.rmSync(jobDir, { recursive: true, force: true });
+    }
+  } catch {}
+  // Forget the cached transcript and remove the uploaded file (unless another clip still uses it),
+  // so uploading the same video again starts a brand-new project instead of reviving this one
+  try {
+    const uploaded = job.project?.video?.file;
+    if (uploaded) {
+      const mediaPath = path.join(UPLOAD_ROOT, uploaded);
+      const hash = getFileSha256(mediaPath);
+      if (hash) {
+        transcriptHashCache.delete(hash);
+        transcriptHashCache.delete(`${hash}:aligned-v1`);
+        transcriptHashCache.delete(`${hash}:gemini-v1`);
+      }
+      const stillUsed = [...jobsMap.values()].some((j) => j.project?.video?.file === uploaded);
+      if (!stillUsed && fs.existsSync(mediaPath)) fs.rmSync(mediaPath, { force: true });
+    }
+  } catch {}
+  res.json({ deleted: jobId });
+});
+
+// Convert a browser-recorded .webm into a widely supported .mp4 (H.264 + AAC) using local ffmpeg
+app.post(
+  '/api/convert-mp4',
+  express.raw({ type: ['video/*', 'application/octet-stream', 'application/x-binary'], limit: '1gb' }),
+  async (req, res) => {
+  const body = req.body as Buffer;
+  if (!Buffer.isBuffer(body) || body.length === 0) {
+    res.status(400).json({ error: 'No video received' });
+    return;
+  }
+  const tmpDir = path.join(STORAGE_BASE, 'data', 'tmp');
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const inPath = path.join(tmpDir, `in-${stamp}.webm`);
+  const outPath = path.join(tmpDir, `out-${stamp}.mp4`);
+  try {
+    fs.writeFileSync(inPath, body);
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i',
+        inPath,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '20',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '160k',
+        '-movflags',
+        '+faststart',
+        outPath,
+      ],
+      { maxBuffer: 1024 * 1024 * 64 }
+    );
+    res.setHeader('Content-Type', 'video/mp4');
+    res.send(fs.readFileSync(outPath));
+  } catch {
+    res.status(500).json({ error: 'Could not convert to MP4. Is ffmpeg installed?' });
+  } finally {
+    for (const p of [inPath, outPath]) {
+      try {
+        fs.rmSync(p, { force: true });
+      } catch {}
+    }
+  }
+});
+
+// Upload and serve custom Urdu fonts (.ttf, .otf, .woff, .woff2)
+app.post('/api/fonts/upload', fontUpload.single('font'), (req, res) => {
+  if (!req.file) {
+    res.status(400).json({ error: 'No font file uploaded' });
+    return;
+  }
+  const ext = path.extname(req.file.originalname);
+  const fontName = path.basename(req.file.originalname, ext);
+  res.json({
+    fontName,
+    fileName: req.file.filename,
+    fontUrl: `/fonts/${encodeURIComponent(req.file.filename)}`,
+    size: req.file.size,
+  });
+});
+
+app.get('/api/fonts', (_req, res) => {
+  try {
+    const files = fs.readdirSync(FONT_ROOT).filter((f) => /\.(ttf|otf|woff2?)$/i.test(f));
+    const fonts = files.map((fileName) => {
+      const ext = path.extname(fileName);
+      const fontName = path.basename(fileName, ext);
+      return {
+        fontName,
+        fileName,
+        fontUrl: `/fonts/${encodeURIComponent(fileName)}`,
+      };
+    });
+    res.json({ fonts });
+  } catch {
+    res.json({ fonts: [] });
+  }
+});
+
+app.post('/api/transliterate', async (req, res) => {
+  const romanText = String(req.body?.text || '').trim();
+  if (!romanText) {
+    res.status(400).json({ error: 'No text provided' });
+    return;
+  }
+
+  try {
+    if (process.env.GEMINI_API_KEY) {
+      const transliterateModels = DEFAULT_GEMINI_MODELS;
+      const raw = await generateWithFallback(transliterateModels, (modelName) => ({
+        model: modelName,
+        contents: `Convert this Roman Urdu / Punjabi phrase into accurate Perso-Arabic Urdu/Punjabi Nastaliq script. Preserve Punjabi words (like ویکھ, تئی, گئیاں, ملنگ, کدی, ماہی, سجنا) naturally in Urdu script. Return ONLY the Urdu script text with no quotes or explanation:\n${romanText}`,
+      }));
+      const out = normalizeUrduText(raw || '');
+      if (out) {
+        res.json({ urduText: out });
+        return;
+      }
+    }
+  } catch {}
+
+  res.status(503).json({ error: 'AI transliteration temporarily busy, using local phonetic converter.' });
+});
+
+app.post('/api/jobs', upload.single('video'), async (req, res) => {
+  try {
+    const duration = Number(req.body.duration || 42.0);
+    if (duration > 180) {
+      res.status(400).json({
+        error: 'Clip duration exceeds the v1 maximum of 3 minutes (180 seconds). Please trim the clip to 15–180s.',
+      });
+      return;
+    }
+
+    const jobId = `job-${Date.now().toString(36)}`;
+    const uploadedFile = req.file;
+    const title = req.body.title || (uploadedFile ? uploadedFile.originalname : `Urdu Clip ${jobId}`);
+    const asrProvider: AsrProviderId = req.body.asrProvider === 'gemini-free' ? 'gemini-free' : 'local-whisper';
+    const aspect = (req.body.aspect as any) || 'original';
+    const nativeWidth = Number(req.body.nativeWidth) || 1280;
+    const nativeHeight = Number(req.body.nativeHeight) || 720;
+
+    const videoUrl = uploadedFile ? `/media/${uploadedFile.filename}` : undefined;
+    const fileName = uploadedFile ? uploadedFile.filename : 'input.mp4';
+
+    const newProject: CaptionsProject = {
+      video: {
+        file: fileName,
+        width:
+          aspect === 'original'
+            ? nativeWidth
+            : aspect === '16:9'
+            ? 1920
+            : 1080,
+        height:
+          aspect === 'original'
+            ? nativeHeight
+            : aspect === '9:16'
+            ? 1920
+            : aspect === '4:5'
+            ? 1350
+            : 1080,
+        nativeWidth,
+        nativeHeight,
+        fps: 30,
+        duration: Number(duration.toFixed(2)),
+        aspect,
+        fitMode: 'contain',
+        blurPadding: true,
+        zoom: 1,
+        panX: 0,
+        panY: 0,
+        videoUrl,
+      },
+      style: {
+        preset: 'retro-nastaliq',
+        retro: true,
+        emojiBlink: true,
+        emojis: '😭💔🥀',
+        credit: req.body.credit || '✨TIKTOK •@URDUSTUDIO✨',
+        playLabel: true,
+        roundedFrame: true,
+        position: 0.58,
+        fontFamily: 'Noto Nastaliq Urdu',
+        grading: { ...DEFAULT_RETRO_GRADING },
+      },
+      captions: [],
+      emojiSegments: [],
+      words: [],
+    };
+
+    const job: JobRecord = {
+      id: jobId,
+      title,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      status: 'idle',
+      progress: 0,
+      statusMessage: 'Uploaded and ready for Urdu transcription',
+      asrProvider,
+      windowsShortPath: path.join(process.env.UCS_JOBS_ROOT || DATA_ROOT, jobId),
+      project: newProject,
+    };
+
+    jobsMap.set(jobId, job);
+    persistJobFiles(job);
+
+    res.json({ jobId, job });
+  } catch (err: any) {
+    res.status(500).json({ error: cleanErrorMessage(err) });
+  }
+});
+
+app.post('/api/jobs/:id/transcribe', async (req, res) => {
+  const job = jobsMap.get(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: 'Job not found. Please re-select or re-upload your clip.' });
+    return;
+  }
+
+  const providerId: AsrProviderId = req.body?.asrProvider === 'gemini-free' ? 'gemini-free' : 'local-whisper';
+  const requestedLanguage = String(req.body?.language || 'ur');
+  const language = ['auto', 'ur', 'hi', 'pa', 'pa-Arab', 'pa-Guru'].includes(requestedLanguage)
+    ? requestedLanguage as 'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru'
+    : 'ur';
+  const promptHint: string | undefined = req.body?.promptHint;
+  job.asrProvider = providerId;
+
+  try {
+    job.status = 'extracting_audio';
+    job.progress = 20;
+    job.statusMessage = 'Extracting lightweight 16kHz mono audio...';
+    broadcastJobEvent({
+      jobId: job.id,
+      stage: 'extracting_audio',
+      progress: 20,
+      message: job.statusMessage,
+    });
+
+    const jobDir = path.join(DATA_ROOT, job.id);
+    fs.mkdirSync(jobDir, { recursive: true });
+    const uploadedMediaPath = path.join(UPLOAD_ROOT, job.project.video.file);
+    const mp3OutPath = path.join(jobDir, 'audio.mp3');
+    let mediaForAsr: string | undefined = undefined;
+    let leadingSilenceSec = 0;
+
+    if (fs.existsSync(uploadedMediaPath)) {
+      mediaForAsr = uploadedMediaPath;
+      try {
+        const { stderr: audioPreparationLog } = await execFileAsync('ffmpeg', [
+          '-hide_banner',
+          '-y',
+          '-i',
+          uploadedMediaPath,
+          '-af',
+          'silencedetect=noise=-42dB:d=0.25',
+          '-vn',
+          '-ac',
+          '1',
+          '-ar',
+          '16000',
+          '-b:a',
+          '32k',
+          mp3OutPath,
+        ]);
+        const silenceStart = audioPreparationLog.match(/silence_start:\s*(-?[\d.]+)/);
+        const silenceEnd = audioPreparationLog.match(/silence_end:\s*(-?[\d.]+)/);
+        if (silenceStart && silenceEnd && Math.abs(Number(silenceStart[1])) < 0.1) {
+          leadingSilenceSec = Math.max(0, Number(silenceEnd[1]));
+        }
+        if (fs.existsSync(mp3OutPath)) {
+          mediaForAsr = mp3OutPath;
+        }
+      } catch {}
+    }
+
+    job.status = 'transcribing';
+    job.progress = 55;
+    job.statusMessage = providerId === 'local-whisper' ? 'Starting free offline speech recognition…' : 'Sending audio to Gemini for transcription…';
+    broadcastJobEvent({
+      jobId: job.id,
+      stage: 'transcribing',
+      progress: 55,
+      message: job.statusMessage,
+    });
+
+    const provider = getAsrProvider(providerId);
+    const words = await provider.transcribe(mediaForAsr, {
+      language,
+      durationSec: job.project.video.duration,
+      promptHint: promptHint || job.title,
+      originalVideoPath: fs.existsSync(uploadedMediaPath) ? uploadedMediaPath : undefined,
+      leadingSilenceSec,
+      onStatus: (message, progress) => {
+        job.progress = progress;
+        job.statusMessage = message;
+        broadcastJobEvent({ jobId: job.id, stage: 'transcribing', progress, message });
+      },
+      onProgress: (done, total) => {
+        const progress = 55 + Math.round((done / Math.max(1, total)) * 28);
+        job.progress = progress;
+        job.statusMessage = `Listening to your video... part ${Math.min(done + 1, total)} of ${total}`;
+        broadcastJobEvent({
+          jobId: job.id,
+          stage: 'transcribing',
+          progress,
+          message: job.statusMessage,
+        });
+      },
+    });
+
+    if (!Array.isArray(words) || words.length === 0) {
+      throw new Error(
+        'No words were transcribed. Check that the clip has audible speech and that the selected transcription engine is ready.'
+      );
+    }
+
+    job.status = 'segmenting';
+    job.progress = 85;
+    job.statusMessage = 'Segmenting words into Nastaliq lines...';
+    broadcastJobEvent({
+      jobId: job.id,
+      stage: 'segmenting',
+      progress: 85,
+      message: job.statusMessage,
+    });
+
+    const captions = segmentWordsToCaptions(words, job.project.video.duration);
+    if (captions.length === 0) {
+      throw new Error('Transcription returned no usable caption timings. Try another clip or ASR provider.');
+    }
+    const emojiSegments = detectSilentGapsForEmojis(
+      captions,
+      job.project.video.duration,
+      job.project.style.emojis
+    );
+
+    job.project.words = words;
+    job.project.captions = captions;
+    job.project.emojiSegments = emojiSegments;
+    job.checkResult = verifyHyperframesComposition(job.project);
+    job.status = 'completed';
+    job.progress = 100;
+    job.statusMessage = `Created ${captions.length} Urdu captions (${words.length} words)`;
+    job.updatedAt = new Date().toISOString();
+
+    persistJobFiles(job);
+    broadcastJobEvent({
+      jobId: job.id,
+      stage: 'completed',
+      progress: 100,
+      message: job.statusMessage,
+    });
+
+    res.json(job);
+  } catch (err: any) {
+    const cleanMsg = cleanErrorMessage(err);
+    job.status = 'idle';
+    job.progress = 0;
+    job.statusMessage = cleanMsg;
+    persistJobFiles(job);
+    broadcastJobEvent({
+      jobId: job.id,
+      stage: 'idle',
+      progress: 0,
+      message: cleanMsg,
+    });
+    res.status(500).json({ error: cleanMsg });
+  }
+});
+
+app.put('/api/jobs/:id/captions', (req, res) => {
+  const job = jobsMap.get(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: 'Job not found' });
+    return;
+  }
+
+  const incomingProject: CaptionsProject = req.body.project || req.body;
+  if (incomingProject && incomingProject.captions) {
+    incomingProject.captions = clampNonOverlappingCaptions(
+      incomingProject.captions,
+      incomingProject.video?.duration || job.project.video.duration
+    );
+    job.project = incomingProject;
+    job.checkResult = verifyHyperframesComposition(job.project);
+    job.updatedAt = new Date().toISOString();
+    persistJobFiles(job);
+  }
+
+  res.json(job);
+});
+
+app.post('/api/jobs/:id/suggest-emojis', async (req, res) => {
+  const job = jobsMap.get(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: 'Job not found' });
+    return;
+  }
+
+  try {
+    const linesSummary = job.project.captions
+      .map((c) => `[${c.start}s - ${c.end}s]: ${c.text}`)
+      .join('\n');
+
+    const rawText = await generateWithFallback(
+      DEFAULT_GEMINI_MODELS,
+      (modelName) => ({
+        model: modelName,
+        contents: `Analyze these Urdu / Punjabi poetic video captions:
+${linesSummary || 'تسی شعر سنایا نا۔ ایڈی وی او سونی نہیں میں فیر اودے تے رہ گیا۔'}
+
+Suggest 4 distinct 3-emoji clusters (e.g. 😭💔🥀, 🥺🌙💭, 🔥👑✨, 🥀🕯️🖤) that match the emotional mood of these lines.`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                emojis: { type: Type.STRING, description: 'Cluster of 3 emojis' },
+                sentimentUrdu: { type: Type.STRING, description: 'Short mood label in Urdu' },
+                explanation: { type: Type.STRING, description: 'Brief English explanation' },
+              },
+              required: ['emojis', 'sentimentUrdu', 'explanation'],
+            },
+          },
+        },
+      })
+    );
+
+    const suggestions = JSON.parse(rawText) as EmojiSuggestion[];
+    res.json({ suggestions });
+  } catch (err: any) {
+    res.status(500).json({
+      error: cleanErrorMessage(err),
+    });
+  }
+});
+
+function hyperframesInvocation(args: string[]): { command: string; args: string[]; shell: boolean } {
+  const custom = process.env.HYPERFRAMES_CMD?.trim();
+  if (custom) return { command: custom, args, shell: false };
+  return {
+    command: process.platform === 'win32' ? 'npx.cmd' : 'npx',
+    args: ['--yes', 'hyperframes', ...args],
+    shell: process.platform === 'win32',
+  };
+}
+
+/** Runs the real Hyperframes CLI and rejects with the useful tail of its output on failure. */
+function runHyperframes(
+  args: string[],
+  cwd: string,
+  timeoutMs: number,
+  onLine?: (line: string, isError: boolean) => void
+): Promise<void> {
+  const invocation = hyperframesInvocation(args);
+  return new Promise((resolve, reject) => {
+    const child = spawn(invocation.command, invocation.args, {
+      cwd,
+      windowsHide: true,
+      env: process.env,
+      shell: invocation.shell,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    const consume = (chunk: Buffer, isError: boolean) => {
+      const text = chunk.toString();
+      if (isError) stderr = (stderr + text).slice(-6000);
+      for (const line of text.split(/[\r\n]+/).map((entry) => entry.trim()).filter(Boolean)) {
+        onLine?.(line, isError);
+      }
+    };
+    child.stdout.on('data', (chunk: Buffer) => consume(chunk, false));
+    child.stderr.on('data', (chunk: Buffer) => consume(chunk, true));
+    const timer = setTimeout(() => {
+      killProcessTree(child);
+      reject(new Error(`Hyperframes did not finish within ${Math.max(1, Math.round(timeoutMs / 60_000))} minutes.`));
+    }, timeoutMs);
+    child.once('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(
+          new Error(
+            stderr.trim().split(/[\r\n]+/).filter(Boolean).slice(-4).join(' ') ||
+              `Hyperframes exited with code ${code}.`
+          )
+        );
+      }
+    });
+  });
+}
+
+app.post('/api/jobs/:id/render', async (req, res) => {
+  const job = jobsMap.get(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: 'Job not found' });
+    return;
+  }
+
+  const requestedFormat = String(req.body?.format || 'mp4');
+  if (!['mp4', 'mov', 'webm'].includes(requestedFormat)) {
+    res.status(400).json({ error: 'Choose MP4, MOV, or WebM for the export format.' });
+    return;
+  }
+  const format = requestedFormat as 'mp4' | 'mov' | 'webm';
+  if (renderingJobs.has(job.id)) {
+    res.status(409).json({ error: 'This clip is already rendering. Wait for it to finish and try again.' });
+    return;
+  }
+
+  persistJobFiles(job);
+  const jobDir = path.join(DATA_ROOT, job.id);
+  const inputVideo = path.join(jobDir, 'input.mp4');
+  if (!fs.existsSync(inputVideo)) {
+    res.status(400).json({
+      error: job.sampleType
+        ? 'Built-in sample clips do not include a video file to render. Upload your own clip to export a video.'
+        : 'The source video is missing from this job folder. Re-upload the clip and try again.',
+    });
+    return;
+  }
+
+  renderingJobs.add(job.id);
+  res.json({
+    started: true,
+    jobId: job.id,
+    format,
+    windowsShortPath: job.windowsShortPath,
+  });
+
+  void (async () => {
+    const stage: RenderStatusEvent['stage'] =
+      format === 'mov' ? 'rendering_mov' : format === 'webm' ? 'rendering_webm' : 'rendering_mp4';
+    const outputName = format === 'mp4' ? 'final.mp4' : `overlay.${format}`;
+    const outputRel = `out/${outputName}`;
+    const outputAbs = path.join(jobDir, outputRel);
+    const overlayDir = path.join(jobDir, 'overlay');
+    const overlayIndexPath = path.join(overlayDir, 'index.html');
+
+    const emit = (nextStage: RenderStatusEvent['stage'], progress: number, message: string, commandLog?: string) => {
+      job.status = nextStage;
+      job.progress = progress;
+      job.statusMessage = message;
+      broadcastJobEvent({ jobId: job.id, stage: nextStage, progress, message, commandLog });
+    };
+
+    try {
+      emit('checking', 20, 'Checking the Hyperframes composition and caption timings…', 'hyperframes check');
+      await runHyperframes(
+        ['check'],
+        jobDir,
+        Math.max(60_000, Number(process.env.HYPERFRAMES_CHECK_TIMEOUT_MS) || 5 * 60_000)
+      );
+      if (format !== 'mp4' && !fs.existsSync(overlayIndexPath)) {
+        throw new Error('The overlay composition HTML is missing. Re-save the project and try again.');
+      }
+
+      const renderDir = format === 'mp4' ? jobDir : overlayDir;
+      const renderOutput = format === 'mp4' ? 'out/final.mp4' : `../out/overlay.${format}`;
+      emit(
+        stage,
+        45,
+        format === 'mp4'
+          ? 'Rendering the final MP4 composition on this computer…'
+          : `Rendering the transparent ${format.toUpperCase()} overlay…`,
+        `hyperframes render${format === 'mp4' ? '' : ` --format ${format}`} -o ${renderOutput}`
+      );
+
+      const renderArgs = ['render'];
+      if (format !== 'mp4') renderArgs.push('--format', format);
+      renderArgs.push('-o', renderOutput);
+      await runHyperframes(
+        renderArgs,
+        renderDir,
+        Math.max(60_000, Number(process.env.HYPERFRAMES_TIMEOUT_MS) || 30 * 60_000)
+      );
+
+      let outputSize = 0;
+      try {
+        outputSize = fs.statSync(outputAbs).size;
+      } catch {}
+      if (outputSize < 1024) {
+        throw new Error(`Hyperframes finished but did not create ${outputRel}.`);
+      }
+
+      job.outputs = {
+        ...job.outputs,
+        [format]: `/api/jobs/${job.id}/download/${outputName}`,
+        srt: `/api/jobs/${job.id}/download/captions.srt`,
+      };
+      job.checkResult = verifyHyperframesComposition(job.project);
+      job.status = 'completed';
+      job.progress = 100;
+      job.statusMessage = `Rendered ${outputName}. It is ready to download.`;
+      broadcastJobEvent({
+        jobId: job.id,
+        stage: 'completed',
+        progress: 100,
+        message: job.statusMessage,
+        outputFile: job.outputs[format],
+      });
+    } catch (err: any) {
+      if (job.outputs && !fs.existsSync(outputAbs)) delete job.outputs[format];
+      const message = `Render failed: ${cleanErrorMessage(err)}`;
+      job.status = 'error';
+      job.statusMessage = message;
+      broadcastJobEvent({ jobId: job.id, stage: 'error', progress: job.progress, message });
+      console.error(message);
+    } finally {
+      renderingJobs.delete(job.id);
+      persistJobFiles(job);
+    }
+  })();
+});
+
+app.get('/api/jobs/:id/events', (req, res) => {
+  const jobId = req.params.id;
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  if (!sseClients.has(jobId)) {
+    sseClients.set(jobId, new Set());
+  }
+  sseClients.get(jobId)!.add(res);
+
+  const job = jobsMap.get(jobId);
+  if (job) {
+    res.write(
+      `data: ${JSON.stringify({
+        jobId: job.id,
+        stage: job.status,
+        progress: job.progress,
+        message: job.statusMessage,
+      })}\n\n`
+    );
+  }
+
+  req.on('close', () => {
+    sseClients.get(jobId)?.delete(res);
+  });
+});
+
+app.get('/api/jobs/:id/download/:file', (req, res) => {
+  const job = jobsMap.get(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: 'Job not found' });
+    return;
+  }
+
+  persistJobFiles(job);
+  const jobDir = path.join(DATA_ROOT, job.id);
+  const requested = req.params.file;
+
+  const allowedFiles: Record<string, { filePath: string; mime: string; downloadName: string }> = {
+    'captions.json': {
+      filePath: path.join(jobDir, 'captions.json'),
+      mime: 'application/json',
+      downloadName: `${job.id}-captions.json`,
+    },
+    'transcript.json': {
+      filePath: path.join(jobDir, 'transcript.json'),
+      mime: 'application/json',
+      downloadName: `${job.id}-transcript.json`,
+    },
+    'captions.srt': {
+      filePath: path.join(jobDir, 'captions.srt'),
+      mime: 'text/plain; charset=utf-8',
+      downloadName: `${job.id}.srt`,
+    },
+    'index.html': {
+      filePath: path.join(jobDir, 'index.html'),
+      mime: 'text/html; charset=utf-8',
+      downloadName: 'index.html',
+    },
+    'overlay-index.html': {
+      filePath: path.join(jobDir, 'overlay', 'index.html'),
+      mime: 'text/html; charset=utf-8',
+      downloadName: 'index.overlay.html',
+    },
+    'render-windows.cmd': {
+      filePath: path.join(jobDir, 'render-windows.cmd'),
+      mime: 'text/plain; charset=utf-8',
+      downloadName: `render-${job.id}.cmd`,
+    },
+    'final.mp4': {
+      filePath: path.join(jobDir, 'out', 'final.mp4'),
+      mime: 'video/mp4',
+      downloadName: `${job.id}-final.mp4`,
+    },
+    'overlay.mov': {
+      filePath: path.join(jobDir, 'out', 'overlay.mov'),
+      mime: 'video/quicktime',
+      downloadName: `${job.id}-overlay.mov`,
+    },
+    'overlay.webm': {
+      filePath: path.join(jobDir, 'out', 'overlay.webm'),
+      mime: 'video/webm',
+      downloadName: `${job.id}-overlay.webm`,
+    },
+  };
+
+  if (allowedFiles[requested] && fs.existsSync(allowedFiles[requested].filePath)) {
+    const info = allowedFiles[requested];
+    res.setHeader('Content-Type', info.mime);
+    res.setHeader('Content-Disposition', `attachment; filename="${info.downloadName}"`);
+    res.sendFile(info.filePath);
+    return;
+  }
+
+  res.status(404).json({ error: `Artifact ${requested} not found` });
+});
+
+async function startServer() {
+  const PORT = Number(process.env.PORT || 3000);
+  const HOST = process.env.HOST || '127.0.0.1';
+  const distPath = process.env.UCS_DIST_DIR || path.resolve(process.cwd(), 'dist');
+  const isDev = process.env.NODE_ENV === 'development';
+
+  if (!isDev && fs.existsSync(distPath)) {
+    // 1. Explicitly serve hashed assets in /assets with fallthrough: false so missing files return 404, never index.html
+    const assetsPath = path.join(distPath, 'assets');
+    if (fs.existsSync(assetsPath)) {
+      app.use('/assets', express.static(assetsPath, {
+        immutable: true,
+        maxAge: '1y',
+        fallthrough: false,
+      }));
+    }
+
+    // 2. Serve other static files (icons, manifests, sw.js) with non-caching headers for service worker/html
+    app.use(express.static(distPath, {
+      setHeaders: (res, filePath) => {
+        if (
+          filePath.endsWith('.html') ||
+          filePath.endsWith('sw.js') ||
+          filePath.endsWith('registerSW.js') ||
+          filePath.endsWith('.webmanifest')
+        ) {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          res.setHeader('Pragma', 'no-cache');
+          res.setHeader('Expires', '0');
+        }
+      },
+    }));
+
+    // 3. Return 404 for any missing asset or media extension to prevent index.html injection
+    app.all(/\.(js|css|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot|json|map)$/, (_req, res) => {
+      res.status(404).type('text/plain').send('Asset not found');
+    });
+
+    // 4. SPA catch-all for application routes
+    app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  } else {
+    try {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } catch {
+      if (fs.existsSync(distPath)) {
+        app.use(express.static(distPath));
+        app.all(/\.(js|css|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot|json|map)$/, (_req, res) => {
+          res.status(404).type('text/plain').send('Asset not found');
+        });
+        app.get('*', (_req, res) => {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          res.sendFile(path.join(distPath, 'index.html'));
+        });
+      }
+    }
+  }
+
+  // Return JSON (not an HTML error page) for upload validation and other middleware errors.
+  app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    if (res.headersSent) return;
+    const declaredStatus = Number(err?.statusCode ?? err?.status);
+    const status = err instanceof multer.MulterError
+      ? 400
+      : Number.isFinite(declaredStatus) && declaredStatus >= 400 && declaredStatus < 600
+      ? declaredStatus
+      : 500;
+    res.status(status).json({ error: cleanErrorMessage(err) });
+  });
+
+  return await new Promise((resolve, reject) => {
+    const server = app.listen(PORT, HOST, () => {
+      const address = server.address();
+      const actualPort = address && typeof address === 'object' ? address.port : PORT;
+      console.log(`Urdu Caption Studio server listening on http://${HOST}:${actualPort}`);
+      resolve(server);
+    });
+    server.once('error', reject);
+  });
+}
+
+export const serverReady = startServer();

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B0F17" />
+      <stop offset="50%" stop-color="#111827" />
+      <stop offset="100%" stop-color="#1E1B4B" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#FBBF24" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect x="36" y="36" width="440" height="440" rx="84" fill="none" stroke="url(#accent)" stroke-width="10" stroke-opacity="0.55" />
+  <text x="416" y="116" text-anchor="end" font-family="monospace" font-weight="700" font-size="34" fill="#F59E0B">PLAY ▶</text>
+  <text x="256" y="295" text-anchor="middle" font-family="serif" font-weight="700" font-size="148" fill="#FFFFFF">اردو</text>
+  <rect x="116" y="368" width="280" height="22" rx="11" fill="url(#accent)" />
+  <rect x="156" y="408" width="200" height="14" rx="7" fill="#94A3B8" opacity="0.6" />
+</svg>

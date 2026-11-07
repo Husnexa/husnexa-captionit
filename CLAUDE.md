@@ -1,0 +1,146 @@
+# CLAUDE.md — Urdu Caption Studio Handover & Architecture Guide
+
+> **Project**: Urdu Caption Studio (`urdu-caption-studio`)
+> **Purpose**: Local-first video captioning studio for spoken **Urdu & Punjabi** short-form and long-form clips with **RTL Nastaliq** typography (`Noto Nastaliq Urdu`, `Jameel Noori Nastaleeq`, custom `.ttf`/`.otf`), **5 Hz blinking emojis** during silent gaps, **Retro VHS grading**, manual aspect ratio & framing controls, Roman-to-Urdu/Punjabi transliteration, and **dual-mode rendering** (Browser 30fps Canvas + Audio WebM exporter & Hyperframes deterministic HTML/CLI generator).
+
+---
+
+## 1. Quick Start & Commands (Claude Code Reference)
+
+```bash
+# Install dependencies (uses .npmrc with legacy-peer-deps=true)
+npm install
+
+# Run full-stack development server (Express + Vite middleware on http://localhost:3000)
+npm run dev
+
+# Type-check TypeScript (frontend + server)
+npm run lint
+
+# Build production frontend (dist/) and bundled CJS backend (dist-server/server.cjs)
+npm run build
+npm run build:server
+
+# Build frontend/backend bundles and run the native Electron desktop window
+npm run desktop
+
+# Package a Windows installer into dist-desktop/
+npm run desktop:exe
+```
+
+### Windows One-Click Batch Scripts
+- `Start-Urdu-Caption-Studio.bat`: Opens the packaged desktop app when available, otherwise runs the Electron desktop build from the project.
+- `Build-Windows-Desktop-EXE.bat`: Installs locked project dependencies and builds the Windows installer into `dist-desktop\`.
+
+---
+
+## 2. Tech Stack & Architecture
+
+- **Frontend**: React 19 + TypeScript + Tailwind CSS v4 (`@tailwindcss/vite`) + Lucide Icons + Vite PWA (`vite-plugin-pwa`).
+- **Backend (`server.ts`)**: Express 4 + Multer (video/font uploads) + `@google/genai` (Gemini 2.5 Flash free-tier audio/video transcription & Roman-to-Urdu/Punjabi transliteration) + local `whisper` CLI fallback (`whisper-ctranslate2` or `whisper`) + `npx hyperframes` CLI renderer.
+- **Desktop Packaging**:
+  1. **Electron (`electron-main.cjs` + `electron-builder.json`)**: Starts the bundled `dist-server/server.cjs` on a private loopback port, stores writable user data under Electron's user-data directory (`UCS_USER_DATA_DIR`), and opens a native desktop `BrowserWindow`.
+  2. **Project files**: Save or reopen caption projects as `.ucs.json` backups.
+  3. **PWA (`vite.config.ts`)**: Browser version supports offline service worker caching and browser installation.
+
+---
+
+## 3. Repository File Map
+
+```text
+├── CLAUDE.md                        # This handover & architecture guide for Claude Code
+├── package.json                     # Scripts, dependencies, Electron entry ("main": "electron-main.cjs")
+├── .npmrc                           # legacy-peer-deps=true for clean Windows npm installs
+├── .env.example                     # GEMINI_API_KEY and APP_URL template
+├── server.ts                        # Express backend: ASR pipeline and transliteration
+├── electron-main.cjs                # Electron main process for standalone Windows/Desktop .exe
+├── scripts/mms_align.py             # MMS forced aligner: exact word timings for Gemini's text
+├── scripts/mms_align_setup.py       # Downloads/verifies the aligner model
+├── electron-builder.json            # Electron Builder config targeting the Windows NSIS installer
+├── Start-Urdu-Caption-Studio.bat    # Windows 1-click desktop launcher
+├── Build-Windows-Desktop-EXE.bat    # Windows 1-click .exe builder
+├── vite.config.ts                   # Vite + Tailwind v4 + VitePWA configuration
+└── src/
+    ├── App.tsx                      # Root studio layout, job state, SSE listener, keyboard shortcuts (Space, Arrows)
+    ├── types/studio.ts              # Core data contracts: CaptionsProject, Caption, Word, StyleConfig, OverlayConfig, JobRecord
+    ├── utils/
+    │   ├── urduSegmenter.ts         # RTL word-to-caption segmenter, silent gap emoji detector, SRT & Hyperframes HTML generator
+    │   └── samplePresets.ts         # Built-in reference clips/captions
+    ├── hooks/
+    │   └── usePWAInstall.ts         # PWA install prompt & offline status hooks
+    └── components/
+        ├── BeginnerKit.tsx          # Step bar, export step, first-run tour, help menu
+        ├── VideoStageCompositor.tsx # Interactive HTML5 Canvas stage: manual aspect ratios, Fit/Fill/Stretch, blur bars, zoom/pan, 30fps WebM+Audio recorder
+        ├── CaptionEditorPanel.tsx   # RTL Nastaliq line editor, clickable word chips, Roman-to-Urdu/Punjabi converter, character pad, Find & Replace, Split/Merge, Timing Shift
+        ├── StyleAndEmojiPanel.tsx   # Typography presets, font scale (70%–160%), custom .ttf/.otf font upload, Y-position, 5 Hz emojis, VHS sliders
+        ├── OverlayPanel.tsx         # Caption look, tint, grain, light leaks, progress bar, title card
+        ├── TimelineScrubber.tsx     # Draggable caption/emoji timeline tracks
+        ├── SystemSetupModal.tsx     # Gemini key, Python/Whisper/ffmpeg status and installer
+        └── ProjectFileModal.tsx     # Import and export .ucs.json project files
+```
+
+---
+
+## 4. Core Data Models (`src/types/studio.ts`)
+
+- **`CaptionsProject`**:
+  - `video`: `{ file, width, height, nativeWidth, nativeHeight, fps, duration, aspectPreset ('original' | '9:16' | '1:1' | '4:5' | '16:9'), fitMode ('contain' | 'cover' | 'stretch'), blurPadding, zoom (0.5–2.5), panX, panY }`
+  - `style`: `{ preset ('Yellow Pop' | 'White Clean' | 'Cyan Glow' | 'Red Alert'), fontFamily, customFontUrl, customFontName, fontSize, fontScale (0.7–1.6), positionY (50–90%), showEmojis, emojis[], vhs: { scanlines, rgbShift, noise, vignette, warmTint } }`
+  - `words`: `Word[]` (`{ text, start, end, confidence }`)
+  - `captions`: `Caption[]` (`{ id, index, text, start, end, words[], activeWordHighlight }`)
+  - `emojiSegments`: `EmojiSegment[]` (`{ id, emoji, start, end, frequencyHz: 5 }`)
+
+---
+
+## 5. Key Subsystems & Implementation Details
+
+### A. Zero-Cost ASR Pipeline (`server.ts`)
+1. **Primary (`gemini-free`)**: Uses `@google/genai` with `gemini-2.5-flash` (and fallback models `gemini-2.5-flash-lite`, `gemini-2.0-flash`) to transcribe uploaded audio/video directly into pipe-delimited timestamped Urdu Nastaliq (`start|end|urdu phrase`), parsed into word-level timestamps.
+2. **SHA-256 Transcript Cache**: Computes SHA-256 of uploaded media files in `data/` so re-uploading the same clip reuses cached word timestamps immediately.
+3. **Exact word timing (MMS forced aligner, optional but recommended)**: `scripts/mms_align.py` takes Gemini's phrases (right words, rough times) and finds when each word is spoken, using the free `MahmoudAshraf/mms-300m-1130-forced-aligner` CTC model (~1.2 GB) with a small pure-Python/numpy CTC Viterbi (no C++ compiler needed, so it installs on any Windows PC). Text is romanized with `uroman`, aligned in ~25 s windows with 3 s padding and wildcard edges, and each phrase gets a confidence score. Phrases below the threshold fall back to Gemini's times. It lives in its own venv (`runtime/aligner-venv`) with its model cache in `runtime/aligner-hf`, installed from System Setup (`POST /api/system/setup/install-aligner`). When it is ready, Whisper is not used for timing. Transcripts are cached per file hash under `:aligned-mms-v1`.
+4. **Offline Fallback (`local-whisper`)**: Runs `scripts/whisper_words.py` with a Python interpreter that can import `faster-whisper`, either the isolated venv installed by System Setup or a system-wide install.
+
+### B. Manual Video Aspect Ratio & Framing (`VideoStageCompositor.tsx` & `StyleAndEmojiPanel.tsx`)
+- Uploaded videos default to **`original`** (preserving their exact native width & height without forced 9:16 cropping).
+- Users can switch at any time between `Original`, `9:16`, `1:1`, `4:5`, and `16:9`.
+- Framing controls include **Fit (`contain`)**, **Fill (`cover`)**, **Stretch (`stretch`)**, **Blur Background Bars**, **Zoom (`50%–250%`)**, and **Drag-on-Canvas Panning (`panX`, `panY`)**.
+- All framing settings synchronize across the live Canvas preview, Browser `.webm` export, and generated Hyperframes `index.html`.
+
+### C. Urdu & Punjabi Word Correction Suite (`CaptionEditorPanel.tsx`)
+- **Direct RTL Nastaliq Input**: Full line editing with automatic word-token resync (`syncWordsFromText`).
+- **Clickable Word Chips**: Click any individual word chip below a caption line to open an inline editor where you can fix that single word or click **"All Lines"** to replace that misspelled word across the entire project.
+- **Roman-to-Urdu / Punjabi Transliteration Bar**: Type Roman script (e.g., `kya haal hai`, `tussi kithe ho`) and convert via `/api/transliterate` (Gemini 2.5 Flash) with an instant offline dictionary + phonetic fallback.
+- **Urdu / Punjabi Character Pad**: 1-click insertion of hard-to-type RTL letters (`ٹ ڈ ڑ ں ہ ھ ے گ چ پ ژ ء آ أ ئ`).
+- **Find & Replace + Global Timing Shift**: Bulk word replacement and `-0.2s` / `+0.2s` global timestamp nudging.
+
+### D. Canvas Compositor & Browser Video Exporter (`VideoStageCompositor.tsx`)
+- Renders video frame + blurred letterbox backdrop + VHS grading (`applyVhsGradingToCanvas`) + RTL Nastaliq caption pill with automatic horizontal width clamping (`maxTextWidth = width * 0.88`) + 5 Hz blinking emoji overlay (`Math.floor(currentTime * 10) % 2 === 0`).
+- **Full-Clip Export**: Uses `canvas.captureStream(30)` plus the video element's audio tracks to record into `.webm`, then converts composite exports to `.mp4` through `/api/convert-mp4` when ffmpeg is available. The current object URL is released automatically after the download starts.
+
+---
+
+## 6. API Endpoints (`server.ts`)
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/jobs` | List all jobs & environment details |
+| `POST` | `/api/jobs` | Upload video (`multipart/form-data`) and create a job |
+| `POST` | `/api/jobs/:id/transcribe` | Run Gemini or local Whisper ASR for a job |
+| `PUT` | `/api/jobs/:id/captions` | Save the updated `CaptionsProject` & regenerate artifacts |
+| `DELETE` | `/api/jobs/:id` | Delete a job and its uploaded media/artifacts from `data/` and `uploads/` |
+| `POST` | `/api/system/setup/install-aligner` | Install the MMS aligner (venv + CPU PyTorch + model); progress is in `GET /api/system/setup` → `aligner` |
+| `POST` | `/api/system/setup/cancel-aligner` | Cancel a running aligner install (downloaded files are kept) |
+| `POST` | `/api/fonts/upload` | Upload custom `.ttf` / `.otf` / `.woff2` Urdu font |
+| `POST` | `/api/transliterate` | Convert Roman Urdu/Punjabi text into Urdu Nastaliq script |
+| `POST` | `/api/jobs/:id/render` | Run the local `npx hyperframes` check/render pipeline |
+| `GET` | `/api/jobs/:id/events` | SSE stream for live job progress updates |
+| `GET` | `/api/jobs/:id/download/:file` | Download captions, HTML/cmd artifacts, or rendered `final.mp4` / `overlay.mov` / `overlay.webm` |
+
+---
+
+## 7. Suggested Next Tasks for Claude Code
+
+When continuing development in Claude Code, common enhancements include:
+1. **FFmpeg Direct MP4 Transcode**: In `server.ts`, add an endpoint or post-processing hook that converts the browser-recorded `.webm` into `.mp4 (H.264 + AAC)` when local `ffmpeg` is detected.
+2. **Multi-Line Word-by-Word Karaoke Highlight**: Enhance `drawUrduCaptionOverlay` in `src/components/VideoStageCompositor.tsx` to highlight the currently spoken word (`word.start <= currentTime <= word.end`) in an accent color while keeping the full Nastaliq ligatures intact.
+3. **Custom Preset Templates**: Allow users to save and name their own custom style + VHS + font presets to `localStorage` or `data/presets.json`.

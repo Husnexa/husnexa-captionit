@@ -1,0 +1,50 @@
+{
+  "name": "urdu-caption-studio",
+  "private": true,
+  "version": "1.1.2",
+  "description": "Local-first video captioning studio for spoken Urdu and Punjabi clips with RTL Nastaliq typography, 5 Hz blinking emojis, and Retro VHS styling.",
+  "author": "Urdu Caption Studio",
+  "main": "electron-main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "build": "vite build",
+    "build:server": "esbuild server.ts --bundle --platform=node --format=cjs --outfile=dist-server/server.cjs --external:vite",
+    "start": "tsx server.ts",
+    "predesktop": "npm run build && npm run build:server",
+    "desktop": "electron electron-main.cjs",
+    "desktop:exe": "npm run build && npm run build:server && electron-builder --win --config electron-builder.json && node scripts/clean-old-desktop-builds.mjs",
+    "preview": "vite preview",
+    "clean": "node -e \"['dist','dist-server','server.js'].forEach(d=>{try{fs.rmSync(d,{recursive:true,force:true})}catch{}})\"",
+    "lint": "tsc --noEmit",
+    "test": "tsx --test src/__tests__/*.test.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^2.32.0",
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2",
+    "lucide-react": "^0.546.0",
+    "motion": "^12.23.24",
+    "multer": "^2.5.0",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/express": "^4.17.21",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "autoprefixer": "^10.4.21",
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.28.0",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.0",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}

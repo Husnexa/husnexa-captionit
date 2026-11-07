@@ -1,0 +1,363 @@
+import React from 'react';
+import { RotateCcw } from 'lucide-react';
+import {
+  CaptionLook,
+  CaptionsProject,
+  DEFAULT_OVERLAY,
+  OverlayConfig,
+  OverlayTint,
+  resolveOverlay,
+} from '../types/studio';
+
+interface OverlayPanelProps {
+  project: CaptionsProject;
+  onUpdateProject: (next: CaptionsProject) => void;
+  onSeek: (timeSec: number) => void;
+}
+
+const LOOKS: { id: CaptionLook; label: string; hint: string }[] = [
+  { id: 'classic', label: 'Classic', hint: 'Plain text with a soft shadow' },
+  { id: 'box', label: 'Box', hint: 'Text on a dark plate, easy to read' },
+  { id: 'outline', label: 'Outline', hint: 'Bold black edge around the letters' },
+  { id: 'neon', label: 'Neon', hint: 'Glowing text in your accent color' },
+];
+
+const TINTS: { id: OverlayTint; label: string }[] = [
+  { id: 'none', label: 'None' },
+  { id: 'warm', label: 'Warm' },
+  { id: 'cool', label: 'Cool' },
+  { id: 'rose', label: 'Rose' },
+  { id: 'sepia', label: 'Sepia' },
+  { id: 'mono', label: 'Black & white' },
+];
+
+const COLOR_CHOICES = ['#FFFFFF', '#FACC15', '#FB923C', '#F87171', '#F472B6', '#A78BFA', '#38BDF8', '#34D399'];
+
+const QUICK_LOOKS: { name: string; hint: string; patch: Partial<OverlayConfig> }[] = [
+  { name: 'Plain', hint: 'No effects', patch: {} },
+  {
+    name: 'Cinematic',
+    hint: 'Bars, dark edges, warm color',
+    patch: { letterbox: 0.1, vignette: 0.45, grain: 0.25, tint: 'warm', tintAmount: 0.2 },
+  },
+  {
+    name: 'Dreamy',
+    hint: 'Soft glow and light leaks',
+    patch: { glow: 0.55, lightLeaks: 0.5, tint: 'rose', tintAmount: 0.18, vignette: 0.2 },
+  },
+  {
+    name: 'Old film',
+    hint: 'Grain and sepia',
+    patch: { grain: 0.6, tint: 'sepia', tintAmount: 0.5, vignette: 0.5 },
+  },
+  {
+    name: 'Neon night',
+    hint: 'Glowing captions, cool tone',
+    patch: { captionLook: 'neon', accentColor: '#38BDF8', glow: 0.35, tint: 'cool', tintAmount: 0.22, vignette: 0.3 },
+  },
+  {
+    name: 'Karaoke',
+    hint: 'Highlights each spoken word',
+    patch: { wordHighlight: true, captionLook: 'outline', accentColor: '#FACC15', progressBar: true },
+  },
+];
+
+const Section: React.FC<{ title: string; hint?: string; children: React.ReactNode }> = ({ title, hint, children }) => (
+  <section className="p-4 bg-[#0B0F17] border border-slate-800 rounded-xl space-y-3">
+    <div>
+      <h3 className="text-sm font-semibold text-slate-100">{title}</h3>
+      {hint && <p className="text-xs text-slate-400 mt-0.5">{hint}</p>}
+    </div>
+    {children}
+  </section>
+);
+
+const Slider: React.FC<{
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  format?: (v: number) => string;
+  onChange: (v: number) => void;
+}> = ({ label, value, min = 0, max = 1, step = 0.01, format, onChange }) => (
+  <label className="flex items-center gap-3 text-xs text-slate-300">
+    <span className="w-28 shrink-0">{label}</span>
+    <input
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      onChange={(e) => onChange(parseFloat(e.target.value))}
+      className="flex-1 accent-amber-500"
+    />
+    <span className="w-12 text-right tabular-nums text-slate-400">
+      {format ? format(value) : `${Math.round(value * 100)}%`}
+    </span>
+  </label>
+);
+
+const Swatches: React.FC<{ value: string; onChange: (hex: string) => void }> = ({ value, onChange }) => (
+  <div className="flex flex-wrap items-center gap-1.5">
+    {COLOR_CHOICES.map((hex) => (
+      <button
+        key={hex}
+        type="button"
+        onClick={() => onChange(hex)}
+        title={hex}
+        style={{ background: hex }}
+        className={`w-6 h-6 rounded-full border-2 ${
+          value.toLowerCase() === hex.toLowerCase() ? 'border-white' : 'border-slate-700 hover:border-slate-500'
+        }`}
+      />
+    ))}
+    <input
+      type="color"
+      value={/^#[0-9a-f]{6}$/i.test(value) ? value : '#ffffff'}
+      onChange={(e) => onChange(e.target.value)}
+      title="Pick any color"
+      className="w-7 h-7 rounded bg-transparent border border-slate-700 cursor-pointer"
+    />
+  </div>
+);
+
+const Toggle: React.FC<{ checked: boolean; onChange: (v: boolean) => void; label: string }> = ({
+  checked,
+  onChange,
+  label,
+}) => (
+  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-200 cursor-pointer">
+    <input
+      type="checkbox"
+      checked={checked}
+      onChange={(e) => onChange(e.target.checked)}
+      className="rounded border-slate-700 bg-slate-900 text-amber-500"
+    />
+    {label}
+  </label>
+);
+
+export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdateProject, onSeek }) => {
+  const ov = resolveOverlay(project.style);
+
+  const patch = (next: Partial<OverlayConfig>) =>
+    onUpdateProject({
+      ...project,
+      style: { ...project.style, overlay: { ...project.style.overlay, ...next } },
+    });
+
+  const applyQuickLook = (next: Partial<OverlayConfig>) =>
+    onUpdateProject({
+      ...project,
+      style: {
+        ...project.style,
+        // a quick look replaces the effect settings but keeps the title card and progress bar the user typed
+        overlay: {
+          ...DEFAULT_OVERLAY,
+          titleCard: ov.titleCard,
+          titleText: ov.titleText,
+          titleSubtext: ov.titleSubtext,
+          titleSeconds: ov.titleSeconds,
+          progressColor: ov.progressColor,
+          progressPosition: ov.progressPosition,
+          progressThickness: ov.progressThickness,
+          captionColor: ov.captionColor,
+          ...next,
+        },
+      },
+    });
+
+  const fieldCls =
+    'w-full px-3 py-2 text-sm bg-[#111827] border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500';
+
+  return (
+    <div className="p-4 space-y-4 overflow-y-auto h-full">
+      {/* One-click looks */}
+      <Section title="Quick looks" hint="Pick one to start, then fine-tune below.">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          {QUICK_LOOKS.map((q) => (
+            <button
+              key={q.name}
+              type="button"
+              onClick={() => applyQuickLook(q.patch)}
+              className="text-left px-3 py-2 rounded-lg border border-slate-700 bg-[#111827] hover:border-amber-500/60 hover:bg-slate-800"
+            >
+              <span className="block text-sm font-medium text-slate-100">{q.name}</span>
+              <span className="block text-[11px] text-slate-500 mt-0.5">{q.hint}</span>
+            </button>
+          ))}
+        </div>
+      </Section>
+
+      {/* Caption looks */}
+      <Section title="Caption style" hint="How the words look on the video.">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {LOOKS.map((l) => (
+            <button
+              key={l.id}
+              type="button"
+              onClick={() => patch({ captionLook: l.id })}
+              title={l.hint}
+              className={`px-3 py-2 rounded-lg border text-sm ${
+                ov.captionLook === l.id
+                  ? 'border-amber-500 bg-amber-500/15 text-amber-100'
+                  : 'border-slate-700 bg-[#111827] text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              {l.label}
+              <span className="block text-[10px] text-slate-500 mt-0.5 leading-tight">{l.hint}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs text-slate-400">Text color</p>
+          <Swatches value={ov.captionColor} onChange={(hex) => patch({ captionColor: hex })} />
+        </div>
+
+        <div className="space-y-2">
+          <Toggle
+            checked={ov.wordHighlight}
+            onChange={(v) => patch({ wordHighlight: v })}
+            label="Highlight the word being spoken"
+          />
+          {ov.wordHighlight && (
+            <div className="space-y-2 pl-6">
+              <p className="text-xs text-slate-400">Highlight color</p>
+              <Swatches value={ov.accentColor} onChange={(hex) => patch({ accentColor: hex })} />
+            </div>
+          )}
+          {!ov.wordHighlight && ov.captionLook === 'neon' && (
+            <div className="space-y-2 pl-6">
+              <p className="text-xs text-slate-400">Glow color</p>
+              <Swatches value={ov.accentColor} onChange={(hex) => patch({ accentColor: hex })} />
+            </div>
+          )}
+        </div>
+      </Section>
+
+      {/* Visual effects */}
+      <Section title="Picture effects" hint="Layers on top of your video.">
+        <Slider label="Film grain" value={ov.grain} onChange={(v) => patch({ grain: v })} />
+        <Slider label="Light leaks" value={ov.lightLeaks} onChange={(v) => patch({ lightLeaks: v })} />
+        <Slider label="Soft glow" value={ov.glow} onChange={(v) => patch({ glow: v })} />
+        <Slider label="Dark edges" value={ov.vignette} onChange={(v) => patch({ vignette: v })} />
+        <Slider
+          label="Cinema bars"
+          value={ov.letterbox}
+          max={0.2}
+          step={0.005}
+          format={(v) => (v < 0.01 ? 'Off' : `${Math.round(v * 100)}%`)}
+          onChange={(v) => patch({ letterbox: v })}
+        />
+
+        <div className="pt-1 space-y-2">
+          <p className="text-xs text-slate-400">Color tint</p>
+          <div className="flex flex-wrap gap-1.5">
+            {TINTS.map((tint) => (
+              <button
+                key={tint.id}
+                type="button"
+                onClick={() => patch({ tint: tint.id })}
+                className={`px-3 py-1.5 text-xs rounded-full border ${
+                  ov.tint === tint.id
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-100'
+                    : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                {tint.label}
+              </button>
+            ))}
+          </div>
+          {ov.tint !== 'none' && (
+            <Slider label="Tint strength" value={ov.tintAmount} onChange={(v) => patch({ tintAmount: v })} />
+          )}
+        </div>
+      </Section>
+
+      {/* Progress bar */}
+      <Section title="Progress bar" hint="A thin bar that fills up as the video plays.">
+        <Toggle checked={ov.progressBar} onChange={(v) => patch({ progressBar: v })} label="Show a progress bar" />
+        {ov.progressBar && (
+          <div className="space-y-3 pl-6">
+            <div className="flex gap-1.5">
+              {(['bottom', 'top'] as const).map((pos) => (
+                <button
+                  key={pos}
+                  type="button"
+                  onClick={() => patch({ progressPosition: pos })}
+                  className={`px-3 py-1.5 text-xs rounded-full border ${
+                    ov.progressPosition === pos
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-100'
+                      : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {pos === 'bottom' ? 'At the bottom' : 'At the top'}
+                </button>
+              ))}
+            </div>
+            <Swatches value={ov.progressColor} onChange={(hex) => patch({ progressColor: hex })} />
+            <Slider
+              label="Thickness"
+              value={ov.progressThickness}
+              min={2}
+              max={14}
+              step={1}
+              format={(v) => `${v}px`}
+              onChange={(v) => patch({ progressThickness: v })}
+            />
+          </div>
+        )}
+      </Section>
+
+      {/* Title card */}
+      <Section title="Title at the start" hint="Shows a title over the first seconds of the video.">
+        <Toggle checked={ov.titleCard} onChange={(v) => patch({ titleCard: v })} label="Show a title card" />
+        {ov.titleCard && (
+          <div className="space-y-3 pl-6">
+            <input
+              type="text"
+              value={ov.titleText}
+              onChange={(e) => patch({ titleText: e.target.value })}
+              placeholder="Title (Urdu or English)"
+              className={fieldCls}
+            />
+            <input
+              type="text"
+              value={ov.titleSubtext}
+              onChange={(e) => patch({ titleSubtext: e.target.value })}
+              placeholder="Smaller line under it (optional)"
+              className={fieldCls}
+            />
+            <Slider
+              label="Shown for"
+              value={ov.titleSeconds}
+              min={1}
+              max={6}
+              step={0.5}
+              format={(v) => `${v}s`}
+              onChange={(v) => patch({ titleSeconds: v })}
+            />
+            <button
+              type="button"
+              onClick={() => onSeek(Math.min(1.2, ov.titleSeconds / 2))}
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-700 bg-[#111827] hover:bg-slate-800 text-slate-200"
+            >
+              Jump to the start to see it
+            </button>
+          </div>
+        )}
+      </Section>
+
+      <button
+        type="button"
+        onClick={() => onUpdateProject({ ...project, style: { ...project.style, overlay: undefined } })}
+        className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#111827] hover:bg-slate-800 text-slate-300 inline-flex items-center gap-1.5"
+      >
+        <RotateCcw className="w-3.5 h-3.5" />
+        Reset all overlays
+      </button>
+    </div>
+  );
+};

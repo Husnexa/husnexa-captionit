@@ -1,0 +1,244 @@
+import React, { useRef, useState } from 'react';
+import { CheckCircle2, Download, FolderUp, X } from 'lucide-react';
+import {
+  Caption,
+  CaptionsProject,
+  DEFAULT_OVERLAY,
+  DEFAULT_RETRO_GRADING,
+  EmojiSegment,
+  RetroGrading,
+  StyleConfig,
+  Word,
+} from '../types/studio';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
+
+export const OfflineIndicator: React.FC = () => {
+  const isOnline = useOnlineStatus();
+  if (isOnline) return null;
+
+  return (
+    <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 shadow-lg">
+      <span className="h-2 w-2 animate-pulse rounded-full bg-slate-950" />
+      Offline mode
+    </div>
+  );
+};
+
+interface ProjectFileModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  jobTitle: string;
+  project: CaptionsProject;
+  onImportProject: (imported: CaptionsProject, fileName: string) => void;
+}
+
+type JsonRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): JsonRecord | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as JsonRecord) : null;
+}
+
+function asNumber(value: unknown, fallback: number): number {
+  const result = Number(value);
+  return Number.isFinite(result) ? result : fallback;
+}
+
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function normaliseWord(value: unknown): Word | null {
+  const word = asRecord(value);
+  if (!word) return null;
+  const text = asString(word.text).trim();
+  const start = Number(word.start);
+  const end = Number(word.end);
+  if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+  return {
+    text,
+    start: Math.max(0, start),
+    end: Math.max(start + 0.01, end),
+    ...(Number.isFinite(Number(word.confidence)) ? { confidence: Number(word.confidence) } : {}),
+  };
+}
+
+/** Repairs partially written or older .ucs.json files instead of letting undefined fields reach the renderer. */
+export function normaliseImportedProject(value: unknown): CaptionsProject {
+  const raw = asRecord(value);
+  if (!raw) throw new Error('This file is not a valid Urdu Caption Studio project.');
+
+  const rawCaptions = Array.isArray(raw.captions) ? raw.captions : null;
+  if (!rawCaptions) throw new Error('This project has no caption list.');
+
+  const captions: Caption[] = rawCaptions.map((entry, index) => {
+    const caption = asRecord(entry);
+    if (!caption) throw new Error(`Caption ${index + 1} is not valid.`);
+    const start = Number(caption.start);
+    const end = Number(caption.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+      throw new Error(`Caption ${index + 1} has invalid start/end times.`);
+    }
+    const words = Array.isArray(caption.words)
+      ? caption.words.map(normaliseWord).filter((word): word is Word => Boolean(word))
+      : undefined;
+    return {
+      id: asString(caption.id) || `cap-import-${index + 1}`,
+      start: Math.max(0, start),
+      end,
+      text: asString(caption.text),
+      fadeOut: Boolean(caption.fadeOut),
+      ...(words && words.length > 0 ? { words } : {}),
+    };
+  });
+
+  const rawVideo = asRecord(raw.video);
+  if (!rawVideo) throw new Error('This project has no video information.');
+  const duration = Number(rawVideo.duration);
+  if (!Number.isFinite(duration) || duration <= 0) {
+    throw new Error('This project has no valid video duration.');
+  }
+  const aspect = ['original', '9:16', '1:1', '4:5', '16:9'].includes(asString(rawVideo.aspect))
+    ? (asString(rawVideo.aspect) as CaptionsProject['video']['aspect'])
+    : 'original';
+  const width = Math.max(1, asNumber(rawVideo.width, aspect === '9:16' ? 1080 : 1280));
+  const height = Math.max(1, asNumber(rawVideo.height, aspect === '9:16' ? 1920 : 720));
+  const fitMode = ['contain', 'cover', 'stretch'].includes(asString(rawVideo.fitMode))
+    ? (asString(rawVideo.fitMode) as CaptionsProject['video']['fitMode'])
+    : 'contain';
+
+  const rawStyle = asRecord(raw.style) ?? {};
+  const rawOverlay = asRecord(rawStyle.overlay) ?? {};
+  const rawGrading = asRecord(rawStyle.grading) ?? {};
+  const grading: RetroGrading = { ...DEFAULT_RETRO_GRADING };
+  for (const key of Object.keys(DEFAULT_RETRO_GRADING) as (keyof RetroGrading)[]) {
+    grading[key] = Math.min(1, Math.max(0, asNumber(rawGrading[key], DEFAULT_RETRO_GRADING[key])));
+  }
+  const style: StyleConfig = {
+    preset: asString(rawStyle.preset, 'retro-nastaliq'),
+    retro: rawStyle.retro !== false,
+    emojiBlink: rawStyle.emojiBlink !== false,
+    emojis: asString(rawStyle.emojis, '😭💔🥀'),
+    credit: asString(rawStyle.credit),
+    playLabel: rawStyle.playLabel !== false,
+    roundedFrame: rawStyle.roundedFrame !== false,
+    position: Math.min(0.8, Math.max(0.12, asNumber(rawStyle.position, 0.58))),
+    fontScale: Math.min(1.6, Math.max(0.7, asNumber(rawStyle.fontScale, 1))),
+    fontFamily: asString(rawStyle.fontFamily, 'Noto Nastaliq Urdu'),
+    overlay: { ...DEFAULT_OVERLAY, ...rawOverlay },
+    grading,
+    ...(asString(rawStyle.customFontUrl) ? { customFontUrl: asString(rawStyle.customFontUrl) } : {}),
+    ...(asString(rawStyle.customFontName) ? { customFontName: asString(rawStyle.customFontName) } : {}),
+  };
+
+  const emojiSegments: EmojiSegment[] = (Array.isArray(raw.emojiSegments) ? raw.emojiSegments : [])
+    .flatMap((entry, index) => {
+      const segment = asRecord(entry);
+      if (!segment) return [];
+      const start = Number(segment.start);
+      const end = Number(segment.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [];
+      return [{
+        id: asString(segment.id) || `em-import-${index + 1}`,
+        start: Math.max(0, start),
+        end,
+        emojis: asString(segment.emojis, style.emojis),
+        ...(asString(segment.reason) ? { reason: asString(segment.reason) } : {}),
+      }];
+    });
+
+  const words = (Array.isArray(raw.words) ? raw.words : [])
+    .map(normaliseWord)
+    .filter((word): word is Word => Boolean(word));
+  const fallbackWords = captions.flatMap((caption) => caption.words ?? []);
+
+  return {
+    video: {
+      file: asString(rawVideo.file, 'input.mp4'),
+      width,
+      height,
+      nativeWidth: Math.max(1, asNumber(rawVideo.nativeWidth, width)),
+      nativeHeight: Math.max(1, asNumber(rawVideo.nativeHeight, height)),
+      fps: Math.max(1, asNumber(rawVideo.fps, 30)),
+      duration,
+      aspect,
+      fitMode,
+      blurPadding: rawVideo.blurPadding !== false,
+      zoom: Math.min(2.5, Math.max(0.5, asNumber(rawVideo.zoom, 1))),
+      panX: Math.min(80, Math.max(-80, asNumber(rawVideo.panX, 0))),
+      panY: Math.min(80, Math.max(-80, asNumber(rawVideo.panY, 0))),
+      ...(asString(rawVideo.videoUrl) ? { videoUrl: asString(rawVideo.videoUrl) } : {}),
+    },
+    style,
+    captions,
+    emojiSegments,
+    words: words.length > 0 ? words : fallbackWords,
+  };
+}
+
+export const ProjectFileModal: React.FC<ProjectFileModalProps> = ({
+  isOpen,
+  onClose,
+  jobTitle,
+  project,
+  onImportProject,
+}) => {
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  if (!isOpen) return null;
+
+  const handleExport = () => {
+    const payload = JSON.stringify(project, null, 2);
+    const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    const cleanName = (jobTitle || 'project')
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^a-zA-Z0-9_-]/g, '_');
+    anchor.href = url;
+    anchor.download = `${cleanName}.ucs.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setFeedback('Project file saved.');
+  };
+
+  const handleImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const imported = normaliseImportedProject(JSON.parse(await file.text()));
+      onImportProject(imported, file.name.replace(/\.ucs\.json$|\.json$/i, ''));
+      setFeedback('Project file loaded.');
+    } catch (error: any) {
+      setFeedback(error?.message || 'Could not open this project file.');
+    } finally {
+      if (importInputRef.current) importInputRef.current.value = '';
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section role="dialog" aria-modal="true" aria-labelledby="project-file-title" className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#111827] shadow-2xl">
+        <header className="flex items-start justify-between border-b border-slate-800 px-5 py-4">
+          <div>
+            <h2 id="project-file-title" className="text-base font-semibold text-white">Project file</h2>
+            <p className="mt-1 text-xs text-slate-400">Save or reopen your captions, timing, and style.</p>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white" aria-label="Close project file dialog"><X className="h-4 w-4" /></button>
+        </header>
+        <div className="space-y-3 p-5">
+          <button type="button" onClick={handleExport} className="flex w-full items-center gap-3 rounded-xl border border-slate-700 bg-[#0B0F17] p-4 text-left hover:border-amber-500/50 hover:bg-slate-900">
+            <Download className="h-4 w-4 text-amber-400" />
+            <span><span className="block text-sm font-medium text-white">Save project file</span><span className="mt-0.5 block text-xs text-slate-400">Creates a .ucs.json backup</span></span>
+          </button>
+          <button type="button" onClick={() => importInputRef.current?.click()} className="flex w-full items-center gap-3 rounded-xl border border-slate-700 bg-[#0B0F17] p-4 text-left hover:border-emerald-500/50 hover:bg-slate-900">
+            <FolderUp className="h-4 w-4 text-emerald-400" />
+            <span><span className="block text-sm font-medium text-white">Open project file</span><span className="mt-0.5 block text-xs text-slate-400">Load a .ucs.json backup</span></span>
+          </button>
+          <input ref={importInputRef} type="file" accept=".json,.ucs.json" onChange={handleImport} className="hidden" />
+          {feedback && <p className="flex items-center gap-2 rounded-lg bg-emerald-500/10 p-3 text-xs text-emerald-200" role="status"><CheckCircle2 className="h-4 w-4 shrink-0" />{feedback}</p>}
+        </div>
+      </section>
+    </div>
+  );
+};

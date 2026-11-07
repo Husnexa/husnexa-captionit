@@ -1,0 +1,1110 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import {
+  Upload,
+  Mic,
+  CheckCircle2,
+  Loader2,
+  AlertCircle,
+  Sparkles,
+  Subtitles,
+  ChevronRight,
+} from 'lucide-react';
+import {
+  AsrProviderId,
+  CaptionsProject,
+  JobRecord,
+  RenderStatusEvent,
+} from './types/studio';
+import { createInitialSampleJobs } from './utils/samplePresets';
+import { detectSilentGapsForEmojis } from './utils/urduSegmenter';
+import { VideoStageCompositor } from './components/VideoStageCompositor';
+import { CaptionEditorPanel } from './components/CaptionEditorPanel';
+import { StyleAndEmojiPanel } from './components/StyleAndEmojiPanel';
+import { OverlayPanel } from './components/OverlayPanel';
+import { TimelineScrubber } from './components/TimelineScrubber';
+import { SystemSetupModal } from './components/SystemSetupModal';
+import { OfflineIndicator, ProjectFileModal } from './components/ProjectFileModal';
+import {
+  ExportStep,
+  FlowStep,
+  HelpAndMore,
+  ProgressOverlay,
+  StepBar,
+  SyncHelper,
+  TourModal,
+  UndoRedo,
+} from './components/BeginnerKit';
+
+type WorkspaceTab = 'captions' | 'style-emojis';
+
+const TOUR_KEY = 'ucs.tour.v1';
+const HISTORY_LIMIT = 60;
+
+function readFlag(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writeFlag(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {}
+}
+function persistTourSeen() {
+  writeFlag(TOUR_KEY, '1');
+  fetch('/api/app-settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tourSeen: true }),
+  }).catch(() => {});
+}
+
+export default function App() {
+  const [jobs, setJobs] = useState<JobRecord[]>(() => createInitialSampleJobs());
+  const [activeJobId, setActiveJobId] = useState<string>('job-ref-42s');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('captions');
+  const [styleSubTab, setStyleSubTab] = useState<'style' | 'emojis' | 'overlays'>('style');
+
+  const [currentTime, setCurrentTime] = useState<number>(1.1);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [asrProvider, setAsrProvider] = useState<AsrProviderId>('local-whisper');
+  const [transcriptionLanguage, setTranscriptionLanguage] = useState<'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru'>('ur');
+  const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [isProjectFileOpen, setIsProjectFileOpen] = useState<boolean>(false);
+  const [isSystemSetupOpen, setIsSystemSetupOpen] = useState<boolean>(false);
+  const [isApiKeySettingsOpen, setIsApiKeySettingsOpen] = useState<boolean>(false);
+  const [apiKeyDraft, setApiKeyDraft] = useState<string>('');
+  const [apiKeyConfigured, setApiKeyConfigured] = useState<boolean>(false);
+  const [canSecurelyStoreApiKey, setCanSecurelyStoreApiKey] = useState<boolean>(false);
+  const [apiKeyBusy, setApiKeyBusy] = useState<boolean>(false);
+  const [apiKeyMessage, setApiKeyMessage] = useState<string>('');
+  const [banner, setBanner] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
+  const [sseStatus, setSseStatus] = useState<RenderStatusEvent | null>(null);
+
+  const [jobsLoaded, setJobsLoaded] = useState<boolean>(false);
+  const [welcomeDismissed, setWelcomeDismissed] = useState<boolean>(false);
+  const [welcomePreview, setWelcomePreview] = useState<boolean>(() =>
+    new URLSearchParams(window.location.search).has('welcome')
+  );
+  const [forceWelcome, setForceWelcome] = useState<boolean>(false);
+  const [isDragOver, setIsDragOver] = useState<boolean>(false);
+  const [flowStage, setFlowStage] = useState<'edit' | 'export'>('edit');
+  const [tourOpen, setTourOpen] = useState<boolean>(false);
+  const [exportRequest, setExportRequest] = useState<{
+    nonce: number;
+    mode: 'composite' | 'overlay';
+    format: 'mp4' | 'webm';
+  }>({ nonce: 0, mode: 'composite', format: 'mp4' });
+  const [exportState, setExportState] = useState<{ recording: boolean; converting: boolean; error?: string }>({
+    recording: false,
+    converting: false,
+  });
+
+  // Undo / redo history for the active clip
+  const historyRef = useRef<{ jobId: string; undo: CaptionsProject[]; redo: CaptionsProject[]; lastPush: number }>({
+    jobId: '',
+    undo: [],
+    redo: [],
+    lastPush: 0,
+  });
+  const [, setHistoryTick] = useState<number>(0);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const saveTimeoutsRef = useRef<Map<string, number>>(new Map());
+  const saveSequenceRef = useRef<Map<string, number>>(new Map());
+
+  const activeJob = jobs.find((j) => j.id === activeJobId) || jobs[0];
+  // Shown on first open (no uploaded clips yet); add ?welcome to the URL to preview it any time
+  const showWelcome =
+    jobsLoaded &&
+    (forceWelcome ||
+      welcomePreview ||
+      (!welcomeDismissed &&
+        jobs.every((j) => j.sampleType)));
+  const activeProjectRef = useRef<CaptionsProject>(activeJob.project);
+  activeProjectRef.current = activeJob.project;
+  const activeJobProgress = sseStatus?.jobId === activeJob.id ? sseStatus : null;
+  const flowStep: FlowStep = showWelcome ? 1 : flowStage === 'export' ? 3 : 2;
+  const hasCaptions = activeJob.project.captions.length > 0;
+
+  useEffect(() => {
+    Promise.all([
+      fetch('/api/jobs').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch('/api/app-settings').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ])
+      .then(([data, settings]) => {
+        if (Array.isArray(data?.jobs) && data.jobs.length > 0) {
+          setJobs((currentJobs) => {
+            const loadedById = new Map<string, JobRecord>(data.jobs.map((job: JobRecord) => [job.id, job]));
+            for (const current of currentJobs) {
+              const loaded = loadedById.get(current.id);
+              if (!loaded || Date.parse(current.updatedAt) > Date.parse(loaded.updatedAt)) {
+                loadedById.set(current.id, current);
+              }
+            }
+            return [...loadedById.values()];
+          });
+          const uploadedWithCaptions = data.jobs.find(
+            (j: JobRecord) => !j.sampleType && j.project?.captions?.length > 0
+          );
+          setActiveJobId((currentId) => currentId === 'job-ref-42s'
+            ? uploadedWithCaptions?.id || data.jobs[0].id
+            : currentId);
+        }
+        const tourSeen =
+          typeof settings?.tourSeen === 'boolean' ? settings.tourSeen : readFlag(TOUR_KEY) === '1';
+        setTourOpen(!tourSeen);
+        setApiKeyConfigured(Boolean(settings?.geminiApiKeyConfigured));
+        setCanSecurelyStoreApiKey(Boolean(settings?.canSecurelyStoreApiKey));
+        if (tourSeen) writeFlag(TOUR_KEY, '1');
+      })
+      .finally(() => setJobsLoaded(true));
+  }, []);
+
+  useEffect(() => {
+    if (!activeJobId) return;
+    setSseStatus(null);
+    const evSource = new EventSource(`/api/jobs/${activeJobId}/events`);
+    evSource.onmessage = (e) => {
+      try {
+        const parsed = JSON.parse(e.data) as RenderStatusEvent;
+        if (parsed.jobId === activeJobId) setSseStatus(parsed);
+      } catch {}
+    };
+    return () => {
+      evSource.close();
+    };
+  }, [activeJobId]);
+
+  // Global keyboard shortcuts (Space = Play/Pause, Left/Right = Seek ±1s) when not typing
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setIsPlaying((p) => !p);
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        setCurrentTime((t) => Math.max(0, Number((t - (e.shiftKey ? 0.2 : 1.0)).toFixed(2))));
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        setCurrentTime((t) =>
+          Math.min(
+            activeJob.project.video.duration,
+            Number((t + (e.shiftKey ? 0.2 : 1.0)).toFixed(2))
+          )
+        );
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeJob.project.video.duration]);
+
+  const handleDeleteActiveJob = async () => {
+    if (activeJob.sampleType) return;
+    if (!window.confirm(`Remove "${activeJob.title}" and all its captions? This can't be undone.`)) return;
+    const pendingSave = saveTimeoutsRef.current.get(activeJob.id);
+    if (pendingSave) {
+      window.clearTimeout(pendingSave);
+      saveTimeoutsRef.current.delete(activeJob.id);
+    }
+    saveSequenceRef.current.set(activeJob.id, (saveSequenceRef.current.get(activeJob.id) || 0) + 1);
+    try {
+      const res = await fetch(`/api/jobs/${activeJob.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('delete failed');
+      const remaining = jobs.filter((j) => j.id !== activeJob.id);
+      setJobs(remaining);
+      if (remaining.length > 0) {
+        setActiveJobId(remaining[0].id);
+      }
+      setForceWelcome(false);
+      setFlowStage('edit');
+      setCurrentTime(0);
+      setIsPlaying(false);
+      showMessage(`Removed clip "${activeJob.title}".`);
+    } catch {
+      showMessage('Failed to remove clip', 'error');
+    }
+  };
+
+  const showMessage = (text: string, type: 'info' | 'error' = 'info') => {
+    setBanner({ type, text });
+    setTimeout(() => {
+      setBanner((prev) => (prev?.text === text ? null : prev));
+    }, 5000);
+  };
+
+  const handleUpdateProject = useCallback(
+    (nextProject: CaptionsProject, opts?: { record?: boolean }) => {
+      if (opts?.record !== false) {
+        const h = historyRef.current;
+        if (h.jobId !== activeJob.id) {
+          historyRef.current = { jobId: activeJob.id, undo: [], redo: [], lastPush: 0 };
+        }
+        const hh = historyRef.current;
+        const now = Date.now();
+        // Quick successive edits (typing, dragging) count as a single undo step
+        if (hh.undo.length === 0 || now - hh.lastPush > 600) {
+          hh.undo.push(activeProjectRef.current);
+          if (hh.undo.length > HISTORY_LIMIT) hh.undo.shift();
+        }
+        hh.lastPush = now;
+        hh.redo = [];
+        setHistoryTick((n) => n + 1);
+      }
+      setJobs((prev) =>
+        prev.map((j) =>
+          j.id === activeJob.id
+            ? { ...j, project: nextProject, updatedAt: new Date().toISOString() }
+            : j
+        )
+      );
+
+      const jobId = activeJob.id;
+      const pendingSave = saveTimeoutsRef.current.get(jobId);
+      if (pendingSave) {
+        window.clearTimeout(pendingSave);
+      }
+      // Each clip keeps its own debounce. Switching clips must not cancel a pending save.
+      const sequence = (saveSequenceRef.current.get(jobId) || 0) + 1;
+      saveSequenceRef.current.set(jobId, sequence);
+      const timeout = window.setTimeout(async () => {
+        saveTimeoutsRef.current.delete(jobId);
+        const sentProject = nextProject;
+        try {
+          const res = await fetch(`/api/jobs/${jobId}/captions`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ project: sentProject }),
+          });
+          if (!res.ok) return;
+          const updatedJob = (await res.json()) as JobRecord;
+          if (!updatedJob?.id) return;
+          // Ignore out-of-order responses. Only the newest save for this clip may update the UI.
+          if (saveSequenceRef.current.get(jobId) !== sequence) return;
+          setJobs((prev) =>
+            prev.map((j) => {
+              if (j.id !== jobId) return j;
+              // If the user edited again after this request was sent, keep the newer local project.
+              const project = j.project === sentProject ? updatedJob.project : j.project;
+              return { ...j, ...updatedJob, project };
+            })
+          );
+        } catch {
+          // A transient network error should not discard local edits; the next edit retries.
+        }
+      }, 280);
+      saveTimeoutsRef.current.set(jobId, timeout);
+    },
+    [activeJob.id]
+  );
+
+  const canUndo = historyRef.current.jobId === activeJob.id && historyRef.current.undo.length > 0;
+  const canRedo = historyRef.current.jobId === activeJob.id && historyRef.current.redo.length > 0;
+
+  const handleUndo = useCallback(() => {
+    const h = historyRef.current;
+    if (h.jobId !== activeJob.id || h.undo.length === 0) return;
+    const previous = h.undo.pop()!;
+    h.redo.push(activeProjectRef.current);
+    h.lastPush = 0;
+    setHistoryTick((n) => n + 1);
+    handleUpdateProject(previous, { record: false });
+  }, [activeJob.id, handleUpdateProject]);
+
+  const handleRedo = useCallback(() => {
+    const h = historyRef.current;
+    if (h.jobId !== activeJob.id || h.redo.length === 0) return;
+    const next = h.redo.pop()!;
+    h.undo.push(activeProjectRef.current);
+    h.lastPush = 0;
+    setHistoryTick((n) => n + 1);
+    handleUpdateProject(next, { record: false });
+  }, [activeJob.id, handleUpdateProject]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
+
+  // Move every caption (and word / emoji block) earlier or later in one go
+  const handleShiftAll = (deltaSec: number) => {
+    const p = activeJob.project;
+    const dur = p.video.duration;
+    const mv = (t: number) => Number(Math.min(dur, Math.max(0, t + deltaSec)).toFixed(2));
+    handleUpdateProject({
+      ...p,
+      captions: p.captions.map((c) => ({
+        ...c,
+        start: mv(c.start),
+        end: mv(c.end),
+        words: c.words?.map((w) => ({ ...w, start: mv(w.start), end: mv(w.end) })),
+      })),
+      words: p.words?.map((w) => ({ ...w, start: mv(w.start), end: mv(w.end) })),
+      emojiSegments: p.emojiSegments.map((s) => ({ ...s, start: mv(s.start), end: mv(s.end) })),
+    });
+  };
+
+  const closeTour = () => {
+    setTourOpen(false);
+    persistTourSeen();
+  };
+
+  const saveGeminiApiKey = async () => {
+    setApiKeyBusy(true);
+    setApiKeyMessage('');
+    try {
+      const res = await fetch('/api/app-settings/gemini-api-key', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: apiKeyDraft }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not save the API key.');
+      setApiKeyConfigured(Boolean(data.geminiApiKeyConfigured));
+      setCanSecurelyStoreApiKey(Boolean(data.canSecurelyStoreApiKey));
+      setApiKeyDraft('');
+      setApiKeyMessage('Key saved securely. Gemini transcription is ready.');
+    } catch (err: any) {
+      setApiKeyMessage(err?.message || 'Could not save the API key.');
+    } finally {
+      setApiKeyBusy(false);
+    }
+  };
+
+  const removeGeminiApiKey = async () => {
+    setApiKeyBusy(true);
+    setApiKeyMessage('');
+    try {
+      const res = await fetch('/api/app-settings/gemini-api-key', { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not remove the saved API key.');
+      setApiKeyConfigured(Boolean(data.geminiApiKeyConfigured));
+      setCanSecurelyStoreApiKey(Boolean(data.canSecurelyStoreApiKey));
+      setApiKeyMessage(data.geminiApiKeyConfigured ? 'Saved app key removed. An environment key is still active.' : 'Saved key removed.');
+    } catch (err: any) {
+      setApiKeyMessage(err?.message || 'Could not remove the saved API key.');
+    } finally {
+      setApiKeyBusy(false);
+    }
+  };
+
+  // Transcribe a specific job ID (called automatically on upload or manually via button)
+  const runTranscriptionForJob = async (jobId: string, provider: AsrProviderId) => {
+    setIsTranscribing(true);
+    setSseStatus(null);
+    try {
+      const res = await fetch(`/api/jobs/${jobId}/transcribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ asrProvider: provider, language: transcriptionLanguage }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Transcription failed');
+      if (!Array.isArray(data.project?.captions) || data.project.captions.length === 0) {
+        throw new Error(data.statusMessage || 'Transcription returned no captions. Check your ASR setup and try again.');
+      }
+
+      setJobs((prev) => {
+        const exists = prev.some((job) => job.id === data.id);
+        return exists ? prev.map((job) => (job.id === data.id ? data : job)) : [data, ...prev];
+      });
+      setActiveJobId(data.id);
+      setWelcomeDismissed(true);
+      setWelcomePreview(false);
+      setForceWelcome(false);
+      setActiveTab('captions');
+      setFlowStage('edit');
+      showMessage(
+        `Done! ${data.project.captions.length} captions are ready. Press Play to check them, then click Next.`
+      );
+    } catch (err: any) {
+      showMessage(err?.message || 'Could not transcribe audio', 'error');
+    } finally {
+      setIsTranscribing(false);
+    }
+  };
+
+  // Upload Video & Automatically Generate Urdu Captions
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    return processFiles(Array.from(fileList));
+  };
+
+  const processFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    setIsUploading(true);
+    setWelcomeDismissed(true);
+    setWelcomePreview(false);
+    setForceWelcome(false);
+    setFlowStage('edit');
+
+    for (const file of files) {
+      try {
+        const probeDuration = await new Promise<number>((resolve) => {
+          const tempVideo = document.createElement('video');
+          tempVideo.preload = 'metadata';
+          tempVideo.onloadedmetadata = () => {
+            URL.revokeObjectURL(tempVideo.src);
+            resolve(Number.isFinite(tempVideo.duration) ? tempVideo.duration : 42.0);
+          };
+          tempVideo.onerror = () => resolve(42.0);
+          tempVideo.src = URL.createObjectURL(file);
+        });
+
+        if (probeDuration > 180) {
+          showMessage(`"${file.name}" is longer than 3 minutes (180s). Please use a shorter clip.`, 'error');
+          continue;
+        }
+
+        const formData = new FormData();
+        formData.append('video', file);
+        formData.append('title', file.name);
+        formData.append('duration', String(probeDuration));
+        formData.append('asrProvider', asrProvider);
+        formData.append('language', transcriptionLanguage);
+        formData.append('aspect', activeJob.project.video.aspect);
+        formData.append('credit', activeJob.project.style.credit);
+
+        const res = await fetch('/api/jobs', {
+          method: 'POST',
+          body: formData,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showMessage(data.error || `Failed to upload ${file.name}`, 'error');
+          continue;
+        }
+
+        const createdJob: JobRecord = data.job;
+        setJobs((prev) => [createdJob, ...prev]);
+        setActiveJobId(createdJob.id);
+        setCurrentTime(0);
+
+        // Automatically start Urdu transcription right after upload
+        await runTranscriptionForJob(createdJob.id, asrProvider);
+      } catch (err: any) {
+        showMessage(err?.message || 'Upload failed', 'error');
+      }
+    }
+
+    setIsUploading(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  return (
+    <div className="min-h-screen lg:h-screen lg:max-h-screen lg:overflow-hidden flex flex-col bg-[#0B0F17] text-slate-100">
+      {/* Clean 3-Zone Top Bar Contract */}
+      <header className="shrink-0 flex items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 py-3 border-b border-slate-800 bg-[#0B0F17]">
+        {/* Zone 1: Brand Title */}
+        <a
+          href="#studio"
+          className="text-base sm:text-lg font-bold tracking-tight text-white font-display whitespace-nowrap shrink-0"
+        >
+          Urdu Caption Studio
+        </a>
+
+        {!showWelcome && (
+          <StepBar
+            step={flowStep}
+            hasCaptions={hasCaptions}
+            onGo={(s) => {
+              if (s === 1) {
+                setForceWelcome(true);
+              } else {
+                setForceWelcome(false);
+                setWelcomeDismissed(true);
+                setFlowStage(s === 3 ? 'export' : 'edit');
+                setIsPlaying(false);
+              }
+            }}
+          />
+        )}
+
+        {/* Zone 3: Help + More menu + Upload Video */}
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <HelpAndMore
+            onTour={() => setTourOpen(true)}
+            onOpenProjectFile={() => setIsProjectFileOpen(true)}
+            onOpenApiSettings={() => {
+              setApiKeyDraft('');
+              setApiKeyMessage('');
+              setIsApiKeySettingsOpen(true);
+            }}
+            onOpenSystemSetup={() => setIsSystemSetupOpen(true)}
+          />
+
+          {!showWelcome && <label className="px-3.5 sm:px-4 py-2 text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-lg cursor-pointer transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5">
+            {isUploading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Upload className="w-3.5 h-3.5" />
+            )}
+            {isUploading ? 'Uploading...' : 'Upload Video'}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime,audio/*"
+              multiple
+              onChange={handleFileUpload}
+              className="hidden"
+            />
+          </label>}
+        </div>
+      </header>
+
+      {/* Clip controls: keep everyday editing tools visible and tuck destructive actions away. */}
+      <div hidden={showWelcome || flowStage === 'export'} className="relative z-20 shrink-0 px-4 sm:px-6 py-2 bg-[#101722] border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <label className="sr-only" htmlFor="active-clip">Current video</label>
+          <select
+            id="active-clip"
+            value={activeJob.id}
+            onChange={(e) => {
+              setActiveJobId(e.target.value);
+              setCurrentTime(0);
+              setIsPlaying(false);
+            }}
+            className="min-w-0 max-w-[min(45vw,340px)] rounded-lg border border-slate-700/80 bg-[#0B0F17] px-3 py-2 text-xs font-medium text-slate-100 focus:border-amber-500 focus:outline-none"
+          >
+            {jobs.map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
+          </select>
+          <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-slate-800/80 px-2.5 py-1 text-[11px] text-slate-300">
+            <span className={`h-1.5 w-1.5 rounded-full ${activeJob.project.captions.length > 0 ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+            {activeJob.project.captions.length > 0 ? `${activeJob.project.captions.length} captions` : 'No captions yet'}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B0F17] px-1.5 py-1">
+            <UndoRedo canUndo={canUndo} canRedo={canRedo} onUndo={handleUndo} onRedo={handleRedo} />
+            <span className="mx-0.5 h-5 w-px bg-slate-800" />
+            <SyncHelper onShift={handleShiftAll} resetKey={activeJob.id} />
+          </div>
+          <details className="group relative shrink-0">
+            <summary className="list-none cursor-pointer select-none rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800">
+              More
+            </summary>
+            <div className="absolute right-0 top-full z-40 mt-2 w-[min(88vw,320px)] rounded-xl border border-slate-700 bg-[#111827] p-3 shadow-2xl">
+              <label className="block px-2 pb-2 text-xs text-slate-300">
+                Transcription engine
+                <select
+                  value={asrProvider}
+                  onChange={(event) => setAsrProvider(event.target.value as AsrProviderId)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-2.5 py-2 text-xs text-white outline-none focus:border-amber-500"
+                >
+                  <option value="local-whisper">Free offline captions</option>
+                  <option value="gemini-free">Gemini online (API key)</option>
+                </select>
+              </label>
+              <label className="block px-2 pb-2 text-xs text-slate-300">
+                Spoken language and script
+                <select
+                  value={transcriptionLanguage}
+                  onChange={(event) => setTranscriptionLanguage(event.target.value as typeof transcriptionLanguage)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-2.5 py-2 text-xs text-white outline-none focus:border-amber-500"
+                >
+                  <option value="auto">Auto detect</option>
+                  <option value="ur">Urdu · Shahmukhi</option>
+                  <option value="hi">Hindi · Devanagari</option>
+                  <option value="pa-Arab">Punjabi · Shahmukhi</option>
+                  <option value="pa-Guru">Punjabi · Gurmukhi</option>
+                </select>
+              </label>
+              <div className="mx-2 mb-2 border-t border-slate-800" />
+              <button
+                type="button"
+                disabled={isTranscribing}
+                onClick={() => {
+                  if (activeJob.project.captions.length > 0 && !window.confirm('Replace the current captions and edits?')) return;
+                  runTranscriptionForJob(activeJob.id, asrProvider);
+                }}
+                className="w-full rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-60"
+              >
+                {isTranscribing ? <Loader2 className="mr-1.5 inline h-3.5 w-3.5 animate-spin" /> : <Mic className="mr-1.5 inline h-3.5 w-3.5 text-amber-400" />}
+                {isTranscribing ? 'Writing captions…' : 'Transcribe again'}
+              </button>
+              {!activeJob.sampleType && (
+                <button type="button" onClick={handleDeleteActiveJob} className="mt-1 w-full rounded-lg px-2.5 py-2 text-left text-xs text-rose-300 hover:bg-rose-500/10">
+                  Remove this video
+                </button>
+              )}
+              <div className="mt-3 border-t border-slate-800 pt-3">
+                <p className="mb-2 text-xs font-medium text-slate-300">Appearance</p>
+                <label className="mt-3 flex items-center gap-2 text-xs text-slate-300">
+                  <input type="checkbox" checked={activeJob.project.style.retro} onChange={(e) => handleUpdateProject({ ...activeJob.project, style: { ...activeJob.project.style, retro: e.target.checked } })} className="rounded border-slate-700 bg-slate-900 text-amber-500" />
+                  VHS look
+                </label>
+                <label className="mt-2 flex items-center gap-2 text-xs text-slate-300">
+                  <input type="checkbox" checked={activeJob.project.style.emojiBlink} onChange={(e) => handleUpdateProject({ ...activeJob.project, style: { ...activeJob.project.style, emojiBlink: e.target.checked } })} className="rounded border-slate-700 bg-slate-900 text-amber-500" />
+                  Show emojis in silent pauses
+                </label>
+              </div>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      {/* Clean Status / Feedback Banner */}
+      {banner && (
+        <div
+          className={`shrink-0 px-4 sm:px-6 py-2 border-b flex items-center justify-between text-xs ${
+            banner?.type === 'error'
+              ? 'bg-red-500/10 border-red-500/30 text-red-200'
+              : 'bg-amber-500/10 border-amber-500/20 text-amber-200'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {banner?.type === 'error' ? (
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
+            )}
+            <span>{banner?.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setBanner(null);
+              setSseStatus(null);
+            }}
+            className="text-xs opacity-70 hover:opacity-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {showWelcome && (
+        <main className="flex-1 min-h-0 flex items-center justify-center p-4 sm:p-8 overflow-auto">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragOver(true);
+            }}
+            onDragLeave={() => setIsDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragOver(false);
+              processFiles(
+                Array.from(e.dataTransfer.files).filter(
+                  (f) => f.type.startsWith('video/') || f.type.startsWith('audio/')
+                )
+              );
+            }}
+            className={`w-full max-w-2xl text-center rounded-2xl border-2 border-dashed px-6 py-12 sm:py-16 transition-colors ${
+              isDragOver
+                ? 'border-amber-400 bg-amber-500/10'
+                : 'border-slate-700 bg-[#111827]'
+            }`}
+          >
+            <div className="mx-auto w-14 h-14 rounded-full bg-amber-500/15 flex items-center justify-center mb-5">
+              <Upload className="w-7 h-7 text-amber-400" />
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-white font-display">
+              Add Urdu captions to your video
+            </h1>
+            <p className="mt-2 text-sm text-slate-400">
+              Drop a video here, or choose a file. We listen to it and write the Urdu / Punjabi
+              captions for you.
+            </p>
+
+            <label className="mt-7 inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-xl cursor-pointer transition-colors">
+              <Upload className="w-4 h-4" />
+              Choose video
+              <input
+                type="file"
+                accept="video/mp4,video/webm,video/quicktime,audio/*"
+                multiple
+                onChange={handleFileUpload}
+                className="hidden"
+              />
+            </label>
+
+            <p className="mt-6 text-xs text-slate-500">MP4, MOV, WebM or audio · Up to 3 minutes</p>
+
+            <button
+              type="button"
+              onClick={() => {
+                setWelcomeDismissed(true);
+                setWelcomePreview(false);
+                setForceWelcome(false);
+              }}
+              className="mt-5 rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800"
+            >
+              {forceWelcome ? 'Back to my video' : 'Try a sample video'}
+            </button>
+          </div>
+        </main>
+      )}
+
+      {/* Main 2-Column Workspace: Strictly viewport-bounded on desktop (min-h-0) */}
+      <main
+        hidden={showWelcome}
+        className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 p-3 sm:p-4 max-w-[1600px] w-full mx-auto overflow-hidden"
+      >
+        {/* Left 5 Columns: Video Preview Stage */}
+        <div className="lg:col-span-5 h-[500px] sm:h-[560px] lg:h-full min-h-0 flex flex-col overflow-hidden">
+          <VideoStageCompositor
+            project={activeJob.project}
+            currentTime={currentTime}
+            isPlaying={isPlaying}
+            onTimeUpdate={setCurrentTime}
+            onTogglePlay={() => setIsPlaying((p) => !p)}
+            onUpdateVideoMeta={(patch) =>
+              handleUpdateProject({
+                ...activeJob.project,
+                video: {
+                  ...activeJob.project.video,
+                  ...patch,
+                },
+              })
+            }
+            sampleType={activeJob.sampleType}
+            exportRequest={exportRequest}
+            onExportStateChange={setExportState}
+            onExportBrowserVideo={(_url, mode) =>
+              showMessage(
+                `Saved! ${mode === 'overlay' ? 'The captions-only file is' : 'Your video is'} in your Downloads folder.`
+              )
+            }
+          />
+        </div>
+
+        {/* Right 7 Columns: Independent Scrollable Editor Panel */}
+        <div className="lg:col-span-7 h-[600px] lg:h-full min-h-0 flex flex-col bg-[#111827] border border-slate-800 rounded-xl overflow-hidden">
+          {flowStage === 'edit' ? (
+            <>
+              {/* Two simple tabs: the words, and how they look */}
+              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-slate-800 bg-[#0B0F17]/80">
+                <div className="flex items-center gap-1.5 overflow-x-auto">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('captions')}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      activeTab === 'captions'
+                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Subtitles className="w-3.5 h-3.5" />
+                    Captions ({activeJob.project.captions.length})
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('style-emojis')}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      activeTab === 'style-emojis'
+                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Style &amp; effects
+                  </button>
+                </div>
+
+                {activeTab === 'style-emojis' && (
+                  <div className="flex items-center gap-1 bg-[#111827] p-0.5 rounded-lg border border-slate-800 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setStyleSubTab('style')}
+                      className={`px-2.5 py-1 text-xs rounded-md whitespace-nowrap ${
+                        styleSubTab === 'style'
+                          ? 'bg-slate-800 text-white font-medium'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Text style
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStyleSubTab('emojis')}
+                      className={`px-2.5 py-1 text-xs rounded-md whitespace-nowrap ${
+                        styleSubTab === 'emojis'
+                          ? 'bg-slate-800 text-white font-medium'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Emojis
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStyleSubTab('overlays')}
+                      className={`px-2.5 py-1 text-xs rounded-md whitespace-nowrap ${
+                        styleSubTab === 'overlays'
+                          ? 'bg-slate-800 text-white font-medium'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Video effects
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Active Panel Body (min-h-0 ensures internal scrolling works without expanding parent) */}
+              <div className="flex-1 min-h-0 overflow-hidden">
+                {activeTab === 'captions' && (
+                  <CaptionEditorPanel
+                    captions={activeJob.project.captions}
+                    words={activeJob.project.words}
+                    videoDuration={activeJob.project.video.duration}
+                    currentTime={currentTime}
+                    onUpdateCaptions={(nextCaptions) =>
+                      handleUpdateProject({
+                        ...activeJob.project,
+                        captions: nextCaptions,
+                      })
+                    }
+                    onImportCaptions={(importedCaptions) => {
+                      const detected = detectSilentGapsForEmojis(
+                        importedCaptions,
+                        activeJob.project.video.duration,
+                        activeJob.project.style.emojis
+                      );
+                      const allWords = importedCaptions.flatMap((c) => c.words || []);
+                      handleUpdateProject({
+                        ...activeJob.project,
+                        captions: importedCaptions,
+                        emojiSegments: detected,
+                        words: allWords.length > 0 ? allWords : activeJob.project.words,
+                      });
+                      showMessage(`Loaded ${importedCaptions.length} captions.`);
+                    }}
+                    onSeek={(t) => setCurrentTime(t)}
+                  />
+                )}
+
+                {activeTab === 'style-emojis' && styleSubTab === 'overlays' && (
+                  <OverlayPanel
+                    project={activeJob.project}
+                    onUpdateProject={handleUpdateProject}
+                    onSeek={(t) => setCurrentTime(t)}
+                  />
+                )}
+
+                {activeTab === 'style-emojis' && styleSubTab !== 'overlays' && (
+                  <StyleAndEmojiPanel
+                    jobId={activeJob.id}
+                    mode={styleSubTab}
+                    project={activeJob.project}
+                    onUpdateProject={handleUpdateProject}
+                    onSeek={(t) => setCurrentTime(t)}
+                  />
+                )}
+              </div>
+
+              {/* Big, obvious way forward */}
+              <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-t border-slate-800 bg-[#0B0F17]/80">
+                <p className="text-xs text-slate-400 hidden sm:block">
+                  Play the video and check the captions. Happy with them?
+                </p>
+                <button
+                  type="button"
+                  disabled={!hasCaptions}
+                  onClick={() => {
+                    setIsPlaying(false);
+                    setFlowStage('export');
+                  }}
+                  className="ml-auto px-5 py-2.5 text-sm font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  Next: Save video
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </>
+          ) : (
+            <ExportStep
+              captionCount={activeJob.project.captions.length}
+              srtHref={`/api/jobs/${activeJob.id}/download/captions.srt`}
+              srtName={`${activeJob.id}.srt`}
+              recording={exportState.recording}
+              converting={exportState.converting}
+              error={exportState.error}
+              onSave={(mode, format) => {
+                setExportState({ recording: false, converting: false });
+                setExportRequest((r) => ({ nonce: r.nonce + 1, mode, format }));
+              }}
+              onBack={() => setFlowStage('edit')}
+            />
+          )}
+        </div>
+      </main>
+
+      {/* Bottom Scrubber Timeline */}
+      <div className="shrink-0 sticky bottom-0 z-30" hidden={showWelcome || flowStage === 'export'}>
+        <TimelineScrubber
+          duration={activeJob.project.video.duration}
+          currentTime={currentTime}
+          isPlaying={isPlaying}
+          captions={activeJob.project.captions}
+          emojiSegments={activeJob.project.emojiSegments}
+          onSeek={(t) => setCurrentTime(t)}
+          onUpdateCaptions={(nextCaptions) =>
+            handleUpdateProject({ ...activeJob.project, captions: nextCaptions })
+          }
+          onUpdateEmojis={(nextSegments) =>
+            handleUpdateProject({ ...activeJob.project, emojiSegments: nextSegments })
+          }
+        />
+      </div>
+
+      <ProgressOverlay
+        visible={isUploading || isTranscribing}
+        uploading={isUploading && !isTranscribing}
+        stage={isTranscribing
+          ? activeJobProgress && activeJobProgress.stage !== 'idle'
+            ? activeJobProgress.stage
+            : 'extracting_audio'
+          : undefined}
+        message={activeJobProgress?.message}
+        progress={isTranscribing ? activeJobProgress?.progress ?? 20 : undefined}
+        videoDurationSec={activeJob.project.video.duration}
+      />
+
+      {isApiKeySettingsOpen && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !apiKeyBusy) setIsApiKeySettingsOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="gemini-key-title"
+            className="w-full max-w-lg rounded-2xl border border-slate-700 bg-[#111827] p-6 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 id="gemini-key-title" className="text-lg font-semibold text-white">Gemini API key</h2>
+                <p className="mt-1 text-sm text-slate-400">
+                  Add the key used to transcribe Urdu and Punjabi clips.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsApiKeySettingsOpen(false)}
+                disabled={apiKeyBusy}
+                className="rounded-lg px-2 py-1 text-slate-400 hover:text-white disabled:opacity-50"
+                aria-label="Close API key settings"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mt-5 rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2.5 text-sm">
+              <span className="text-slate-400">Status: </span>
+              <span className={apiKeyConfigured ? 'text-emerald-300' : 'text-amber-300'}>
+                {apiKeyConfigured ? 'API key available' : 'API key not configured'}
+              </span>
+            </div>
+
+            {canSecurelyStoreApiKey ? (
+              <>
+                <label htmlFor="gemini-api-key" className="mt-5 block text-xs font-medium text-slate-300">
+                  Paste your API key
+                </label>
+                <input
+                  id="gemini-api-key"
+                  type="password"
+                  autoComplete="new-password"
+                  value={apiKeyDraft}
+                  onChange={(e) => setApiKeyDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && apiKeyDraft.trim() && !apiKeyBusy) saveGeminiApiKey();
+                  }}
+                  placeholder={apiKeyConfigured ? 'Saved key is hidden; paste a new key to replace it' : 'AIza…'}
+                  className="mt-2 w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2.5 text-sm text-white outline-none focus:border-amber-400"
+                />
+                <p className="mt-2 text-xs leading-relaxed text-slate-500">
+                  The key is encrypted with Windows secure storage on this account. It is not saved in browser storage or shown again after saving.
+                </p>
+                <div className="mt-5 flex justify-end gap-2">
+                  {apiKeyConfigured && (
+                    <button
+                      type="button"
+                      onClick={removeGeminiApiKey}
+                      disabled={apiKeyBusy}
+                      className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      Remove saved key
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={saveGeminiApiKey}
+                    disabled={apiKeyBusy || !apiKeyDraft.trim()}
+                    className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                  >
+                    {apiKeyBusy ? 'Saving…' : 'Save key'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="mt-5 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs leading-relaxed text-amber-100/80">
+                Encrypted storage is unavailable in this session. For the installed Windows app, add <code className="text-amber-200">GEMINI_API_KEY=…</code> to <code className="text-amber-200">%APPDATA%\Urdu Caption Studio\.env</code>, then restart the app.
+              </p>
+            )}
+
+            {apiKeyMessage && (
+              <p className="mt-4 text-xs text-slate-300" role="status">{apiKeyMessage}</p>
+            )}
+          </section>
+        </div>
+      )}
+
+      {isSystemSetupOpen && (
+        <SystemSetupModal
+          onClose={() => setIsSystemSetupOpen(false)}
+          onOpenApiSettings={() => {
+            setApiKeyDraft('');
+            setApiKeyMessage('');
+            setIsApiKeySettingsOpen(true);
+          }}
+        />
+      )}
+
+      <TourModal open={tourOpen} onClose={closeTour} />
+
+      {/* Offline status and project file tools */}
+      <OfflineIndicator />
+      <ProjectFileModal
+        isOpen={isProjectFileOpen}
+        onClose={() => setIsProjectFileOpen(false)}
+        jobTitle={activeJob.title}
+        project={activeJob.project}
+        onImportProject={(importedProject, fileName) => {
+          handleUpdateProject(importedProject);
+          showMessage(`Loaded project "${fileName}" (${importedProject.captions.length} Urdu lines).`);
+        }}
+      />
+    </div>
+  );
+}

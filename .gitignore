@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Production & desktop builds
+dist/
+dist-server/
+dist-desktop/
+dev-dist/
+
+# User data, uploaded media & caches
+data/jobs/
+data/uploads/
+data/tmp/
+data/*.json
+data/*.tmp
+runtime/
+
+# Environment keys & secrets
+.env
+.env.local
+.env.*.local
+*.log
+
+# Windows & system artifacts
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# IDE & Editor caches
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+.claude/
+
+# Local aligner model and Python environments
+models/
+runtime/

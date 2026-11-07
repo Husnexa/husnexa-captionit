@@ -1,0 +1,31 @@
+{
+  "appId": "com.urdustudio.desktop",
+  "productName": "Urdu Caption Studio",
+  "asar": false,
+  "directories": {
+    "output": "dist-desktop"
+  },
+  "files": [
+    "dist/**/*",
+    "dist-server/**/*",
+    "public/**/*",
+    "scripts/whisper_words.py",
+    "scripts/whisper_model_setup.py",
+    "scripts/mms_align.py",
+    "scripts/mms_align_setup.py",
+    "electron-main.cjs",
+    "package.json"
+  ],
+  "win": {
+    "target": ["nsis"],
+    "icon": "public/pwa-512x512.png"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Urdu Caption Studio",
+    "uninstallDisplayName": "Urdu Caption Studio"
+  }
+}

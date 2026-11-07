@@ -1,0 +1,284 @@
+export type AspectRatioPreset = 'original' | '9:16' | '1:1' | '4:5' | '16:9';
+
+export type VideoFitMode = 'contain' | 'cover' | 'stretch';
+
+export type AsrProviderId = 'gemini-free' | 'local-whisper';
+
+export interface Word {
+  text: string;
+  start: number;
+  end: number;
+  confidence?: number;
+}
+
+export interface Caption {
+  id: string;
+  start: number;
+  end: number;
+  text: string;
+  fadeOut: boolean;
+  words?: Word[];
+}
+
+export interface EmojiSegment {
+  id: string;
+  start: number;
+  end: number;
+  emojis: string;
+  reason?: string;
+}
+
+export interface RetroGrading {
+  scanlines: number;
+  scanlineCount: number;
+  scanlineSoftness: number;
+  tapeDamage: number;
+  tapeTracking: number;
+  tapeNoise: number;
+  tapeSpeed: number;
+  chromaBleed: number;
+  chromaticAberration: number;
+  filmArtifacts: number;
+  vignette: number;
+}
+
+export type CaptionLook = 'classic' | 'box' | 'outline' | 'neon';
+export type OverlayTint = 'none' | 'warm' | 'cool' | 'sepia' | 'mono' | 'rose';
+
+/** Extra layers drawn on top of the video: effects, a progress bar, a title card and caption looks. */
+export interface OverlayConfig {
+  captionLook: CaptionLook;
+  captionColor: string;
+  accentColor: string;
+  /** Highlight the word being spoken in the accent color */
+  wordHighlight: boolean;
+  grain: number; // 0 to 1
+  lightLeaks: number; // 0 to 1
+  glow: number; // 0 to 1
+  vignette: number; // 0 to 1
+  tint: OverlayTint;
+  tintAmount: number; // 0 to 1
+  letterbox: number; // 0 to 0.2 (share of the height covered by each bar)
+  progressBar: boolean;
+  progressPosition: 'top' | 'bottom';
+  progressColor: string;
+  progressThickness: number; // 2 to 14 (on a 1080px reference)
+  titleCard: boolean;
+  titleText: string;
+  titleSubtext: string;
+  titleSeconds: number; // 1 to 6
+}
+
+export const DEFAULT_OVERLAY: OverlayConfig = {
+  captionLook: 'classic',
+  captionColor: '#FFFFFF',
+  accentColor: '#FACC15',
+  wordHighlight: false,
+  grain: 0,
+  lightLeaks: 0,
+  glow: 0,
+  vignette: 0,
+  tint: 'none',
+  tintAmount: 0.35,
+  letterbox: 0,
+  progressBar: false,
+  progressPosition: 'bottom',
+  progressColor: '#FACC15',
+  progressThickness: 6,
+  titleCard: false,
+  titleText: '',
+  titleSubtext: '',
+  titleSeconds: 2.5,
+};
+
+export function resolveOverlay(style: { overlay?: Partial<OverlayConfig> }): OverlayConfig {
+  return { ...DEFAULT_OVERLAY, ...(style.overlay || {}) };
+}
+
+export interface StyleConfig {
+  overlay?: Partial<OverlayConfig>;
+  preset: string;
+  retro: boolean;
+  emojiBlink: boolean;
+  emojis: string;
+  credit: string;
+  playLabel: boolean;
+  roundedFrame: boolean;
+  position: number; // 0.15 to 0.80, default 0.58
+  fontScale?: number; // 0.7 to 1.6, default 1.0
+  fontFamily: string;
+  customFontUrl?: string;
+  customFontName?: string;
+  grading: RetroGrading;
+}
+
+export interface VideoMetadata {
+  file: string;
+  width: number;
+  height: number;
+  nativeWidth?: number;
+  nativeHeight?: number;
+  fps: number;
+  duration: number;
+  aspect: AspectRatioPreset;
+  fitMode?: VideoFitMode;
+  blurPadding?: boolean;
+  zoom?: number;
+  panX?: number;
+  panY?: number;
+  videoUrl?: string;
+}
+
+export interface CaptionsProject {
+  video: VideoMetadata;
+  style: StyleConfig;
+  captions: Caption[];
+  emojiSegments: EmojiSegment[];
+  words: Word[];
+}
+
+export interface EmojiSuggestion {
+  segmentId?: string;
+  start?: number;
+  end?: number;
+  emojis: string;
+  sentimentUrdu: string;
+  explanation: string;
+}
+
+export interface HyperframesCheckResult {
+  passed: boolean;
+  timestamp: string;
+  compositionId: string;
+  rules: {
+    id: string;
+    status: 'pass' | 'warn' | 'fail';
+    detail: string;
+  }[];
+  snapshots: {
+    timeSec: number;
+    label: string;
+    activeCaption?: string;
+    emojiOpacity: number;
+  }[];
+}
+
+export interface RenderStatusEvent {
+  jobId: string;
+  stage: 'idle' | 'extracting_audio' | 'transcribing' | 'segmenting' | 'checking' | 'rendering_mp4' | 'rendering_mov' | 'rendering_webm' | 'completed' | 'error';
+  progress: number;
+  message: string;
+  outputFile?: string;
+  commandLog?: string;
+}
+
+export interface JobRecord {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  status: RenderStatusEvent['stage'];
+  progress: number;
+  statusMessage: string;
+  asrProvider: AsrProviderId;
+  windowsShortPath: string;
+  sampleType?: 'reference-punjabi' | 'clean-ghazal' | 'noisy-street';
+  project: CaptionsProject;
+  checkResult?: HyperframesCheckResult;
+  outputs?: {
+    mp4?: string;
+    mov?: string;
+    webm?: string;
+    srt?: string;
+  };
+}
+
+export const DEFAULT_RETRO_GRADING: RetroGrading = {
+  scanlines: 0.4,
+  scanlineCount: 0.17,
+  scanlineSoftness: 1.0,
+  tapeDamage: 0.35,
+  tapeTracking: 0.4,
+  tapeNoise: 0.25,
+  tapeSpeed: 0.5,
+  chromaBleed: 0.5,
+  chromaticAberration: 0.15,
+  filmArtifacts: 0.3,
+  vignette: 0.25,
+};
+
+export const ASPECT_DIMENSIONS: Record<AspectRatioPreset, { width: number; height: number; label: string; hyperframesFlag: string }> = {
+  'original': { width: 1280, height: 720, label: 'Original Video Size', hyperframesFlag: '' },
+  '9:16': { width: 1080, height: 1920, label: '9:16 Vertical (1080×1920)', hyperframesFlag: '--resolution portrait' },
+  '1:1': { width: 1080, height: 1080, label: '1:1 Square (1080×1080)', hyperframesFlag: '--resolution square' },
+  '4:5': { width: 1080, height: 1350, label: '4:5 Portrait (1080×1350)', hyperframesFlag: '--width 1080 --height 1350' },
+  '16:9': { width: 1920, height: 1080, label: '16:9 Landscape (1920×1080)', hyperframesFlag: '--resolution landscape' },
+};
+
+export const PRESET_STYLES: Record<string, { name: string; description: string; style: Partial<StyleConfig> }> = {
+  'retro-nastaliq': {
+    name: 'Retro VHS Nastaliq (Reference)',
+    description: 'Verified 30fps reference look: White Noto Nastaliq at 58%, 5Hz 😭💔🥀 blink, PLAY ▶ chrome, VHS scanlines & chroma bleed.',
+    style: {
+      preset: 'retro-nastaliq',
+      retro: true,
+      emojiBlink: true,
+      emojis: '😭💔🥀',
+      playLabel: true,
+      roundedFrame: true,
+      position: 0.58,
+      grading: { ...DEFAULT_RETRO_GRADING },
+    },
+  },
+  'clean-minimal-urdu': {
+    name: 'Clean Modern Nastaliq',
+    description: 'Crisp Nastaliq Urdu typography with soft drop shadow, no VHS distortion, subtle 5Hz emoji pauses.',
+    style: {
+      preset: 'clean-minimal-urdu',
+      retro: false,
+      emojiBlink: true,
+      emojis: '🥺🌙✨',
+      playLabel: false,
+      roundedFrame: false,
+      position: 0.62,
+      grading: {
+        ...DEFAULT_RETRO_GRADING,
+        scanlines: 0,
+        tapeDamage: 0,
+        tapeTracking: 0,
+        tapeNoise: 0,
+        chromaBleed: 0,
+        chromaticAberration: 0,
+        filmArtifacts: 0,
+        vignette: 0.15,
+      },
+    },
+  },
+  'heavy-crt-archive': {
+    name: '90s PTV Tape Archive',
+    description: 'Heavy analog tracking noise, warm vignette, and strong RGB chromatic separation for nostalgic ghazal clips.',
+    style: {
+      preset: 'heavy-crt-archive',
+      retro: true,
+      emojiBlink: true,
+      emojis: '🥀🕯️💔',
+      playLabel: true,
+      roundedFrame: true,
+      position: 0.58,
+      grading: {
+        scanlines: 0.65,
+        scanlineCount: 0.22,
+        scanlineSoftness: 0.85,
+        tapeDamage: 0.55,
+        tapeTracking: 0.6,
+        tapeNoise: 0.45,
+        tapeSpeed: 0.5,
+        chromaBleed: 0.7,
+        chromaticAberration: 0.28,
+        filmArtifacts: 0.45,
+        vignette: 0.4,
+      },
+    },
+  },
+};
+
