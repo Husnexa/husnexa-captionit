@@ -4,11 +4,18 @@ Usage:
     python mms_align.py <audio.wav (16 kHz mono)> <phrases.json> <out.json> [language]
 
 phrases.json  : [{"start": 1.2, "end": 3.4, "text": "آپ کیسے ہیں"}, ...]   (start/end are Gemini's rough times)
-out.json      : [{"ok": true, "score": 0.71, "words": [{"text": "آپ", "start": 1.31, "end": 1.52}, ...]}, ...]
+out.json      : [{"ok": true, "score": 0.71, "agree": 0.92,
+                  "words": [{"text": "آپ", "start": 1.31, "end": 1.52}, ...]}, ...]
                 one entry per input phrase, in the same order.
 
-The aligner never rewrites text: it only finds when each word is spoken. Phrases are processed in
-~25 second windows (with padding) so one bad stretch cannot throw off the rest of the clip.
+The aligner never rewrites text: it only finds when each word is spoken.
+
+How it stays accurate: the model reads the whole recording once. The text is then aligned several
+times against that output, each time with a different window size and padding. A phrase is only
+trusted when those independent alignments agree on where its words are, because a result that
+changes with Gemini's rough times is a guess, not a measurement. Phrases that do not agree are
+reported as not ok so the caller can fall back.
+
 Needs: torch, transformers, numpy, uroman.  No C++ compiler is required.
 """
 import json
@@ -21,10 +28,20 @@ import numpy as np
 
 MODEL_ID = os.environ.get("UCS_ALIGNER_MODEL", "MahmoudAshraf/mms-300m-1130-forced-aligner")
 SAMPLE_RATE = 16000
-WINDOW_SEC = 25.0  # phrases whose rough start falls inside this span share one alignment window
-PAD_SEC = 3.0  # extra audio on both sides, in case Gemini's rough times are a little early or late
-MAX_WINDOW_SEC = 45.0  # hard cap on audio fed to the model at once
-MIN_PHRASE_SCORE = 0.22  # average per-letter confidence below this means "do not trust this phrase"
+STRIDE_SAMPLES = 320  # the model emits one frame per 320 samples (20 ms)
+STRIDE_SEC = STRIDE_SAMPLES / SAMPLE_RATE
+FORWARD_CHUNK_SEC = 30.0  # audio fed to the model at once
+FORWARD_OVERLAP_SEC = 2.0  # extra audio on each side of a chunk, discarded after the forward pass
+MAX_WINDOW_SEC = 45.0  # hard cap on audio aligned at once
+# (window length, padding, jitter seed) per pass. Each pass groups phrases differently AND nudges
+# Gemini's rough times by up to JITTER_SEC at random, so a result that only holds for one particular
+# set of rough times shows up as disagreement between passes.
+PASSES = [(25.0, 3.0, 0), (14.0, 6.0, 1), (36.0, 2.0, 2), (20.0, 4.0, 3), (30.0, 5.0, 4)]
+JITTER_SEC = 2.0
+AGREE_TOLERANCE_SEC = 0.4  # two passes "agree" on a word when its start is within this
+MAJORITY = 0.6  # share of passes that must agree on a word
+MIN_AGREE = 0.7  # share of a phrase's words that must agree
+MIN_SCORE = 0.04  # floor on the model's own confidence, to rule out pure noise
 NEG = -1e30
 
 LANG_CODES = {"ur": "urd", "pa": "pan", "pa-Arab": "urd", "pa-Guru": "pan", "hi": "hin", "auto": "urd"}
@@ -88,6 +105,181 @@ def ctc_viterbi(logp: np.ndarray, labels, blank: int):
     return path
 
 
+def compute_emissions(samples: np.ndarray, model, device: str):
+    """Log-probabilities for the whole recording, one row per 20 ms frame."""
+    import torch
+
+    total_frames = int(np.ceil(len(samples) / STRIDE_SAMPLES))
+    out = None
+    chunk = int(FORWARD_CHUNK_SEC * SAMPLE_RATE) // STRIDE_SAMPLES * STRIDE_SAMPLES
+    overlap = int(FORWARD_OVERLAP_SEC * SAMPLE_RATE) // STRIDE_SAMPLES * STRIDE_SAMPLES
+    starts = list(range(0, max(1, len(samples)), chunk))
+    for n, core_start in enumerate(starts):
+        core_end = min(len(samples), core_start + chunk)
+        a = max(0, core_start - overlap)
+        b = min(len(samples), core_end + overlap)
+        piece = samples[a:b]
+        if len(piece) < 400:
+            continue
+        piece = (piece - piece.mean()) / (piece.std() + 1e-7)
+        with torch.inference_mode():
+            logits = model(torch.from_numpy(piece)[None].to(device)).logits[0]
+            lp = torch.log_softmax(logits.float(), dim=-1).cpu().numpy()
+        if out is None:
+            out = np.full((total_frames + 4, lp.shape[1]), np.log(1e-8), dtype=np.float32)
+        first_frame = a // STRIDE_SAMPLES
+        keep_from = core_start // STRIDE_SAMPLES - first_frame
+        keep_to = min(lp.shape[0], core_end // STRIDE_SAMPLES - first_frame + 1)
+        dest = first_frame + keep_from
+        piece_lp = lp[keep_from:keep_to]
+        out[dest: dest + len(piece_lp)] = piece_lp[: max(0, out.shape[0] - dest)]
+        log(f"PROGRESS:{int(70 * (n + 1) / len(starts))}")
+    return out
+
+
+def align_pass(phrases, tokens_of, logp, blank, window_sec, pad_sec, jitter_seed):
+    """One alignment of every phrase, grouped into windows of `window_sec` with `pad_sec` of padding.
+
+    With a non-zero `jitter_seed`, Gemini's rough start/end times are randomly nudged first.
+
+    Returns a list (one entry per phrase) of {"words": [(start, end, prob)|None, ...]} or None.
+    """
+    n_frames = logp.shape[0]
+    total_sec = n_frames * STRIDE_SEC
+    results = [None] * len(phrases)
+    order = range(len(phrases))  # phrases arrive in spoken order, whatever their rough times say
+    rng = np.random.default_rng(jitter_seed) if jitter_seed else None
+    windows = []
+    for i in order:
+        start = float(phrases[i].get("start", 0))
+        end = float(phrases[i].get("end", start + 1))
+        if rng is not None:  # draw even for empty phrases so each phrase's jitter is reproducible
+            start = max(0.0, start + rng.uniform(-JITTER_SEC, JITTER_SEC))
+            end = max(start + 0.5, end + rng.uniform(-JITTER_SEC, JITTER_SEC))
+        if not tokens_of[i]["flat"]:
+            continue
+        if windows and start - windows[-1]["first_start"] <= window_sec and end - windows[-1]["first_start"] <= MAX_WINDOW_SEC - 2 * pad_sec:
+            windows[-1]["items"].append(i)
+            windows[-1]["last_end"] = max(windows[-1]["last_end"], end)
+        else:
+            windows.append({"items": [i], "first_start": start, "last_end": end})
+
+    for win in windows:
+        w_start = max(0.0, win["first_start"] - pad_sec)
+        w_end = min(total_sec, win["last_end"] + pad_sec)
+        f0 = int(w_start / STRIDE_SEC)
+        f1 = min(n_frames, int(w_end / STRIDE_SEC) + 1)
+        if f1 - f0 < 10:
+            continue
+        sub = logp[f0:f1]
+        labels, owners = [], []
+        for i in win["items"]:
+            for wj, toks in enumerate(tokens_of[i]["words"]):
+                for tok in toks:
+                    labels.append(tok)
+                    owners.append((i, wj))
+        path = ctc_viterbi(sub, [-1] + labels + [-1], blank)
+        if path is None:
+            continue
+        first_frame, last_frame, best_prob = {}, {}, {}
+        for t, s in enumerate(path):
+            if s % 2 == 0:
+                continue  # blank state
+            k = (s - 1) // 2 - 1  # undo the leading wildcard
+            if k < 0 or k >= len(labels):
+                continue
+            first_frame.setdefault(k, t)
+            last_frame[k] = t
+            best_prob[k] = max(best_prob.get(k, 0.0), float(np.exp(sub[t, labels[k]])))
+        spans = {}
+        for k, owner in enumerate(owners):
+            if k not in first_frame:
+                continue
+            span = spans.setdefault(owner, [first_frame[k], last_frame[k], []])
+            span[0] = min(span[0], first_frame[k])
+            span[1] = max(span[1], last_frame[k])
+            span[2].append(best_prob[k])
+        for i in win["items"]:
+            words = []
+            for wj in range(len(tokens_of[i]["words"])):
+                span = spans.get((i, wj))
+                if span:
+                    words.append(((f0 + span[0]) * STRIDE_SEC, (f0 + span[1] + 1) * STRIDE_SEC, float(np.mean(span[2]))))
+                else:
+                    words.append(None)
+            results[i] = words
+    return results
+
+
+def combine(per_pass, texts):
+    """Merge the passes for one phrase into a final result (see the module docstring)."""
+    passes = [p for p in per_pass if p is not None]
+    n = len(texts)
+    if not passes:
+        return {"ok": False, "score": 0.0, "agree": 0.0, "words": []}
+    # median start/end per word across passes, ignoring words a pass could not place
+    med = []
+    for wj in range(n):
+        got = [p[wj] for p in passes if p[wj] is not None]
+        if got:
+            med.append((float(np.median([g[0] for g in got])), float(np.median([g[1] for g in got])), float(np.mean([g[2] for g in got])), got))
+        else:
+            med.append(None)
+    known = [m for m in med if m]
+    if not known:
+        return {"ok": False, "score": 0.0, "agree": 0.0, "words": []}
+    # fill unplaced words (digits, symbols) beside a neighbour
+    filled = []
+    for wj, m in enumerate(med):
+        if m:
+            filled.append([m[0], m[1]])
+            continue
+        prev = next((filled[j] for j in range(wj - 1, -1, -1) if med[j]), None)
+        nxt = next((med[j] for j in range(wj + 1, n) if med[j]), None)
+        if prev:
+            filled.append([prev[1], prev[1] + 0.15])
+        elif nxt:
+            filled.append([max(0.0, nxt[0] - 0.15), nxt[0]])
+        else:
+            filled.append([0.0, 0.0])
+    # agreement: a clear majority of ALL passes must put the word's start within the tolerance of the
+    # median (a pass that could not place the word counts against it)
+    need = max(2, int(np.ceil(MAJORITY * len(per_pass))))
+    agree_flags = []
+    for m in known:
+        starts = [g[0] for g in m[3]]
+        agree_flags.append(sum(1 for x in starts if abs(x - m[0]) <= AGREE_TOLERANCE_SEC) >= need)
+    agree = sum(agree_flags) / len(agree_flags)
+    score = float(np.mean([m[2] for m in known]))
+    monotonic = all(filled[j][0] <= filled[j + 1][0] + 1e-3 for j in range(n - 1))
+    return {
+        "ok": bool(monotonic and agree >= MIN_AGREE and score >= MIN_SCORE),
+        "score": round(score, 3),
+        "agree": round(agree, 3),
+        "words": [{"text": texts[j], "start": round(filled[j][0], 3), "end": round(filled[j][1], 3)} for j in range(n)],
+    }
+
+
+def enforce_order(results, phrases):
+    """Phrases are spoken in order. If two accepted phrases overlap or swap, drop the one that sits
+    farther from where Gemini heard it, and repeat until the accepted phrases are in order."""
+    def rough(i):
+        return float(phrases[i].get("start", 0))
+
+    while True:
+        accepted = [i for i in range(len(results)) if results[i]["ok"] and results[i]["words"]]
+        conflict = None
+        for a, b in zip(accepted, accepted[1:]):
+            if results[b]["words"][0]["start"] < results[a]["words"][-1]["end"] - 0.3:
+                conflict = (a, b)
+                break
+        if not conflict:
+            return
+        a, b = conflict
+        worse = a if abs(results[a]["words"][0]["start"] - rough(a)) >= abs(results[b]["words"][0]["start"] - rough(b)) else b
+        results[worse]["ok"] = False
+
+
 def main() -> None:
     if len(sys.argv) < 4:
         raise SystemExit(__doc__)
@@ -116,105 +308,28 @@ def main() -> None:
         roman = re.sub(r"[^a-z' ]", "", roman).replace(" ", "")
         return [vocab[ch] for ch in roman if ch in vocab]
 
-    results = [{"ok": False, "score": 0.0, "words": []} for _ in phrases]
-    order = sorted(range(len(phrases)), key=lambda i: float(phrases[i].get("start", 0)))
+    texts_of, tokens_of = [], []
+    for p in phrases:
+        words = str(p.get("text", "")).split()
+        texts_of.append(words)
+        toks = [word_tokens(w) for w in words]
+        tokens_of.append({"words": toks, "flat": [t for ts in toks for t in ts]})
 
-    # group phrases into alignment windows
-    windows = []
-    for i in order:
-        text = str(phrases[i].get("text", "")).strip()
-        if not text:
-            continue
-        start = float(phrases[i].get("start", 0))
-        end = float(phrases[i].get("end", start + 1))
-        if windows and start - windows[-1]["first_start"] <= WINDOW_SEC and end - windows[-1]["first_start"] <= MAX_WINDOW_SEC - 2 * PAD_SEC:
-            windows[-1]["items"].append(i)
-            windows[-1]["last_end"] = max(windows[-1]["last_end"], end)
-        else:
-            windows.append({"items": [i], "first_start": start, "last_end": end})
+    logp = compute_emissions(samples, model, device)
+    if logp is None:
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump([{"ok": False, "score": 0.0, "agree": 0.0, "words": []} for _ in phrases], f)
+        return
 
-    total_sec = len(samples) / SAMPLE_RATE
-    for wi, win in enumerate(windows):
-        w_start = max(0.0, win["first_start"] - PAD_SEC)
-        w_end = min(total_sec, win["last_end"] + PAD_SEC)
-        chunk = samples[int(w_start * SAMPLE_RATE): int(w_end * SAMPLE_RATE)]
-        if len(chunk) < SAMPLE_RATE // 4:
-            continue
-        chunk = (chunk - chunk.mean()) / (chunk.std() + 1e-7)
-        with torch.inference_mode():
-            logits = model(torch.from_numpy(chunk)[None].to(device)).logits[0]
-            logp = torch.log_softmax(logits.float(), dim=-1).cpu().numpy()
-        frames = logp.shape[0]
-        stride = len(chunk) / SAMPLE_RATE / frames
+    per_phrase = [[] for _ in phrases]
+    for pi, (window_sec, pad_sec, jitter_seed) in enumerate(PASSES):
+        result = align_pass(phrases, tokens_of, logp, blank, window_sec, pad_sec, jitter_seed)
+        for i, r in enumerate(result):
+            per_phrase[i].append(r)
+        log(f"PROGRESS:{70 + int(30 * (pi + 1) / len(PASSES))}")
 
-        # one long label sequence for every word in the window, remembering which word owns which labels
-        labels, owners = [], []  # owners[k] = (phrase index, word index) for labels[k]
-        word_lists = {}
-        for i in win["items"]:
-            words = str(phrases[i]["text"]).split()
-            word_lists[i] = words
-            for wj, word in enumerate(words):
-                for tok in word_tokens(word):
-                    labels.append(tok)
-                    owners.append((i, wj))
-        if not labels:
-            continue
-        path = ctc_viterbi(logp, [-1] + labels + [-1], blank)
-        if path is None:
-            continue
-
-        first_frame, last_frame, best_prob = {}, {}, {}
-        for t, s in enumerate(path):
-            if s % 2 == 0:
-                continue  # blank state
-            k = (s - 1) // 2 - 1  # undo the leading wildcard
-            if k < 0 or k >= len(labels):
-                continue
-            first_frame.setdefault(k, t)
-            last_frame[k] = t
-            p = float(np.exp(logp[t, labels[k]]))
-            best_prob[k] = max(best_prob.get(k, 0.0), p)
-
-        # collect per-word spans from their letters
-        spans = {}  # (phrase, word) -> [start_frame, end_frame, [probs]]
-        for k, owner in enumerate(owners):
-            if k not in first_frame:
-                continue
-            span = spans.setdefault(owner, [first_frame[k], last_frame[k], []])
-            span[0] = min(span[0], first_frame[k])
-            span[1] = max(span[1], last_frame[k])
-            span[2].append(best_prob[k])
-
-        for i in win["items"]:
-            words = word_lists[i]
-            timed = []
-            for wj, word in enumerate(words):
-                span = spans.get((i, wj))
-                if span:
-                    timed.append({"text": word, "start": w_start + span[0] * stride, "end": w_start + (span[1] + 1) * stride, "p": float(np.mean(span[2]))})
-                else:
-                    timed.append({"text": word, "start": None, "end": None, "p": 0.0})
-            known = [w for w in timed if w["start"] is not None]
-            if not known:
-                continue
-            # words with no letters the model knows (digits, symbols): place them in the gap beside a neighbour
-            for idx, w in enumerate(timed):
-                if w["start"] is None:
-                    anchor = next((timed[j] for j in range(idx - 1, -1, -1) if timed[j]["start"] is not None), None)
-                    nxt = next((timed[j] for j in range(idx + 1, len(timed)) if timed[j]["start"] is not None), None)
-                    if anchor:
-                        w["start"], w["end"] = anchor["end"], anchor["end"] + 0.15
-                    elif nxt:
-                        w["start"], w["end"] = max(0.0, nxt["start"] - 0.15), nxt["start"]
-            monotonic = all(timed[j]["start"] <= timed[j + 1]["start"] + 1e-3 for j in range(len(timed) - 1))
-            score = float(np.mean([w["p"] for w in known]))
-            results[i] = {
-                "ok": bool(monotonic and score >= MIN_PHRASE_SCORE),
-                "score": round(score, 3),
-                "words": [{"text": w["text"], "start": round(w["start"], 3), "end": round(w["end"], 3)} for w in timed],
-            }
-        log(f"PROGRESS:{int(100 * (wi + 1) / len(windows))}")
-
+    results = [combine(per_phrase[i], texts_of[i]) if texts_of[i] else {"ok": False, "score": 0.0, "agree": 0.0, "words": []} for i in range(len(phrases))]
+    enforce_order(results, phrases)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False)
     log(f"Aligned {sum(1 for r in results if r['ok'])} of {len(results)} phrases")

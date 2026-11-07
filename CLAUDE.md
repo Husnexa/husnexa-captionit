@@ -76,6 +76,7 @@ npm run desktop:exe
         ├── OverlayPanel.tsx         # Caption look, tint, grain, light leaks, progress bar, title card
         ├── TimelineScrubber.tsx     # Draggable caption/emoji timeline tracks
         ├── SystemSetupModal.tsx     # Gemini key, Python/Whisper/ffmpeg status and installer
+        ├── ProjectsModal.tsx        # Saved clips list (open/delete), storage use, "delete my clips on exit" switch
         └── ProjectFileModal.tsx     # Import and export .ucs.json project files
 ```
 
@@ -97,8 +98,13 @@ npm run desktop:exe
 ### A. Zero-Cost ASR Pipeline (`server.ts`)
 1. **Primary (`gemini-free`)**: Uses `@google/genai` with `gemini-2.5-flash` (and fallback models `gemini-2.5-flash-lite`, `gemini-2.0-flash`) to transcribe uploaded audio/video directly into pipe-delimited timestamped Urdu Nastaliq (`start|end|urdu phrase`), parsed into word-level timestamps.
 2. **SHA-256 Transcript Cache**: Computes SHA-256 of uploaded media files in `data/` so re-uploading the same clip reuses cached word timestamps immediately.
-3. **Exact word timing (MMS forced aligner, optional but recommended)**: `scripts/mms_align.py` takes Gemini's phrases (right words, rough times) and finds when each word is spoken, using the free `MahmoudAshraf/mms-300m-1130-forced-aligner` CTC model (~1.2 GB) with a small pure-Python/numpy CTC Viterbi (no C++ compiler needed, so it installs on any Windows PC). Text is romanized with `uroman`, aligned in ~25 s windows with 3 s padding and wildcard edges, and each phrase gets a confidence score. Phrases below the threshold fall back to Gemini's times. It lives in its own venv (`runtime/aligner-venv`) with its model cache in `runtime/aligner-hf`, installed from System Setup (`POST /api/system/setup/install-aligner`). When it is ready, Whisper is not used for timing. Transcripts are cached per file hash under `:aligned-mms-v1`.
+3. **Exact word timing (MMS forced aligner, optional but recommended)**: `scripts/mms_align.py` takes Gemini's phrases (right words, rough times) and finds when each word is spoken, using the free `MahmoudAshraf/mms-300m-1130-forced-aligner` CTC model (~1.2 GB) with a small pure-Python/numpy CTC Viterbi (no C++ compiler needed, so it installs on any Windows PC). The model reads the whole recording once; the text is then aligned five times with different window sizes and randomly jittered rough times, and a phrase is trusted only when a majority of passes agree on every word (so its result does not depend on Gemini's guess) and phrases stay in spoken order. Phrases that fail fall back to Gemini's times. Text is romanized with `uroman`. It lives in its own venv (`runtime/aligner-venv`) with its model cache in `runtime/aligner-hf`, installed from System Setup (`POST /api/system/setup/install-aligner`). When it is ready, Whisper is not used for timing. Transcripts are cached per file hash under `:aligned-mms-v2`.
 4. **Offline Fallback (`local-whisper`)**: Runs `scripts/whisper_words.py` with a Python interpreter that can import `faster-whisper`, either the isolated venv installed by System Setup or a system-wide install.
+
+### A2. Saving & projects
+- Clips, captions and edits persist between sessions under `data/jobs` and `data/uploads` (userData folder in the desktop app). `clearDesktopSessionData()` only erases them when the `clearOnExit` app setting is on.
+- Project files (`job.meta.json`, `captions.json`) are written atomically (temp file + rename).
+- The client debounces edits (280 ms), shows Saving / Saved / "Can't save — retrying" in the top bar, retries failed saves with backoff (2 s … 30 s), and flushes unsaved edits with `keepalive` fetches on `pagehide`.
 
 ### B. Manual Video Aspect Ratio & Framing (`VideoStageCompositor.tsx` & `StyleAndEmojiPanel.tsx`)
 - Uploaded videos default to **`original`** (preserving their exact native width & height without forced 9:16 cropping).
@@ -130,6 +136,8 @@ npm run desktop:exe
 | `DELETE` | `/api/jobs/:id` | Delete a job and its uploaded media/artifacts from `data/` and `uploads/` |
 | `POST` | `/api/system/setup/install-aligner` | Install the MMS aligner (venv + CPU PyTorch + model); progress is in `GET /api/system/setup` → `aligner` |
 | `POST` | `/api/system/setup/cancel-aligner` | Cancel a running aligner install (downloaded files are kept) |
+| `GET` | `/api/storage` | Saved-clip count, disk use, and clips whose video file is missing |
+| `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) |
 | `POST` | `/api/fonts/upload` | Upload custom `.ttf` / `.otf` / `.woff2` Urdu font |
 | `POST` | `/api/transliterate` | Convert Roman Urdu/Punjabi text into Urdu Nastaliq script |
 | `POST` | `/api/jobs/:id/render` | Run the local `npx hyperframes` check/render pipeline |

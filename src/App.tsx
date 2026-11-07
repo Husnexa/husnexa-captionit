@@ -13,6 +13,7 @@ import {
   Sparkles,
   Subtitles,
   ChevronRight,
+  FolderOpen,
 } from 'lucide-react';
 import {
   AsrProviderId,
@@ -28,6 +29,7 @@ import { StyleAndEmojiPanel } from './components/StyleAndEmojiPanel';
 import { OverlayPanel } from './components/OverlayPanel';
 import { TimelineScrubber } from './components/TimelineScrubber';
 import { SystemSetupModal } from './components/SystemSetupModal';
+import { ProjectsModal } from './components/ProjectsModal';
 import { OfflineIndicator, ProjectFileModal } from './components/ProjectFileModal';
 import {
   ExportStep,
@@ -76,6 +78,21 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [asrProvider, setAsrProvider] = useState<AsrProviderId>('local-whisper');
   const [transcriptionLanguage, setTranscriptionLanguage] = useState<'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru'>('ur');
+  const providerTouchedRef = useRef(false);
+  // Gemini text + exact word timing is far more accurate for Urdu/Punjabi than offline Whisper, so
+  // start on it whenever a Gemini key is set up (unless the person already picked an engine).
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/system/setup')
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.geminiApiKeyConfigured && !providerTouchedRef.current) setAsrProvider('gemini-free');
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [isProjectFileOpen, setIsProjectFileOpen] = useState<boolean>(false);
@@ -120,6 +137,10 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const saveTimeoutsRef = useRef<Map<string, number>>(new Map());
   const saveSequenceRef = useRef<Map<string, number>>(new Map());
+  // Latest unsaved project per clip, so a retry or a window close never loses an edit.
+  const pendingSavesRef = useRef<Map<string, CaptionsProject>>(new Map());
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
+  const [isProjectsOpen, setIsProjectsOpen] = useState<boolean>(false);
 
   const activeJob = jobs.find((j) => j.id === activeJobId) || jobs[0];
   // Shown on first open (no uploaded clips yet); add ?welcome to the URL to preview it any time
@@ -209,27 +230,60 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeJob.project.video.duration]);
 
-  const handleDeleteActiveJob = async () => {
-    if (activeJob.sampleType) return;
-    if (!window.confirm(`Remove "${activeJob.title}" and all its captions? This can't be undone.`)) return;
-    const pendingSave = saveTimeoutsRef.current.get(activeJob.id);
+  // If the window is closed (or hidden) with an unsaved edit, send it now instead of waiting for the debounce.
+  useEffect(() => {
+    const flush = () => {
+      for (const [jobId, project] of pendingSavesRef.current) {
+        try {
+          void fetch(`/api/jobs/${jobId}/captions`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ project }),
+            keepalive: true,
+          }).catch(() => {});
+        } catch {}
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  /** Removes a saved clip from disk and from the list. Throws if the server refuses. */
+  const deleteJob = async (job: JobRecord): Promise<void> => {
+    if (job.sampleType) return;
+    const pendingSave = saveTimeoutsRef.current.get(job.id);
     if (pendingSave) {
       window.clearTimeout(pendingSave);
-      saveTimeoutsRef.current.delete(activeJob.id);
+      saveTimeoutsRef.current.delete(job.id);
     }
-    saveSequenceRef.current.set(activeJob.id, (saveSequenceRef.current.get(activeJob.id) || 0) + 1);
-    try {
-      const res = await fetch(`/api/jobs/${activeJob.id}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('delete failed');
-      const remaining = jobs.filter((j) => j.id !== activeJob.id);
-      setJobs(remaining);
-      if (remaining.length > 0) {
-        setActiveJobId(remaining[0].id);
-      }
+    saveSequenceRef.current.set(job.id, (saveSequenceRef.current.get(job.id) || 0) + 1);
+    pendingSavesRef.current.delete(job.id);
+    if (pendingSavesRef.current.size === 0) setSaveState('saved');
+    const res = await fetch(`/api/jobs/${job.id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('delete failed');
+    const remaining = jobs.filter((j) => j.id !== job.id);
+    setJobs(remaining);
+    if (job.id === activeJob.id) {
+      if (remaining.length > 0) setActiveJobId(remaining[0].id);
       setForceWelcome(false);
       setFlowStage('edit');
       setCurrentTime(0);
       setIsPlaying(false);
+    }
+  };
+
+  const handleDeleteActiveJob = async () => {
+    if (activeJob.sampleType) return;
+    if (!window.confirm(`Remove "${activeJob.title}" and all its captions? This can't be undone.`)) return;
+    try {
+      await deleteJob(activeJob);
       showMessage(`Removed clip "${activeJob.title}".`);
     } catch {
       showMessage('Failed to remove clip', 'error');
@@ -270,6 +324,8 @@ export default function App() {
       );
 
       const jobId = activeJob.id;
+      pendingSavesRef.current.set(jobId, nextProject);
+      setSaveState('saving');
       const pendingSave = saveTimeoutsRef.current.get(jobId);
       if (pendingSave) {
         window.clearTimeout(pendingSave);
@@ -277,7 +333,7 @@ export default function App() {
       // Each clip keeps its own debounce. Switching clips must not cancel a pending save.
       const sequence = (saveSequenceRef.current.get(jobId) || 0) + 1;
       saveSequenceRef.current.set(jobId, sequence);
-      const timeout = window.setTimeout(async () => {
+      const attemptSave = async (attempt: number): Promise<void> => {
         saveTimeoutsRef.current.delete(jobId);
         const sentProject = nextProject;
         try {
@@ -286,11 +342,13 @@ export default function App() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ project: sentProject }),
           });
-          if (!res.ok) return;
+          if (!res.ok) throw new Error(`save failed (${res.status})`);
           const updatedJob = (await res.json()) as JobRecord;
-          if (!updatedJob?.id) return;
+          if (!updatedJob?.id) throw new Error('save returned no clip');
           // Ignore out-of-order responses. Only the newest save for this clip may update the UI.
           if (saveSequenceRef.current.get(jobId) !== sequence) return;
+          if (pendingSavesRef.current.get(jobId) === sentProject) pendingSavesRef.current.delete(jobId);
+          if (pendingSavesRef.current.size === 0) setSaveState('saved');
           setJobs((prev) =>
             prev.map((j) => {
               if (j.id !== jobId) return j;
@@ -300,9 +358,14 @@ export default function App() {
             })
           );
         } catch {
-          // A transient network error should not discard local edits; the next edit retries.
+          if (saveSequenceRef.current.get(jobId) !== sequence) return;
+          // Keep the edit in memory and try again with a growing pause (2s, 4s, 8s ... up to 30s).
+          setSaveState('error');
+          const retry = window.setTimeout(() => void attemptSave(attempt + 1), Math.min(30_000, 2_000 * 2 ** attempt));
+          saveTimeoutsRef.current.set(jobId, retry);
         }
-      }, 280);
+      };
+      const timeout = window.setTimeout(() => void attemptSave(0), 280);
       saveTimeoutsRef.current.set(jobId, timeout);
     },
     [activeJob.id]
@@ -591,11 +654,39 @@ export default function App() {
             }}
             className="min-w-0 max-w-[min(45vw,340px)] rounded-lg border border-slate-700/80 bg-[#0B0F17] px-3 py-2 text-xs font-medium text-slate-100 focus:border-amber-500 focus:outline-none"
           >
-            {jobs.map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
+            {jobs.some((job) => !job.sampleType) && (
+              <optgroup label="My clips">
+                {jobs.filter((job) => !job.sampleType).map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
+              </optgroup>
+            )}
+            <optgroup label="Samples">
+              {jobs.filter((job) => job.sampleType).map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
+            </optgroup>
           </select>
+          <button
+            type="button"
+            onClick={() => setIsProjectsOpen(true)}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0B0F17] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            title="Your saved clips"
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-amber-400" />
+            <span className="hidden sm:inline">Projects</span>
+          </button>
           <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-slate-800/80 px-2.5 py-1 text-[11px] text-slate-300">
             <span className={`h-1.5 w-1.5 rounded-full ${activeJob.project.captions.length > 0 ? 'bg-emerald-400' : 'bg-slate-500'}`} />
             {activeJob.project.captions.length > 0 ? `${activeJob.project.captions.length} captions` : 'No captions yet'}
+          </span>
+          <span
+            role="status"
+            aria-live="polite"
+            className={`hidden md:inline-flex items-center gap-1.5 text-[11px] ${
+              saveState === 'error' ? 'text-rose-300' : saveState === 'saving' ? 'text-slate-400' : 'text-emerald-300/80'
+            }`}
+            title={saveState === 'error' ? 'Your last change could not be saved. Your edits are kept here and the app keeps retrying.' : 'Changes are saved automatically.'}
+          >
+            {saveState === 'saving' && <><Loader2 className="h-3 w-3 animate-spin" /> Saving…</>}
+            {saveState === 'saved' && <><CheckCircle2 className="h-3 w-3" /> Saved</>}
+            {saveState === 'error' && <><AlertCircle className="h-3 w-3" /> Can’t save — retrying</>}
           </span>
         </div>
 
@@ -614,11 +705,14 @@ export default function App() {
                 Transcription engine
                 <select
                   value={asrProvider}
-                  onChange={(event) => setAsrProvider(event.target.value as AsrProviderId)}
+                  onChange={(event) => {
+                    providerTouchedRef.current = true;
+                    setAsrProvider(event.target.value as AsrProviderId);
+                  }}
                   className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-2.5 py-2 text-xs text-white outline-none focus:border-amber-500"
                 >
-                  <option value="local-whisper">Free offline captions</option>
-                  <option value="gemini-free">Gemini online (API key)</option>
+                  <option value="local-whisper">Free offline captions (Whisper — weak for Urdu)</option>
+                  <option value="gemini-free">Gemini online (best for Urdu & Punjabi)</option>
                 </select>
               </label>
               <label className="block px-2 pb-2 text-xs text-slate-300">
@@ -1078,6 +1172,22 @@ export default function App() {
             )}
           </section>
         </div>
+      )}
+
+      {isProjectsOpen && (
+        <ProjectsModal
+          jobs={jobs}
+          activeJobId={activeJob.id}
+          onOpen={(jobId) => {
+            setActiveJobId(jobId);
+            setCurrentTime(0);
+            setIsPlaying(false);
+            setForceWelcome(false);
+            setFlowStage('edit');
+          }}
+          onDelete={deleteJob}
+          onClose={() => setIsProjectsOpen(false)}
+        />
       )}
 
       {isSystemSetupOpen && (

@@ -59,7 +59,7 @@ try {
   }
 } catch {}
 
-type AppSettings = { tourSeen: boolean; geminiApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string };
+type AppSettings = { tourSeen: boolean; geminiApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string; clearOnExit?: boolean };
 const defaultAppSettings: AppSettings = { tourSeen: process.env.UCS_TOUR_DEFAULT_SEEN === '1' };
 let appSettings: AppSettings = { ...defaultAppSettings };
 try {
@@ -563,6 +563,7 @@ function publicAppSettings() {
     tourSeen: appSettings.tourSeen,
     geminiApiKeyConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     canSecurelyStoreApiKey: secureStorageAvailable(),
+    clearOnExit: appSettings.clearOnExit === true,
   };
 }
 
@@ -689,6 +690,13 @@ function sanitizeJobOutputs(job: JobRecord): void {
   }
 }
 
+/** Writes via a temp file + rename so a crash or power cut can never leave a half-written project. */
+function writeFileAtomic(filePath: string, content: string): void {
+  const tmp = `${filePath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, content, 'utf-8');
+  fs.renameSync(tmp, filePath);
+}
+
 function persistJobFiles(job: JobRecord): void {
   const jobDir = path.join(DATA_ROOT, job.id);
   const outDir = path.join(jobDir, 'out');
@@ -711,8 +719,8 @@ function persistJobFiles(job: JobRecord): void {
     } catch {}
   }
 
-  fs.writeFileSync(path.join(jobDir, 'job.meta.json'), JSON.stringify(job, null, 2), 'utf-8');
-  fs.writeFileSync(path.join(jobDir, 'captions.json'), JSON.stringify(job.project, null, 2), 'utf-8');
+  writeFileAtomic(path.join(jobDir, 'job.meta.json'), JSON.stringify(job, null, 2));
+  writeFileAtomic(path.join(jobDir, 'captions.json'), JSON.stringify(job.project, null, 2));
   fs.writeFileSync(path.join(jobDir, 'transcript.json'), JSON.stringify(job.project.words, null, 2), 'utf-8');
   fs.writeFileSync(path.join(jobDir, 'index.html'), generateHyperframesHtml(job.project, 'composite'), 'utf-8');
   // Keep the overlay composition in its own folder: Hyperframes treats every root-level
@@ -844,6 +852,8 @@ function loadExistingJobsFromDisk(): void {
 }
 
 export function clearDesktopSessionData(): void {
+  // Projects are kept between sessions unless the person opted in to clearing them on exit.
+  if (appSettings.clearOnExit !== true) return;
   const sampleIds = new Set(createInitialSampleJobs().map((job) => job.id));
   try {
     for (const entry of fs.readdirSync(DATA_ROOT, { withFileTypes: true })) {
@@ -1167,6 +1177,8 @@ interface AsrProvider {
       leadingSilenceSec?: number;
       onProgress?: (doneParts: number, totalParts: number) => void;
       onStatus?: (message: string, progress: number) => void;
+      /** Providers add human-readable problems here (e.g. parts of the clip that failed). */
+      warnings?: string[];
     }
   ): Promise<Word[]>;
 }
@@ -1180,7 +1192,7 @@ const geminiFreeAsrProvider: AsrProvider = {
     const alignedCacheKey = fileHash ? `${fileHash}:aligned-v1` : null;
     const phraseCacheKey = fileHash ? `${fileHash}:gemini-v1` : null;
     const alignerReady = isAlignerReady();
-    const mmsCacheKey = fileHash ? `${fileHash}:aligned-mms-v1` : null;
+    const mmsCacheKey = fileHash ? `${fileHash}:aligned-mms-v2` : null;
     if (alignerReady && mmsCacheKey && transcriptHashCache.has(mmsCacheKey)) {
       const mmsCached = transcriptHashCache.get(mmsCacheKey)!;
       if (!containsDevanagari(mmsCached.map((word) => word.text).join(' '))) return mmsCached;
@@ -1362,6 +1374,7 @@ ${transcribed}`;
           }));
         } catch (err) {
           lastError = err;
+          console.warn(`Transcription: chunk ${i} failed: ${String((err as any)?.message || err).split('\n')[0].slice(0, 200)}`);
         } finally {
           try {
             fs.unlinkSync(chunkPath);
@@ -1382,14 +1395,19 @@ ${transcribed}`;
         })
       );
       // Retry any chunk that failed (usually a rate limit), one at a time with a pause
-      for (let attempt = 0; attempt < 2 && failedChunks.size > 0; attempt++) {
+      // Free-tier rate limits clear in seconds, so back off a little longer on each pass.
+      for (let attempt = 0; attempt < 3 && failedChunks.size > 0; attempt++) {
         for (const i of [...failedChunks]) {
-          await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+          await new Promise((r) => setTimeout(r, 5000 * (attempt + 1)));
           await processChunk(i);
         }
       }
       if (failedChunks.size > 0) {
         complete = false;
+        const failedList = [...failedChunks].sort((a, b) => a - b).map((i) => `${i * CHUNK_SEC}–${Math.min(opts.durationSec, (i + 1) * CHUNK_SEC)}s`);
+        opts.warnings?.push(
+          `${failedChunks.size} of ${chunkCount} parts of the clip could not be transcribed (${failedList.join(', ')}): ${String(lastError?.message || 'Gemini was busy or rate-limited').split('\n')[0].slice(0, 140)}. Press Transcribe again to fill the gaps.`
+        );
         console.warn(`Transcription: ${failedChunks.size} chunk(s) failed after retries: ${[...failedChunks].join(', ')}`);
       }
       for (const part of chunkPhrases) phrases.push(...part);
@@ -1558,6 +1576,7 @@ app.get('/api/app-settings', (_req, res) => {
 
 app.put('/api/app-settings', (req, res) => {
   if (typeof req.body?.tourSeen === 'boolean') appSettings.tourSeen = req.body.tourSeen;
+  if (typeof req.body?.clearOnExit === 'boolean') appSettings.clearOnExit = req.body.clearOnExit;
   try {
     persistAppSettings();
     res.json(publicAppSettings());
@@ -2030,6 +2049,25 @@ app.post('/api/system/setup/use-model', async (req, res) => {
   res.json({ selected: true, status: await getSystemSetupStatus() });
 });
 
+/** How much disk the saved (non-sample) projects use, so the Projects panel can show it. */
+app.get('/api/storage', (_req, res) => {
+  const sampleIds = new Set(createInitialSampleJobs().map((job) => job.id));
+  let projectBytes = 0;
+  let projectCount = 0;
+  const missingMedia: string[] = [];
+  for (const job of jobsMap.values()) {
+    if (sampleIds.has(job.id) || job.sampleType) continue;
+    projectCount++;
+    projectBytes += directorySizeBytes(path.join(DATA_ROOT, job.id));
+    const media = job.project.video?.file ? path.join(UPLOAD_ROOT, path.basename(job.project.video.file)) : '';
+    try {
+      if (media && fs.existsSync(media)) projectBytes += fs.statSync(media).size;
+      else missingMedia.push(job.id);
+    } catch {}
+  }
+  res.json({ projectCount, projectBytes, missingMedia });
+});
+
 app.get('/api/jobs', (_req, res) => {
   const list = Array.from(jobsMap.values()).sort((a, b) =>
     b.createdAt.localeCompare(a.createdAt)
@@ -2384,7 +2422,9 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     });
 
     const provider = getAsrProvider(providerId);
+    const warnings: string[] = [];
     const words = await provider.transcribe(mediaForAsr, {
+      warnings,
       language,
       durationSec: job.project.video.duration,
       promptHint: promptHint || job.title,
@@ -2440,7 +2480,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     job.checkResult = verifyHyperframesComposition(job.project);
     job.status = 'completed';
     job.progress = 100;
-    job.statusMessage = `Created ${captions.length} Urdu captions (${words.length} words)`;
+    job.statusMessage = `Created ${captions.length} Urdu captions (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`;
     job.updatedAt = new Date().toISOString();
 
     persistJobFiles(job);
