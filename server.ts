@@ -2533,6 +2533,8 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     ? requestedLanguage as 'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru'
     : 'ur';
   const promptHint: string | undefined = req.body?.promptHint;
+  // Which engine wrote the current captions; put back if this run fails so the app's notes stay right.
+  const previousProvider = job.asrProvider;
   job.asrProvider = providerId;
 
   try {
@@ -2665,6 +2667,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     res.json(job);
   } catch (err: any) {
     const cleanMsg = cleanErrorMessage(err);
+    job.asrProvider = previousProvider;
     job.status = 'idle';
     job.progress = 0;
     job.statusMessage = cleanMsg;

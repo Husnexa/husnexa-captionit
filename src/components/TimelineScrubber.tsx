@@ -65,6 +65,10 @@ function writeStored(key: string, value: string) {
   } catch {}
 }
 const MAX_ZOOM = 24;
+/** A caption block this wide shows a few Urdu words. */
+const READABLE_BLOCK_PX = 110;
+/** The automatic zoom always keeps at least this much of the clip in view. */
+const MIN_VISIBLE_SEC = 20;
 const round2 = (n: number) => Number(n.toFixed(2));
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
@@ -221,6 +225,29 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     },
     [safeDuration]
   );
+
+  // Open each clip zoomed in far enough that a typical caption block is wide enough to read
+  // (instead of squeezing the whole clip into the window). Done once per clip; Fit still shows it all.
+  const autoZoomedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    const key = jobId ?? '';
+    const width = scrollRef.current?.clientWidth ?? 0;
+    if (autoZoomedForRef.current === key || captions.length === 0 || width <= 200) return;
+    autoZoomedForRef.current = key;
+    const lengths = captions
+      .map((c) => c.end - c.start)
+      .filter((len) => Number.isFinite(len) && len > 0.05)
+      .sort((a, b) => a - b);
+    if (lengths.length === 0) return;
+    const typical = Math.max(0.8, lengths[Math.floor(lengths.length / 2)]);
+    const readablePxPerSec = READABLE_BLOCK_PX / typical;
+    // Never zoom in so far that less than MIN_VISIBLE_SEC of the clip is on screen.
+    const maxAutoZoom = Math.max(1, safeDuration / MIN_VISIBLE_SEC);
+    const nextZoom = clamp((readablePxPerSec * safeDuration) / width, 1, Math.min(MAX_ZOOM, maxAutoZoom));
+    if (nextZoom > 1.15) zoomAround(nextZoom, currentTime, width * 0.3);
+    else setZoom(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobId, captions.length, viewWidth]);
 
   const zoomByButton = (factor: number) => {
     const el = scrollRef.current;
@@ -628,11 +655,15 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <span className="hidden md:inline text-[11px] text-slate-500">
-            Drag a block to move it, its edges to trim. S split · [ ] set start/end at the playhead · M merge · Ctrl + scroll to zoom.
+        <div className="flex min-w-0 items-center gap-1.5">
+          {/* Full help on wide screens; just the way to the shortcuts list on narrower ones. */}
+          <span className="hidden 2xl:inline truncate text-[11px] text-slate-500">
+            Drag a block to move it, its edges to trim. S split · [ ] set start/end at the playhead · M merge · Ctrl + scroll to zoom · ? all shortcuts
           </span>
-          <span className="font-mono tabular-nums text-[11px] text-slate-300 mx-1">
+          <span className="hidden md:inline 2xl:hidden whitespace-nowrap text-[11px] text-slate-500">
+            Drag blocks to move or trim · press ? for shortcuts
+          </span>
+          <span className="whitespace-nowrap font-mono tabular-nums text-[11px] text-slate-300 mx-1">
             {currentTime.toFixed(1)}s / {safeDuration.toFixed(1)}s
           </span>
           <button type="button" className={btn} onClick={() => zoomByButton(0.8)} disabled={zoom <= 1} title="Zoom out">

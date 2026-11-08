@@ -49,6 +49,15 @@ type WorkspaceTab = 'captions' | 'style-emojis';
 const TOUR_KEY = 'ucs.tour.v1';
 const HISTORY_LIMIT = 60;
 
+const WHISPER_NOTE_KEY = 'ucs.whisperNote.closed';
+const STAGE_PCT_KEY = 'ucs.layout.stagePct';
+const STAGE_PCT_DEFAULT = 41.7; // the old 5-of-12 columns
+const STAGE_PCT_MIN = 28;
+const STAGE_PCT_MAX = 65;
+function clampStagePct(value: number): number {
+  return Math.min(STAGE_PCT_MAX, Math.max(STAGE_PCT_MIN, value));
+}
+
 function readFlag(key: string): string | null {
   try {
     return window.localStorage.getItem(key);
@@ -109,20 +118,6 @@ export default function App() {
   const [asrProvider, setAsrProvider] = useState<AsrProviderId>('local-whisper');
   const [transcriptionLanguage, setTranscriptionLanguage] = useState<'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru'>('ur');
   const providerTouchedRef = useRef(false);
-  // Gemini text + exact word timing is far more accurate for Urdu/Punjabi than offline Whisper, so
-  // start on it whenever a Gemini key is set up (unless the person already picked an engine).
-  useEffect(() => {
-    let cancelled = false;
-    fetch('/api/system/setup')
-      .then((response) => (response.ok ? response.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.geminiApiKeyConfigured && !providerTouchedRef.current) setAsrProvider('gemini-free');
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [isProjectFileOpen, setIsProjectFileOpen] = useState<boolean>(false);
@@ -172,6 +167,15 @@ export default function App() {
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [isProjectsOpen, setIsProjectsOpen] = useState<boolean>(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
+  // Share of the workspace width the video takes on wide screens (the rest is the editor).
+  const [stagePct, setStagePct] = useState<number>(() => {
+    const stored = Number(readFlag(STAGE_PCT_KEY));
+    return Number.isFinite(stored) && stored > 0 ? clampStagePct(stored) : STAGE_PCT_DEFAULT;
+  });
+  const workspaceRef = useRef<HTMLElement | null>(null);
+  const stageDragRef = useRef(false);
+  // Clips whose "Whisper is weak for Urdu" note was closed (also remembered in localStorage).
+  const [whisperNoteClosed, setWhisperNoteClosed] = useState<Record<string, boolean>>({});
   const [geminiUsage, setGeminiUsage] = useState<GeminiUsage>(EMPTY_GEMINI_USAGE);
   const geminiCallsToday = geminiUsage.callsToday;
 
@@ -217,6 +221,10 @@ export default function App() {
           typeof settings?.tourSeen === 'boolean' ? settings.tourSeen : readFlag(TOUR_KEY) === '1';
         setTourOpen(!tourSeen);
         setApiKeyConfigured(Boolean(settings?.geminiApiKeyConfigured));
+        // Gemini writes far better Urdu/Punjabi than offline Whisper, so start on it whenever a key is
+        // set up. This comes from the quick settings check, not the slow system check, so the menu
+        // shows the right engine before anyone can press Transcribe.
+        if (settings?.geminiApiKeyConfigured && !providerTouchedRef.current) setAsrProvider('gemini-free');
         setGeminiUsage(readGeminiUsage(settings));
         setCanSecurelyStoreApiKey(Boolean(settings?.canSecurelyStoreApiKey));
         if (tourSeen) writeFlag(TOUR_KEY, '1');
@@ -488,6 +496,7 @@ export default function App() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not save the API key.');
       setApiKeyConfigured(Boolean(data.geminiApiKeyConfigured));
+      if (data.geminiApiKeyConfigured && !providerTouchedRef.current) setAsrProvider('gemini-free');
       setGeminiUsage(readGeminiUsage(data));
       setCanSecurelyStoreApiKey(Boolean(data.canSecurelyStoreApiKey));
       setApiKeyDraft('');
@@ -815,7 +824,7 @@ export default function App() {
             </select>
             <button
               type="button"
-              disabled={isTranscribing}
+              disabled={isTranscribing || !jobsLoaded}
               onClick={() => {
                 if (activeJob.project.captions.length > 0 && !window.confirm('Replace the current captions and edits?')) return;
                 const provider = pickProviderForRun();
@@ -825,7 +834,7 @@ export default function App() {
               title={activeJob.project.captions.length > 0 ? 'Listen again and write new captions (replaces the current ones)' : 'Listen to the video and write the captions'}
             >
               {isTranscribing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
-              <span className="hidden 2xl:inline">{isTranscribing ? 'Writing…' : activeJob.project.captions.length > 0 ? 'Transcribe again' : 'Transcribe'}</span>
+              <span className="hidden lg:inline">{isTranscribing ? 'Writing…' : activeJob.project.captions.length > 0 ? 'Transcribe again' : 'Transcribe'}</span>
             </button>
           </div>
           <details className="group relative shrink-0">
@@ -858,19 +867,6 @@ export default function App() {
               </div>
             </div>
           </details>
-          <button
-            type="button"
-            disabled={!hasCaptions}
-            onClick={() => {
-              setIsPlaying(false);
-              setFlowStage('export');
-            }}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
-            title={hasCaptions ? 'Save the finished video' : 'Write some captions first'}
-          >
-            Export
-            <ChevronRight className="h-3.5 w-3.5" />
-          </button>
         </div>
       </div>
 
@@ -967,13 +963,16 @@ export default function App() {
         </main>
       )}
 
-      {/* Main 2-Column Workspace: Strictly viewport-bounded on desktop (min-h-0) */}
+      {/* Main 2-Column Workspace: Strictly viewport-bounded on desktop (min-h-0).
+          On wide screens the video and the editor are split by a divider you can drag. */}
       <main
+        ref={workspaceRef}
         hidden={showWelcome}
-        className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 p-3 sm:p-4 max-w-[1600px] w-full mx-auto overflow-hidden"
+        style={{ ['--stage-pct' as string]: `${stagePct}%` } as React.CSSProperties}
+        className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,var(--stage-pct))_auto_minmax(0,1fr)] gap-4 lg:gap-x-1 p-3 sm:p-4 max-w-[1600px] w-full mx-auto overflow-hidden"
       >
-        {/* Left 5 Columns: Video Preview Stage */}
-        <div className="lg:col-span-5 h-[500px] sm:h-[560px] lg:h-full min-h-0 flex flex-col overflow-hidden">
+        {/* Left: Video Preview Stage */}
+        <div className="h-[500px] sm:h-[560px] lg:h-full min-h-0 flex flex-col overflow-hidden">
           <VideoStageCompositor
             project={activeJob.project}
             currentTime={currentTime}
@@ -1000,8 +999,54 @@ export default function App() {
           />
         </div>
 
-        {/* Right 7 Columns: Independent Scrollable Editor Panel */}
-        <div className="lg:col-span-7 h-[600px] lg:h-full min-h-0 flex flex-col bg-[#111827] border border-slate-800 rounded-xl overflow-hidden">
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize the video and the editor"
+          aria-valuemin={STAGE_PCT_MIN}
+          aria-valuemax={STAGE_PCT_MAX}
+          aria-valuenow={Math.round(stagePct)}
+          tabIndex={0}
+          title="Drag to make the video bigger or smaller (double-click to reset)"
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            stageDragRef.current = true;
+          }}
+          onPointerMove={(e) => {
+            if (!stageDragRef.current || !workspaceRef.current) return;
+            const el = workspaceRef.current;
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            const left = rect.left + parseFloat(style.paddingLeft || '0');
+            const width = rect.width - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
+            if (width > 0) setStagePct(clampStagePct(((e.clientX - left) / width) * 100));
+          }}
+          onPointerUp={() => {
+            stageDragRef.current = false;
+            writeFlag(STAGE_PCT_KEY, String(Math.round(stagePct * 10) / 10));
+          }}
+          onPointerCancel={() => {
+            stageDragRef.current = false;
+          }}
+          onDoubleClick={() => {
+            setStagePct(STAGE_PCT_DEFAULT);
+            writeFlag(STAGE_PCT_KEY, String(STAGE_PCT_DEFAULT));
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            e.stopPropagation();
+            const next = clampStagePct(stagePct + (e.key === 'ArrowLeft' ? -2 : 2));
+            setStagePct(next);
+            writeFlag(STAGE_PCT_KEY, String(next));
+          }}
+          className="group hidden lg:flex w-3 cursor-col-resize touch-none items-center justify-center rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-amber-500/60"
+        >
+          <span aria-hidden="true" className="h-12 w-1 rounded-full bg-slate-700 transition-colors group-hover:bg-amber-400/70" />
+        </div>
+
+        {/* Right: Independent Scrollable Editor Panel */}
+        <div className="h-[600px] lg:h-full min-h-0 flex flex-col bg-[#111827] border border-slate-800 rounded-xl overflow-hidden">
           {flowStage === 'edit' ? (
             <>
               {/* Two simple tabs: the words, and how they look */}
@@ -1072,6 +1117,54 @@ export default function App() {
                   </div>
                 )}
               </div>
+
+              {/* Whisper's Urdu is often wrong even when its timing is fine, so say so after it writes captions. */}
+              {activeTab === 'captions' &&
+                activeJob.asrProvider === 'local-whisper' &&
+                !activeJob.sampleType &&
+                activeJob.project.captions.length > 0 &&
+                !isTranscribing &&
+                !whisperNoteClosed[activeJob.id] &&
+                readFlag(`${WHISPER_NOTE_KEY}.${activeJob.id}`) !== '1' && (
+                  <div
+                    role="note"
+                    className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 sm:px-4 py-2 border-b border-slate-800 bg-sky-500/[0.07] text-xs text-sky-100"
+                  >
+                    <span className="flex min-w-0 flex-1 items-start gap-1.5">
+                      <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0 text-sky-300" />
+                      <span>
+                        These captions were written by Offline Whisper, which often gets Urdu and Punjabi words wrong.
+                        Read them through{apiKeyConfigured ? ', or transcribe again with Gemini for much better words.' : '.'}
+                      </span>
+                    </span>
+                    {apiKeyConfigured && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!window.confirm('Replace these captions with a new Gemini transcription?')) return;
+                          providerTouchedRef.current = true;
+                          setAsrProvider('gemini-free');
+                          runTranscriptionForJob(activeJob.id, 'gemini-free');
+                        }}
+                        disabled={geminiUsage.dailyLimitReached}
+                        title={geminiUsage.dailyLimitReached ? `Gemini's free daily limit is used up until ${formatResetTime(geminiUsage.resetsAt)}` : undefined}
+                        className="shrink-0 rounded-md border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 font-medium text-sky-100 hover:bg-sky-500/25 disabled:opacity-50"
+                      >
+                        Transcribe with Gemini
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        writeFlag(`${WHISPER_NOTE_KEY}.${activeJob.id}`, '1');
+                        setWhisperNoteClosed((prev) => ({ ...prev, [activeJob.id]: true }));
+                      }}
+                      className="shrink-0 rounded-md px-2 py-0.5 text-sky-200 hover:bg-sky-500/15"
+                    >
+                      Got it
+                    </button>
+                  </div>
+                )}
 
               {/* Active Panel Body (min-h-0 ensures internal scrolling works without expanding parent) */}
               <div className="flex-1 min-h-0 overflow-hidden">
