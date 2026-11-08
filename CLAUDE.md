@@ -39,7 +39,7 @@ npm run desktop:exe
 - **Frontend**: React 19 + TypeScript + Tailwind CSS v4 (`@tailwindcss/vite`) + Lucide Icons + Vite PWA (`vite-plugin-pwa`).
 - **Backend (`server.ts`)**: Express 4 + Multer (video/font uploads) + `@google/genai` (Gemini 2.5 Flash free-tier audio/video transcription & Roman-to-Urdu/Punjabi transliteration) + local `whisper` CLI fallback (`whisper-ctranslate2` or `whisper`) + `ffmpeg` (MP4 conversion, waveform).
 - **Desktop Packaging**:
-  1. **Electron (`electron-main.cjs` + `electron-builder.json`)**: Starts the bundled `dist-server/server.cjs` on a private loopback port, stores writable user data under Electron's user-data directory (`UCS_USER_DATA_DIR`), and opens a native desktop `BrowserWindow`.
+  1. **Electron (`electron-main.cjs` + `electron-builder.json`)**: Starts the bundled `dist-server/server.cjs` on a private loopback port, stores writable user data under Electron's user-data directory (`UCS_USER_DATA_DIR`), and opens a native desktop `BrowserWindow`. The installer ships only `dist/`, `dist-server/` (a self-contained esbuild bundle), `public/`, the Python scripts and `electron-main.cjs`: `node_modules` is excluded in `electron-builder.json` (the server bundle needs only Node built-ins; `vite` is used only by `npm run dev`), and only the `en-US` Electron locale is kept. If the server ever needs a package that esbuild cannot bundle, mark it external and add it back to `files`.
   2. **Project files**: Save or reopen caption projects as `.ucs.json` backups.
   3. **PWA (`vite.config.ts`)**: Browser version supports offline service worker caching and browser installation.
 

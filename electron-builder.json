@@ -2,6 +2,10 @@
   "appId": "com.urdustudio.desktop",
   "productName": "Urdu Caption Studio",
   "asar": false,
+  "npmRebuild": false,
+  "electronLanguages": [
+    "en-US"
+  ],
   "directories": {
     "output": "dist-desktop"
   },
@@ -14,10 +18,13 @@
     "scripts/mms_align.py",
     "scripts/mms_align_setup.py",
     "electron-main.cjs",
-    "package.json"
+    "package.json",
+    "!node_modules/**/*"
   ],
   "win": {
-    "target": ["nsis"],
+    "target": [
+      "nsis"
+    ],
     "icon": "public/pwa-512x512.png"
   },
   "nsis": {
