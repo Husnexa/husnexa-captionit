@@ -14,6 +14,7 @@ import {
   Subtitles,
   ChevronRight,
   FolderOpen,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   AsrProviderId,
@@ -67,6 +68,34 @@ function persistTourSeen() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tourSeen: true }),
   }).catch(() => {});
+}
+
+/** Today's Gemini use, as reported by the server (the free quota resets at midnight Pacific time). */
+type GeminiUsage = {
+  callsToday: number;
+  limitedModels: number;
+  totalModels: number;
+  dailyLimitReached: boolean;
+  resetsAt: string;
+};
+const EMPTY_GEMINI_USAGE: GeminiUsage = { callsToday: 0, limitedModels: 0, totalModels: 0, dailyLimitReached: false, resetsAt: '' };
+
+function readGeminiUsage(settings: any): GeminiUsage {
+  const u = settings?.geminiUsage;
+  return {
+    callsToday: Number(u?.callsToday ?? settings?.geminiCallsToday) || 0,
+    limitedModels: Number(u?.limitedModels) || 0,
+    totalModels: Number(u?.totalModels) || 0,
+    dailyLimitReached: u?.dailyLimitReached === true,
+    resetsAt: typeof u?.resetsAt === 'string' ? u.resetsAt : '',
+  };
+}
+
+/** "5:00 AM", or "tomorrow" when the time is unknown. */
+function formatResetTime(iso: string): string {
+  const at = iso ? new Date(iso) : null;
+  if (!at || Number.isNaN(at.getTime())) return 'tomorrow';
+  return at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 export default function App() {
@@ -143,7 +172,8 @@ export default function App() {
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [isProjectsOpen, setIsProjectsOpen] = useState<boolean>(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
-  const [geminiCallsToday, setGeminiCallsToday] = useState<number>(0);
+  const [geminiUsage, setGeminiUsage] = useState<GeminiUsage>(EMPTY_GEMINI_USAGE);
+  const geminiCallsToday = geminiUsage.callsToday;
 
   const activeJob = jobs.find((j) => j.id === activeJobId) || jobs[0];
   // Shown on first open (no uploaded clips yet); add ?welcome to the URL to preview it any time
@@ -187,7 +217,7 @@ export default function App() {
           typeof settings?.tourSeen === 'boolean' ? settings.tourSeen : readFlag(TOUR_KEY) === '1';
         setTourOpen(!tourSeen);
         setApiKeyConfigured(Boolean(settings?.geminiApiKeyConfigured));
-        setGeminiCallsToday(Number(settings?.geminiCallsToday) || 0);
+        setGeminiUsage(readGeminiUsage(settings));
         setCanSecurelyStoreApiKey(Boolean(settings?.canSecurelyStoreApiKey));
         if (tourSeen) writeFlag(TOUR_KEY, '1');
       })
@@ -458,6 +488,7 @@ export default function App() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not save the API key.');
       setApiKeyConfigured(Boolean(data.geminiApiKeyConfigured));
+      setGeminiUsage(readGeminiUsage(data));
       setCanSecurelyStoreApiKey(Boolean(data.canSecurelyStoreApiKey));
       setApiKeyDraft('');
       setApiKeyMessage('Key saved securely. Gemini transcription is ready.');
@@ -476,6 +507,7 @@ export default function App() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not remove the saved API key.');
       setApiKeyConfigured(Boolean(data.geminiApiKeyConfigured));
+      setGeminiUsage(readGeminiUsage(data));
       setCanSecurelyStoreApiKey(Boolean(data.canSecurelyStoreApiKey));
       setApiKeyMessage(data.geminiApiKeyConfigured ? 'Saved app key removed. An environment key is still active.' : 'Saved key removed.');
     } catch (err: any) {
@@ -486,6 +518,32 @@ export default function App() {
   };
 
   // Transcribe a specific job ID (called automatically on upload or manually via button)
+  const refreshGeminiUsage = () => {
+    fetch('/api/app-settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((settings) => settings && setGeminiUsage(readGeminiUsage(settings)))
+      .catch(() => {});
+  };
+
+  /**
+   * When Gemini's free daily limit is already used up, offer Offline Whisper instead of a request
+   * that would only fail. Returns null when the person cancels.
+   */
+  const pickProviderForRun = (): AsrProviderId | null => {
+    if (asrProvider !== 'gemini-free' || !geminiUsage.dailyLimitReached) return asrProvider;
+    const useWhisper = window.confirm(
+      [
+        `Gemini's free daily limit is used up until ${formatResetTime(geminiUsage.resetsAt)}.`,
+        'Write the captions with Offline Whisper instead? (It is weaker for Urdu and Punjabi.)',
+        'To keep using Gemini today, add a different API key in System Setup.',
+      ].join('\n\n')
+    );
+    if (!useWhisper) return null;
+    providerTouchedRef.current = true;
+    setAsrProvider('local-whisper');
+    return 'local-whisper';
+  };
+
   const runTranscriptionForJob = async (jobId: string, provider: AsrProviderId) => {
     setIsTranscribing(true);
     setSseStatus(null);
@@ -519,10 +577,7 @@ export default function App() {
     } finally {
       setIsTranscribing(false);
       // The free Gemini tier has a daily limit, so keep the counter in the bar current.
-      fetch('/api/app-settings')
-        .then((r) => (r.ok ? r.json() : null))
-        .then((settings) => setGeminiCallsToday(Number(settings?.geminiCallsToday) || 0))
-        .catch(() => {});
+      refreshGeminiUsage();
     }
   };
 
@@ -584,7 +639,8 @@ export default function App() {
         setCurrentTime(0);
 
         // Automatically start Urdu transcription right after upload
-        await runTranscriptionForJob(createdJob.id, asrProvider);
+        const provider = pickProviderForRun();
+        if (provider) await runTranscriptionForJob(createdJob.id, provider);
       } catch (err: any) {
         showMessage(err?.message || 'Upload failed', 'error');
       }
@@ -722,14 +778,27 @@ export default function App() {
               <option value="gemini-free">Gemini (best)</option>
               <option value="local-whisper">Offline Whisper</option>
             </select>
-            {asrProvider === 'gemini-free' && geminiCallsToday > 0 && (
+            {asrProvider === 'gemini-free' && geminiUsage.dailyLimitReached ? (
               <span
-                className="hidden xl:inline text-[10px] tabular-nums text-slate-500"
-                title="Gemini requests this app made today. The free tier has a daily limit; if captions start failing, it may be used up until tomorrow."
+                role="status"
+                className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-[10px] font-medium text-amber-200"
+                title={`Gemini's free daily limit is used up (${geminiCallsToday} requests today). It starts again at ${formatResetTime(geminiUsage.resetsAt)}. Until then use Offline Whisper, or add a different API key in System Setup.`}
               >
-                {geminiCallsToday} today
+                <AlertTriangle className="h-3 w-3 text-amber-400" />
+                <span className="hidden sm:inline">Limit reached · back {formatResetTime(geminiUsage.resetsAt)}</span>
               </span>
-            )}
+            ) : asrProvider === 'gemini-free' && geminiCallsToday > 0 ? (
+              <span
+                className={`hidden xl:inline text-[10px] tabular-nums ${geminiUsage.limitedModels > 0 ? 'text-amber-300' : 'text-slate-500'}`}
+                title={
+                  geminiUsage.limitedModels > 0
+                    ? `${geminiCallsToday} Gemini requests today. ${geminiUsage.limitedModels} of ${geminiUsage.totalModels} Gemini models have used up their free daily limit; the app is using the others. Everything starts again at ${formatResetTime(geminiUsage.resetsAt)}.`
+                    : `Gemini requests this app made today. The free tier has a daily limit (it starts again at ${formatResetTime(geminiUsage.resetsAt)}); the app will tell you if it runs out.`
+                }
+              >
+                {geminiCallsToday} today{geminiUsage.limitedModels > 0 ? ' · limit near' : ''}
+              </span>
+            ) : null}
             <label className="sr-only" htmlFor="asr-language">Spoken language and script</label>
             <select
               id="asr-language"
@@ -749,7 +818,8 @@ export default function App() {
               disabled={isTranscribing}
               onClick={() => {
                 if (activeJob.project.captions.length > 0 && !window.confirm('Replace the current captions and edits?')) return;
-                runTranscriptionForJob(activeJob.id, asrProvider);
+                const provider = pickProviderForRun();
+                if (provider) runTranscriptionForJob(activeJob.id, provider);
               }}
               className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
               title={activeJob.project.captions.length > 0 ? 'Listen again and write new captions (replaces the current ones)' : 'Listen to the video and write the captions'}

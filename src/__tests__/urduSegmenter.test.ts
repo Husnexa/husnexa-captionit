@@ -8,10 +8,8 @@ import {
   generateSrtContent,
   localRomanToUrdu,
   detectSilentGapsForEmojis,
-  generateHyperframesHtml,
   mergeCaptionWithNext,
 } from '../utils/urduSegmenter.ts';
-import { createInitialSampleJobs } from '../utils/samplePresets.ts';
 import { Word, Caption } from '../types/studio.ts';
 
 describe('normalizeUrduText', () => {
@@ -135,36 +133,6 @@ describe('detectSilentGapsForEmojis', () => {
     const midGap = gaps.find((g) => g.start >= 3.0 && g.end <= 5.5);
     assert(midGap, 'Should detect the 2.5s silent gap between captions');
     assert.equal(midGap.emojis, '😭💔🥀');
-  });
-});
-
-describe('generateHyperframesHtml karaoke', () => {
-  const makeProject = (wordHighlight: boolean) => {
-    const base = createInitialSampleJobs()[0].project;
-    const words = [
-      { text: 'اک', start: 1, end: 1.4, confidence: 0.95 },
-      { text: 'ویکھ', start: 1.4, end: 2, confidence: 0.95 },
-      { text: 'کے', start: 2, end: 2.5, confidence: 0.95 },
-    ];
-    const caption = { id: 'cap-test', index: 0, text: 'اک ویکھ کے', start: 1, end: 2.5, fadeOut: false, words };
-    return {
-      ...base,
-      words,
-      captions: [caption],
-      style: { ...base.style, overlay: { ...(base.style.overlay || {}), wordHighlight, accentColor: '#FACC15' } },
-    } as typeof base;
-  };
-
-  it('adds one highlight copy per word when word highlight is on', () => {
-    const html = generateHyperframesHtml(makeProject(true), 'composite');
-    assert.equal((html.match(/class="clip cap cap-hl"/g) || []).length, 3);
-    assert.match(html, /data-start="1.4"/);
-    assert.match(html, /<span class="hl">ویکھ<\/span>/);
-  });
-
-  it('adds none when word highlight is off', () => {
-    const html = generateHyperframesHtml(makeProject(false), 'composite');
-    assert.equal((html.match(/class="clip cap cap-hl"/g) || []).length, 0);
   });
 });
 

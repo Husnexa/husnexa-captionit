@@ -146,30 +146,11 @@ export interface EmojiSuggestion {
   explanation: string;
 }
 
-export interface HyperframesCheckResult {
-  passed: boolean;
-  timestamp: string;
-  compositionId: string;
-  rules: {
-    id: string;
-    status: 'pass' | 'warn' | 'fail';
-    detail: string;
-  }[];
-  snapshots: {
-    timeSec: number;
-    label: string;
-    activeCaption?: string;
-    emojiOpacity: number;
-  }[];
-}
-
 export interface RenderStatusEvent {
   jobId: string;
-  stage: 'idle' | 'extracting_audio' | 'transcribing' | 'segmenting' | 'checking' | 'rendering_mp4' | 'rendering_mov' | 'rendering_webm' | 'completed' | 'error';
+  stage: 'idle' | 'extracting_audio' | 'transcribing' | 'segmenting' | 'completed' | 'error';
   progress: number;
   message: string;
-  outputFile?: string;
-  commandLog?: string;
 }
 
 export interface JobRecord {
@@ -184,11 +165,7 @@ export interface JobRecord {
   windowsShortPath: string;
   sampleType?: 'reference-punjabi' | 'clean-ghazal' | 'noisy-street';
   project: CaptionsProject;
-  checkResult?: HyperframesCheckResult;
   outputs?: {
-    mp4?: string;
-    mov?: string;
-    webm?: string;
     srt?: string;
   };
 }
@@ -207,12 +184,12 @@ export const DEFAULT_RETRO_GRADING: RetroGrading = {
   vignette: 0.25,
 };
 
-export const ASPECT_DIMENSIONS: Record<AspectRatioPreset, { width: number; height: number; label: string; hyperframesFlag: string }> = {
-  'original': { width: 1280, height: 720, label: 'Original Video Size', hyperframesFlag: '' },
-  '9:16': { width: 1080, height: 1920, label: '9:16 Vertical (1080×1920)', hyperframesFlag: '--resolution portrait' },
-  '1:1': { width: 1080, height: 1080, label: '1:1 Square (1080×1080)', hyperframesFlag: '--resolution square' },
-  '4:5': { width: 1080, height: 1350, label: '4:5 Portrait (1080×1350)', hyperframesFlag: '--width 1080 --height 1350' },
-  '16:9': { width: 1920, height: 1080, label: '16:9 Landscape (1920×1080)', hyperframesFlag: '--resolution landscape' },
+export const ASPECT_DIMENSIONS: Record<AspectRatioPreset, { width: number; height: number; label: string }> = {
+  'original': { width: 1280, height: 720, label: 'Original Video Size' },
+  '9:16': { width: 1080, height: 1920, label: '9:16 Vertical (1080×1920)' },
+  '1:1': { width: 1080, height: 1080, label: '1:1 Square (1080×1080)' },
+  '4:5': { width: 1080, height: 1350, label: '4:5 Portrait (1080×1350)' },
+  '16:9': { width: 1920, height: 1080, label: '16:9 Landscape (1920×1080)' },
 };
 
 export const PRESET_STYLES: Record<string, { name: string; description: string; style: Partial<StyleConfig> }> = {

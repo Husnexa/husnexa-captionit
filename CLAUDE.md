@@ -1,7 +1,7 @@
 # CLAUDE.md — Urdu Caption Studio Handover & Architecture Guide
 
 > **Project**: Urdu Caption Studio (`urdu-caption-studio`)
-> **Purpose**: Local-first video captioning studio for spoken **Urdu & Punjabi** short-form and long-form clips with **RTL Nastaliq** typography (`Noto Nastaliq Urdu`, `Jameel Noori Nastaleeq`, custom `.ttf`/`.otf`), **5 Hz blinking emojis** during silent gaps, **Retro VHS grading**, manual aspect ratio & framing controls, Roman-to-Urdu/Punjabi transliteration, and **dual-mode rendering** (Browser 30fps Canvas + Audio WebM exporter & Hyperframes deterministic HTML/CLI generator).
+> **Purpose**: Local-first video captioning studio for spoken **Urdu & Punjabi** short-form and long-form clips with **RTL Nastaliq** typography (`Noto Nastaliq Urdu`, `Jameel Noori Nastaleeq`, custom `.ttf`/`.otf`), **5 Hz blinking emojis** during silent gaps, **Retro VHS grading**, manual aspect ratio & framing controls, Roman-to-Urdu/Punjabi transliteration, and a **canvas video exporter** (30fps canvas + audio recorded in the browser, converted to MP4 with ffmpeg).
 
 ---
 
@@ -37,7 +37,7 @@ npm run desktop:exe
 ## 2. Tech Stack & Architecture
 
 - **Frontend**: React 19 + TypeScript + Tailwind CSS v4 (`@tailwindcss/vite`) + Lucide Icons + Vite PWA (`vite-plugin-pwa`).
-- **Backend (`server.ts`)**: Express 4 + Multer (video/font uploads) + `@google/genai` (Gemini 2.5 Flash free-tier audio/video transcription & Roman-to-Urdu/Punjabi transliteration) + local `whisper` CLI fallback (`whisper-ctranslate2` or `whisper`) + `npx hyperframes` CLI renderer.
+- **Backend (`server.ts`)**: Express 4 + Multer (video/font uploads) + `@google/genai` (Gemini 2.5 Flash free-tier audio/video transcription & Roman-to-Urdu/Punjabi transliteration) + local `whisper` CLI fallback (`whisper-ctranslate2` or `whisper`) + `ffmpeg` (MP4 conversion, waveform).
 - **Desktop Packaging**:
   1. **Electron (`electron-main.cjs` + `electron-builder.json`)**: Starts the bundled `dist-server/server.cjs` on a private loopback port, stores writable user data under Electron's user-data directory (`UCS_USER_DATA_DIR`), and opens a native desktop `BrowserWindow`.
   2. **Project files**: Save or reopen caption projects as `.ucs.json` backups.
@@ -64,7 +64,7 @@ npm run desktop:exe
     ├── App.tsx                      # Root studio layout, job state, SSE listener, keyboard shortcuts (Space, Arrows)
     ├── types/studio.ts              # Core data contracts: CaptionsProject, Caption, Word, StyleConfig, OverlayConfig, JobRecord
     ├── utils/
-    │   ├── urduSegmenter.ts         # RTL word-to-caption segmenter, silent gap emoji detector, SRT & Hyperframes HTML generator
+    │   ├── urduSegmenter.ts         # RTL word-to-caption segmenter, silent gap emoji detector, SRT import/export, caption merge
     │   ├── stylePacks.ts            # One-click styles (caption look + colours + position + effects + grade) and applyStylePack()
     │   ├── stylePreview.ts          # Draws a style preview onto a canvas (shares drawVideoEffects with the stage)
     │   └── samplePresets.ts         # Built-in reference clips/captions
@@ -114,16 +114,22 @@ npm run desktop:exe
 `Word.confidence` now means *how sure the timing is*: `0.95` = measured against the audio by the aligner (Whisper words get `0.9`), `0.5` = rough (Gemini's own times, or spread evenly across its guess). Projects saved before this are upgraded on load (`upgradeLegacyConfidence` in `server.ts`). A caption with any word below `0.7` is flagged "rough timing" in the list (⚠, "Next to check", "Show only these") and drawn with a dashed amber block on the timeline. Dragging a word boundary on the timeline marks both neighbouring words as checked (`0.95`); editing a line's start/end, or pressing "Timing is fine", marks the whole line checked.
 
 ### A4. Karaoke
-`style.overlay.wordHighlight` colours the spoken word with `accentColor`, from the per-word times. The canvas preview/WebM export draw it directly; the Hyperframes HTML export adds one see-through copy of the line per word (`.cap-hl`).
+`style.overlay.wordHighlight` colours the spoken word with `accentColor`, from the per-word times. The canvas preview and Save Video draw it directly.
 
 ### A5. Styles
-A style is a `StylePack` in `src/utils/stylePacks.ts`. `applyStylePack()` (and `applyCustomPreset()` for My presets) *replaces* overlay and grading (never merges) so styles don't stack; the person's font, credit line and captions are untouched. To add a style, add an entry to `NEW_PACKS` (keep `position` within 0.15-0.8). The gallery draws previews with `drawStylePreview` over a frame grabbed from the clip; its caption rules mirror `renderFrame` in `VideoStageCompositor.tsx`, so change both together. Effects (tint, grain, glow, bars, ...) and caption looks are only drawn by the canvas (preview and Save Video); the Hyperframes HTML export supports only the retro grading and karaoke.
+A style is a `StylePack` in `src/utils/stylePacks.ts`. `applyStylePack()` (and `applyCustomPreset()` for My presets) *replaces* overlay and grading (never merges) so styles don't stack; the person's font, credit line and captions are untouched. To add a style, add an entry to `NEW_PACKS` (keep `position` within 0.15-0.8). The gallery draws previews with `drawStylePreview` over a frame grabbed from the clip; its caption rules mirror `renderFrame` in `VideoStageCompositor.tsx`, so change both together. Everything (effects, caption looks, grading, karaoke) is drawn by the canvas, so the preview and Save Video always match.
+
+### A6. Gemini free-tier usage
+`src/utils/geminiQuota.ts` + `server.ts`: every Gemini request is counted per *quota day* (Google resets the free quota at midnight Pacific time) in `appSettings.geminiUsage`. When Google answers that a model's free *daily* quota is used up (`isGeminiDailyLimitError`; per-minute limits don't count), that model is skipped until the reset; when all models are used up, requests fail at once with a plain message and the local reset time. `GET /api/app-settings` returns `geminiUsage` (`callsToday`, `limitedModels`, `totalModels`, `dailyLimitReached`, `resetsAt`). The top bar shows "N today", "limit near" when some models are used up, and "Limit reached · back <time>"; Transcribe and upload then offer Offline Whisper instead. Saving or removing the API key forgets the used-up models (a new key has its own quota).
+
+### A7. No HTML export
+The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd`, `/api/jobs/:id/render`) was removed; nothing in the UI used it. On start, `removeHtmlExportLeftovers()` deletes those generated files from job folders, including the `input.mp4` copy of the video when the uploaded original is still there. Job folders now hold only `job.meta.json`, `captions.json`, `transcript.json`, `captions.srt` and `waveform.json`.
 
 ### B. Manual Video Aspect Ratio & Framing (`VideoStageCompositor.tsx` & `StyleAndEmojiPanel.tsx`)
 - Uploaded videos default to **`original`** (preserving their exact native width & height without forced 9:16 cropping).
 - Users can switch at any time between `Original`, `9:16`, `1:1`, `4:5`, and `16:9`.
 - Framing controls include **Fit (`contain`)**, **Fill (`cover`)**, **Stretch (`stretch`)**, **Blur Background Bars**, **Zoom (`50%–250%`)**, and **Drag-on-Canvas Panning (`panX`, `panY`)**.
-- All framing settings synchronize across the live Canvas preview, Browser `.webm` export, and generated Hyperframes `index.html`.
+- All framing settings are shared by the live canvas preview and the Save Video export.
 
 ### C. Urdu & Punjabi Word Correction Suite (`CaptionEditorPanel.tsx`)
 - **Direct RTL Nastaliq Input**: Full line editing with automatic word-token resync (`syncWordsFromText`).
@@ -154,15 +160,14 @@ A style is a `StylePack` in `src/utils/stylePacks.ts`. `applyStylePack()` (and `
 | `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) |
 | `POST` | `/api/fonts/upload` | Upload custom `.ttf` / `.otf` / `.woff2` Urdu font |
 | `POST` | `/api/transliterate` | Convert Roman Urdu/Punjabi text into Urdu Nastaliq script |
-| `POST` | `/api/jobs/:id/render` | Run the local `npx hyperframes` check/render pipeline |
 | `GET` | `/api/jobs/:id/events` | SSE stream for live job progress updates |
-| `GET` | `/api/jobs/:id/download/:file` | Download captions, HTML/cmd artifacts, or rendered `final.mp4` / `overlay.mov` / `overlay.webm` |
+| `GET` | `/api/jobs/:id/download/:file` | Download `captions.json`, `transcript.json` or `captions.srt` |
 
 ---
 
 ## 7. Suggested Next Tasks for Claude Code
 
 When continuing development in Claude Code, common enhancements include:
-1. **FFmpeg Direct MP4 Transcode**: In `server.ts`, add an endpoint or post-processing hook that converts the browser-recorded `.webm` into `.mp4 (H.264 + AAC)` when local `ffmpeg` is detected.
-2. **Multi-Line Word-by-Word Karaoke Highlight**: Enhance `drawUrduCaptionOverlay` in `src/components/VideoStageCompositor.tsx` to highlight the currently spoken word (`word.start <= currentTime <= word.end`) in an accent color while keeping the full Nastaliq ligatures intact.
-3. **Custom Preset Templates**: Allow users to save and name their own custom style + VHS + font presets to `localStorage` or `data/presets.json`.
+1. **Smaller installer**: turn on asar packaging in `electron-builder.json`, keeping `scripts/`, Python and model files unpacked (`asarUnpack`).
+2. **Tests for `upgradeLegacyConfidence` and timeline word dragging**: move the pure parts out of `server.ts` / `TimelineScrubber.tsx` so they can be tested.
+3. **Style previews follow the playhead**: `useVideoFrame` in `StyleGallery.tsx` grabs one frame when the panel opens.

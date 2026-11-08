@@ -6,7 +6,6 @@ import {
 } from '../types/studio';
 import {
   segmentWordsToCaptions,
-  verifyHyperframesComposition,
 } from './urduSegmenter';
 
 export const REFERENCE_PUNJABI_WORDS: Word[] = [
@@ -245,7 +244,6 @@ export function createInitialSampleJobs(): JobRecord[] {
       windowsShortPath: 'C:\\ucs\\jobs\\job-ref-42s',
       sampleType: 'reference-punjabi',
       project: refProject,
-      checkResult: verifyHyperframesComposition(refProject),
       outputs: {
         srt: '/api/jobs/job-ref-42s/download/captions.srt',
       },
@@ -262,7 +260,6 @@ export function createInitialSampleJobs(): JobRecord[] {
       windowsShortPath: 'C:\\ucs\\jobs\\job-ghazal-16s',
       sampleType: 'clean-ghazal',
       project: ghazalProject,
-      checkResult: verifyHyperframesComposition(ghazalProject),
       outputs: {
         srt: '/api/jobs/job-ghazal-16s/download/captions.srt',
       },
@@ -279,7 +276,6 @@ export function createInitialSampleJobs(): JobRecord[] {
       windowsShortPath: 'C:\\ucs\\jobs\\job-lahore-14s',
       sampleType: 'noisy-street',
       project: streetProject,
-      checkResult: verifyHyperframesComposition(streetProject),
       outputs: {
         srt: '/api/jobs/job-lahore-14s/download/captions.srt',
       },

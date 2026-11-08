@@ -192,7 +192,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
       await fontFace.load();
       document.fonts.add(fontFace);
 
-      // Upload to backend so it persists across sessions and renders in Hyperframes
+      // Upload to the backend so the font is still there next time the app opens
       let customFontUrl = '';
       let customFontName = file.name;
       try {
@@ -665,7 +665,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
         </div>
       </div>
 
-      {/* Hyperframes media-treatment VHS / CRT Sliders */}
+      {/* Retro VHS / CRT sliders */}
       <div className="p-4 bg-[#0B0F17] border border-slate-800 rounded-xl space-y-4">
         <div className="flex items-center justify-between">
           <div>

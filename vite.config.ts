@@ -17,7 +17,7 @@ export default defineConfig(() => {
           name: 'Urdu Caption Studio',
           short_name: 'UrduStudio',
           description:
-            'Local-first video captioning studio for spoken Urdu and Punjabi clips with RTL Nastaliq typography, 5 Hz blinking emojis, retro VHS/CRT styling, and Hyperframes rendering.',
+            'Local-first video captioning studio for spoken Urdu and Punjabi clips with RTL Nastaliq typography, 5 Hz blinking emojis, retro VHS/CRT styling, and one-click caption styles.',
           theme_color: '#0B0F17',
           background_color: '#0B0F17',
           display: 'standalone',
@@ -93,7 +93,7 @@ export default defineConfig(() => {
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      // The app writes job files (captions, generated index.html) into data/ and uploads/ while you edit;
+      // The app writes job files (captions, transcripts, SRT) into data/ and uploads/ while you edit;
       // watching them made Vite reload the whole page on every caption drag.
       watch:
         process.env.DISABLE_HMR === 'true'

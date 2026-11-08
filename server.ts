@@ -20,14 +20,12 @@ import {
 import {
   clampNonOverlappingCaptions,
   detectSilentGapsForEmojis,
-  generateHyperframesHtml,
   generateSrtContent,
-  generateWindowsBatchScript,
   normalizeUrduText,
   segmentWordsToCaptions,
-  verifyHyperframesComposition,
 } from './src/utils/urduSegmenter';
 import { createInitialSampleJobs, REFERENCE_PUNJABI_WORDS } from './src/utils/samplePresets';
+import { geminiQuotaResetsAt, isGeminiDailyLimitError, quotaDateKey } from './src/utils/geminiQuota';
 
 const envPath = process.env.UCS_ENV_PATH || path.resolve(process.env.UCS_USER_DATA_DIR || process.cwd(), '.env');
 dotenv.config({ path: envPath });
@@ -59,7 +57,7 @@ try {
   }
 } catch {}
 
-type AppSettings = { tourSeen: boolean; geminiApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string; clearOnExit?: boolean; geminiUsage?: { date: string; calls: number } };
+type AppSettings = { tourSeen: boolean; geminiApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string; clearOnExit?: boolean; geminiUsage?: { date: string; calls: number; limitHitModels?: string[] } };
 const defaultAppSettings: AppSettings = { tourSeen: process.env.UCS_TOUR_DEFAULT_SEEN === '1' };
 let appSettings: AppSettings = { ...defaultAppSettings };
 try {
@@ -565,25 +563,67 @@ function publicAppSettings() {
     canSecurelyStoreApiKey: secureStorageAvailable(),
     clearOnExit: appSettings.clearOnExit === true,
     geminiCallsToday: geminiCallsToday(),
+    geminiUsage: geminiUsageSummary(),
   };
 }
 
-function localDateKey(): string {
-  return new Date().toLocaleDateString('en-CA');
+function todaysGeminiUsage(): { calls: number; limitHitModels: string[] } {
+  const usage = appSettings.geminiUsage;
+  if (usage?.date !== quotaDateKey()) return { calls: 0, limitHitModels: [] };
+  return { calls: usage.calls || 0, limitHitModels: usage.limitHitModels || [] };
 }
 
 /** How many Gemini requests this app has made today (the free tier has a daily limit). */
 function geminiCallsToday(): number {
-  return appSettings.geminiUsage?.date === localDateKey() ? appSettings.geminiUsage.calls : 0;
+  return todaysGeminiUsage().calls;
 }
 
-function noteGeminiCall(): void {
-  const today = localDateKey();
-  const calls = (appSettings.geminiUsage?.date === today ? appSettings.geminiUsage.calls : 0) + 1;
-  appSettings.geminiUsage = { date: today, calls };
+function saveGeminiUsage(next: { calls: number; limitHitModels: string[] }): void {
+  appSettings.geminiUsage = { date: quotaDateKey(), calls: next.calls, limitHitModels: next.limitHitModels };
   try {
     persistAppSettings();
   } catch {}
+}
+
+function noteGeminiCall(): void {
+  const usage = todaysGeminiUsage();
+  saveGeminiUsage({ ...usage, calls: usage.calls + 1 });
+}
+
+/** Remembers that a model said its free daily quota is used up, so it is skipped until the reset. */
+function noteGeminiDailyLimit(modelName: string): void {
+  const usage = todaysGeminiUsage();
+  if (usage.limitHitModels.includes(modelName)) return;
+  saveGeminiUsage({ ...usage, limitHitModels: [...usage.limitHitModels, modelName] });
+}
+
+/** A new key has its own quota, so forget which models were used up. */
+function clearGeminiDailyLimits(): void {
+  const usage = todaysGeminiUsage();
+  if (usage.limitHitModels.length > 0) saveGeminiUsage({ ...usage, limitHitModels: [] });
+}
+
+/** For the app's top bar: today's calls and whether every Gemini model is out of free quota. */
+function geminiUsageSummary() {
+  const usage = todaysGeminiUsage();
+  const models = DEFAULT_GEMINI_MODELS;
+  const limitedModels = usage.limitHitModels.filter((m) => models.includes(m));
+  return {
+    callsToday: usage.calls,
+    limitedModels: limitedModels.length,
+    totalModels: models.length,
+    dailyLimitReached: models.length > 0 && limitedModels.length >= models.length,
+    resetsAt: geminiQuotaResetsAt().toISOString(),
+  };
+}
+
+function geminiDailyLimitMessage(): string {
+  const resetsAt = geminiQuotaResetsAt();
+  let when = '';
+  try {
+    when = ` It starts again at ${resetsAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} (midnight in California).`;
+  } catch {}
+  return `Gemini's free daily limit is used up for today.${when} Until then you can choose Offline Whisper, or use a different Gemini API key.`;
 }
 
 function persistAppSettings(): void {
@@ -693,7 +733,6 @@ function getFileSha256(filePath: string): string | null {
 const jobsMap = new Map<string, JobRecord>();
 const transcriptHashCache = new Map<string, Word[]>();
 const sseClients = new Map<string, Set<express.Response>>();
-const renderingJobs = new Set<string>();
 
 /**
  * Projects saved before word confidence meant "how sure the timing is" used 0.88 for Gemini's rough
@@ -724,11 +763,12 @@ function sanitizeJobOutputs(job: JobRecord): void {
   if (!job.outputs) return;
   const jobDir = path.join(DATA_ROOT, job.id);
   const outputFiles: Record<keyof NonNullable<JobRecord['outputs']>, string[]> = {
-    mp4: ['out', 'final.mp4'],
-    mov: ['out', 'overlay.mov'],
-    webm: ['out', 'overlay.webm'],
     srt: ['captions.srt'],
   };
+  // Older versions also listed Hyperframes renders here; those files are no longer offered.
+  for (const key of Object.keys(job.outputs)) {
+    if (!(key in outputFiles)) delete (job.outputs as Record<string, unknown>)[key];
+  }
   for (const key of Object.keys(outputFiles) as (keyof typeof outputFiles)[]) {
     if (!fs.existsSync(path.join(jobDir, ...outputFiles[key]))) delete job.outputs[key];
   }
@@ -743,57 +783,54 @@ function writeFileAtomic(filePath: string, content: string): void {
 
 function persistJobFiles(job: JobRecord): void {
   const jobDir = path.join(DATA_ROOT, job.id);
-  const outDir = path.join(jobDir, 'out');
-  const fontsDir = path.join(jobDir, 'fonts');
-  const overlayDir = path.join(jobDir, 'overlay');
-  fs.mkdirSync(outDir, { recursive: true });
-  fs.mkdirSync(fontsDir, { recursive: true });
-  fs.mkdirSync(overlayDir, { recursive: true });
-
-  // Make each job folder self-contained for the Hyperframes CLI. Uploaded videos live in
-  // UPLOAD_ROOT; the generated index.html and render-windows.cmd both expect input.mp4 here.
-  const sourceVideoName = path.basename(job.project.video?.file || '');
-  const sourceVideoPath = sourceVideoName ? path.join(UPLOAD_ROOT, sourceVideoName) : '';
-  const bundledVideoPath = path.join(jobDir, 'input.mp4');
-  if (sourceVideoPath && fs.existsSync(sourceVideoPath)) {
-    try {
-      const sourceSize = fs.statSync(sourceVideoPath).size;
-      const bundledSize = fs.existsSync(bundledVideoPath) ? fs.statSync(bundledVideoPath).size : -1;
-      if (sourceSize !== bundledSize) fs.copyFileSync(sourceVideoPath, bundledVideoPath);
-    } catch {}
-  }
-
+  fs.mkdirSync(jobDir, { recursive: true });
   writeFileAtomic(path.join(jobDir, 'job.meta.json'), JSON.stringify(job, null, 2));
   writeFileAtomic(path.join(jobDir, 'captions.json'), JSON.stringify(job.project, null, 2));
   fs.writeFileSync(path.join(jobDir, 'transcript.json'), JSON.stringify(job.project.words, null, 2), 'utf-8');
-  fs.writeFileSync(path.join(jobDir, 'index.html'), generateHyperframesHtml(job.project, 'composite'), 'utf-8');
-  // Keep the overlay composition in its own folder: Hyperframes treats every root-level
-  // HTML file with data-composition-id as a second entry point and fails the check.
-  fs.writeFileSync(path.join(overlayDir, 'index.html'), generateHyperframesHtml(job.project, 'overlay', '../'), 'utf-8');
-  try {
-    fs.rmSync(path.join(jobDir, 'index.overlay.html'), { force: true });
-  } catch {}
   fs.writeFileSync(path.join(jobDir, 'captions.srt'), generateSrtContent(job.project.captions), 'utf-8');
-  fs.writeFileSync(path.join(jobDir, 'render-windows.cmd'), generateWindowsBatchScript(job.id, job.project), 'utf-8');
+}
 
-  const defaultFontSource = path.join(FONT_ROOT, DEFAULT_URDU_FONT);
-  const bundledDefaultFont = path.join(BUNDLED_FONT_ROOT, DEFAULT_URDU_FONT);
-  const defaultFontDest = path.join(fontsDir, DEFAULT_URDU_FONT);
-  if (!fs.existsSync(defaultFontDest)) {
+/**
+ * Older versions wrote a Hyperframes HTML export into every job folder on each save: two index.html
+ * pages, a render script, copies of the fonts and a full copy of the video (input.mp4). Nothing uses
+ * them any more, so remove them. The video copy is only removed when the uploaded original is still
+ * there with the same size, and rendered videos in out/ are left alone.
+ */
+function removeHtmlExportLeftovers(job: JobRecord): void {
+  const jobDir = path.join(DATA_ROOT, job.id);
+  const remove = (target: string, recursive = false) => {
     try {
-      if (fs.existsSync(defaultFontSource)) fs.copyFileSync(defaultFontSource, defaultFontDest);
-      else if (fs.existsSync(bundledDefaultFont)) fs.copyFileSync(bundledDefaultFont, defaultFontDest);
+      fs.rmSync(target, { force: true, recursive });
     } catch {}
-  }
+  };
+  remove(path.join(jobDir, 'index.html'));
+  remove(path.join(jobDir, 'index.overlay.html'));
+  remove(path.join(jobDir, 'render-windows.cmd'));
+  remove(path.join(jobDir, 'overlay', 'index.html'));
 
-  if (job.project.style?.customFontName) {
-    const srcFont = path.join(FONT_ROOT, job.project.style.customFontName);
-    const destFont = path.join(fontsDir, job.project.style.customFontName);
-    if (fs.existsSync(srcFont) && !fs.existsSync(destFont)) {
-      try {
-        fs.copyFileSync(srcFont, destFont);
-      } catch {}
+  const copy = path.join(jobDir, 'input.mp4');
+  const originalName = path.basename(job.project?.video?.file || '');
+  const original = originalName ? path.join(UPLOAD_ROOT, originalName) : '';
+  try {
+    if (original && fs.existsSync(copy) && fs.existsSync(original) && fs.statSync(copy).size === fs.statSync(original).size) {
+      remove(copy);
     }
+  } catch {}
+
+  const fontsDir = path.join(jobDir, 'fonts');
+  try {
+    for (const name of fs.existsSync(fontsDir) ? fs.readdirSync(fontsDir) : []) {
+      // Only drop copies whose original is still in the shared font folders.
+      if (fs.existsSync(path.join(FONT_ROOT, name)) || fs.existsSync(path.join(BUNDLED_FONT_ROOT, name))) {
+        remove(path.join(fontsDir, name));
+      }
+    }
+  } catch {}
+  for (const dir of ['overlay', 'fonts', 'out']) {
+    try {
+      const full = path.join(jobDir, dir);
+      if (fs.existsSync(full) && fs.readdirSync(full).length === 0) fs.rmdirSync(full);
+    } catch {}
   }
 }
 
@@ -801,6 +838,7 @@ function loadExistingJobsFromDisk(): void {
   for (const sampleJob of createInitialSampleJobs()) {
     jobsMap.set(sampleJob.id, sampleJob);
     persistJobFiles(sampleJob);
+    removeHtmlExportLeftovers(sampleJob);
   }
 
   try {
@@ -838,13 +876,21 @@ function loadExistingJobsFromDisk(): void {
             asrProvider: 'gemini-free',
             windowsShortPath: `C:\\ucs\\jobs\\${jobId}`,
             project,
-            checkResult: verifyHyperframesComposition(project),
           };
         } catch {}
       }
 
       if (loadedJob) {
         sanitizeJobOutputs(loadedJob);
+        // Saved by older versions for the removed HTML export.
+        const legacy = loadedJob as JobRecord & { checkResult?: unknown };
+        if (legacy.checkResult !== undefined) {
+          delete legacy.checkResult;
+          try {
+            persistJobFiles(loadedJob);
+          } catch {}
+        }
+        removeHtmlExportLeftovers(loadedJob);
         if (loadedJob.project && upgradeLegacyConfidence(loadedJob.project)) {
           try {
             persistJobFiles(loadedJob);
@@ -889,7 +935,6 @@ function loadExistingJobsFromDisk(): void {
             job.project.video.duration,
             job.project.style.emojis
           );
-          job.checkResult = verifyHyperframesComposition(job.project);
           job.status = 'completed';
           job.progress = 100;
           job.statusMessage = `Created ${job.project.captions.length} Urdu captions (${cachedWords.length} words)`;
@@ -1176,8 +1221,13 @@ async function generateWithFallback(
 ): Promise<string> {
   const ai = getGenAIClient();
   let lastError: any = null;
+  // Models that already said their free daily quota is used up are skipped until it resets.
+  const usedUp = new Set(todaysGeminiUsage().limitHitModels);
+  const available = models.filter((m) => !usedUp.has(m));
+  if (models.length > 0 && available.length === 0) throw new Error(geminiDailyLimitMessage());
+  let dailyLimitHits = 0;
 
-  for (const modelName of models) {
+  for (const modelName of available) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const params = buildParams(modelName);
@@ -1188,6 +1238,11 @@ async function generateWithFallback(
         }
       } catch (err: any) {
         lastError = err;
+        if (isGeminiDailyLimitError(err)) {
+          noteGeminiDailyLimit(modelName);
+          dailyLimitHits++;
+          break;
+        }
         const msg = cleanErrorMessage(err).toLowerCase();
         // If daily quota or model unavailability is hit, retry is pointless—advance to next model immediately
         const isExhaustedOrNotFound =
@@ -1212,6 +1267,8 @@ async function generateWithFallback(
     }
   }
 
+  // Every model we tried is out of free quota for today: say so plainly instead of Google's raw error.
+  if (dailyLimitHits > 0 && dailyLimitHits === available.length) throw new Error(geminiDailyLimitMessage());
   throw lastError || new Error('Transcription service temporarily busy');
 }
 
@@ -1650,6 +1707,7 @@ app.put('/api/app-settings/gemini-api-key', (req, res) => {
     appSettings.geminiApiKeyEncrypted = storage.encryptString(apiKey).toString('base64');
     process.env.GEMINI_API_KEY = apiKey;
     persistAppSettings();
+    clearGeminiDailyLimits();
     res.json(publicAppSettings());
   } catch (err: any) {
     res.status(500).json({ error: cleanErrorMessage(err) });
@@ -1658,6 +1716,7 @@ app.put('/api/app-settings/gemini-api-key', (req, res) => {
 
 app.delete('/api/app-settings/gemini-api-key', (_req, res) => {
   delete appSettings.geminiApiKeyEncrypted;
+  clearGeminiDailyLimits();
   if (envGeminiApiKey) process.env.GEMINI_API_KEY = envGeminiApiKey;
   else delete process.env.GEMINI_API_KEY;
   try {
@@ -2191,7 +2250,6 @@ app.get('/api/jobs', (_req, res) => {
     environment: {
       windowsShortRoot: process.env.UCS_JOBS_ROOT || DATA_ROOT,
       defaultAsrProvider: process.env.ASR_PROVIDER || 'local-whisper',
-      hyperframesVersion: '0.9.6',
     },
   });
 });
@@ -2591,7 +2649,6 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     job.project.words = words;
     job.project.captions = captions;
     job.project.emojiSegments = emojiSegments;
-    job.checkResult = verifyHyperframesComposition(job.project);
     job.status = 'completed';
     job.progress = 100;
     job.statusMessage = `Created ${captions.length} Urdu captions (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`;
@@ -2636,7 +2693,6 @@ app.put('/api/jobs/:id/captions', (req, res) => {
       incomingProject.video?.duration || job.project.video.duration
     );
     job.project = incomingProject;
-    job.checkResult = verifyHyperframesComposition(job.project);
     job.updatedAt = new Date().toISOString();
     persistJobFiles(job);
   }
@@ -2689,189 +2745,6 @@ Suggest 4 distinct 3-emoji clusters (e.g. 😭💔🥀, 🥺🌙💭, 🔥👑�
       error: cleanErrorMessage(err),
     });
   }
-});
-
-function hyperframesInvocation(args: string[]): { command: string; args: string[]; shell: boolean } {
-  const custom = process.env.HYPERFRAMES_CMD?.trim();
-  if (custom) return { command: custom, args, shell: false };
-  return {
-    command: process.platform === 'win32' ? 'npx.cmd' : 'npx',
-    args: ['--yes', 'hyperframes', ...args],
-    shell: process.platform === 'win32',
-  };
-}
-
-/** Runs the real Hyperframes CLI and rejects with the useful tail of its output on failure. */
-function runHyperframes(
-  args: string[],
-  cwd: string,
-  timeoutMs: number,
-  onLine?: (line: string, isError: boolean) => void
-): Promise<void> {
-  const invocation = hyperframesInvocation(args);
-  return new Promise((resolve, reject) => {
-    const child = spawn(invocation.command, invocation.args, {
-      cwd,
-      windowsHide: true,
-      env: process.env,
-      shell: invocation.shell,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stderr = '';
-    const consume = (chunk: Buffer, isError: boolean) => {
-      const text = chunk.toString();
-      if (isError) stderr = (stderr + text).slice(-6000);
-      for (const line of text.split(/[\r\n]+/).map((entry) => entry.trim()).filter(Boolean)) {
-        onLine?.(line, isError);
-      }
-    };
-    child.stdout.on('data', (chunk: Buffer) => consume(chunk, false));
-    child.stderr.on('data', (chunk: Buffer) => consume(chunk, true));
-    const timer = setTimeout(() => {
-      killProcessTree(child);
-      reject(new Error(`Hyperframes did not finish within ${Math.max(1, Math.round(timeoutMs / 60_000))} minutes.`));
-    }, timeoutMs);
-    child.once('error', (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-    child.once('close', (code) => {
-      clearTimeout(timer);
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(
-          new Error(
-            stderr.trim().split(/[\r\n]+/).filter(Boolean).slice(-4).join(' ') ||
-              `Hyperframes exited with code ${code}.`
-          )
-        );
-      }
-    });
-  });
-}
-
-app.post('/api/jobs/:id/render', async (req, res) => {
-  const job = jobsMap.get(req.params.id);
-  if (!job) {
-    res.status(404).json({ error: 'Job not found' });
-    return;
-  }
-
-  const requestedFormat = String(req.body?.format || 'mp4');
-  if (!['mp4', 'mov', 'webm'].includes(requestedFormat)) {
-    res.status(400).json({ error: 'Choose MP4, MOV, or WebM for the export format.' });
-    return;
-  }
-  const format = requestedFormat as 'mp4' | 'mov' | 'webm';
-  if (renderingJobs.has(job.id)) {
-    res.status(409).json({ error: 'This clip is already rendering. Wait for it to finish and try again.' });
-    return;
-  }
-
-  persistJobFiles(job);
-  const jobDir = path.join(DATA_ROOT, job.id);
-  const inputVideo = path.join(jobDir, 'input.mp4');
-  if (!fs.existsSync(inputVideo)) {
-    res.status(400).json({
-      error: job.sampleType
-        ? 'Built-in sample clips do not include a video file to render. Upload your own clip to export a video.'
-        : 'The source video is missing from this job folder. Re-upload the clip and try again.',
-    });
-    return;
-  }
-
-  renderingJobs.add(job.id);
-  res.json({
-    started: true,
-    jobId: job.id,
-    format,
-    windowsShortPath: job.windowsShortPath,
-  });
-
-  void (async () => {
-    const stage: RenderStatusEvent['stage'] =
-      format === 'mov' ? 'rendering_mov' : format === 'webm' ? 'rendering_webm' : 'rendering_mp4';
-    const outputName = format === 'mp4' ? 'final.mp4' : `overlay.${format}`;
-    const outputRel = `out/${outputName}`;
-    const outputAbs = path.join(jobDir, outputRel);
-    const overlayDir = path.join(jobDir, 'overlay');
-    const overlayIndexPath = path.join(overlayDir, 'index.html');
-
-    const emit = (nextStage: RenderStatusEvent['stage'], progress: number, message: string, commandLog?: string) => {
-      job.status = nextStage;
-      job.progress = progress;
-      job.statusMessage = message;
-      broadcastJobEvent({ jobId: job.id, stage: nextStage, progress, message, commandLog });
-    };
-
-    try {
-      emit('checking', 20, 'Checking the Hyperframes composition and caption timings…', 'hyperframes check');
-      await runHyperframes(
-        ['check'],
-        jobDir,
-        Math.max(60_000, Number(process.env.HYPERFRAMES_CHECK_TIMEOUT_MS) || 5 * 60_000)
-      );
-      if (format !== 'mp4' && !fs.existsSync(overlayIndexPath)) {
-        throw new Error('The overlay composition HTML is missing. Re-save the project and try again.');
-      }
-
-      const renderDir = format === 'mp4' ? jobDir : overlayDir;
-      const renderOutput = format === 'mp4' ? 'out/final.mp4' : `../out/overlay.${format}`;
-      emit(
-        stage,
-        45,
-        format === 'mp4'
-          ? 'Rendering the final MP4 composition on this computer…'
-          : `Rendering the transparent ${format.toUpperCase()} overlay…`,
-        `hyperframes render${format === 'mp4' ? '' : ` --format ${format}`} -o ${renderOutput}`
-      );
-
-      const renderArgs = ['render'];
-      if (format !== 'mp4') renderArgs.push('--format', format);
-      renderArgs.push('-o', renderOutput);
-      await runHyperframes(
-        renderArgs,
-        renderDir,
-        Math.max(60_000, Number(process.env.HYPERFRAMES_TIMEOUT_MS) || 30 * 60_000)
-      );
-
-      let outputSize = 0;
-      try {
-        outputSize = fs.statSync(outputAbs).size;
-      } catch {}
-      if (outputSize < 1024) {
-        throw new Error(`Hyperframes finished but did not create ${outputRel}.`);
-      }
-
-      job.outputs = {
-        ...job.outputs,
-        [format]: `/api/jobs/${job.id}/download/${outputName}`,
-        srt: `/api/jobs/${job.id}/download/captions.srt`,
-      };
-      job.checkResult = verifyHyperframesComposition(job.project);
-      job.status = 'completed';
-      job.progress = 100;
-      job.statusMessage = `Rendered ${outputName}. It is ready to download.`;
-      broadcastJobEvent({
-        jobId: job.id,
-        stage: 'completed',
-        progress: 100,
-        message: job.statusMessage,
-        outputFile: job.outputs[format],
-      });
-    } catch (err: any) {
-      if (job.outputs && !fs.existsSync(outputAbs)) delete job.outputs[format];
-      const message = `Render failed: ${cleanErrorMessage(err)}`;
-      job.status = 'error';
-      job.statusMessage = message;
-      broadcastJobEvent({ jobId: job.id, stage: 'error', progress: job.progress, message });
-      console.error(message);
-    } finally {
-      renderingJobs.delete(job.id);
-      persistJobFiles(job);
-    }
-  })();
 });
 
 app.get('/api/jobs/:id/events', (req, res) => {
@@ -2929,36 +2802,6 @@ app.get('/api/jobs/:id/download/:file', (req, res) => {
       filePath: path.join(jobDir, 'captions.srt'),
       mime: 'text/plain; charset=utf-8',
       downloadName: `${job.id}.srt`,
-    },
-    'index.html': {
-      filePath: path.join(jobDir, 'index.html'),
-      mime: 'text/html; charset=utf-8',
-      downloadName: 'index.html',
-    },
-    'overlay-index.html': {
-      filePath: path.join(jobDir, 'overlay', 'index.html'),
-      mime: 'text/html; charset=utf-8',
-      downloadName: 'index.overlay.html',
-    },
-    'render-windows.cmd': {
-      filePath: path.join(jobDir, 'render-windows.cmd'),
-      mime: 'text/plain; charset=utf-8',
-      downloadName: `render-${job.id}.cmd`,
-    },
-    'final.mp4': {
-      filePath: path.join(jobDir, 'out', 'final.mp4'),
-      mime: 'video/mp4',
-      downloadName: `${job.id}-final.mp4`,
-    },
-    'overlay.mov': {
-      filePath: path.join(jobDir, 'out', 'overlay.mov'),
-      mime: 'video/quicktime',
-      downloadName: `${job.id}-overlay.mov`,
-    },
-    'overlay.webm': {
-      filePath: path.join(jobDir, 'out', 'overlay.webm'),
-      mime: 'video/webm',
-      downloadName: `${job.id}-overlay.webm`,
     },
   };
 
