@@ -287,7 +287,7 @@ export const SyncHelper: React.FC<{ onShift: (deltaSec: number) => void; resetKe
         title="Fix captions that appear too early or too late"
       >
         <Clock className="w-3.5 h-3.5 text-amber-400" />
-        Out of sync?
+        <span className="hidden 2xl:inline">Out of sync?</span>
       </button>
       {open && (
         <div className="absolute left-0 top-full mt-2 z-40 w-72 rounded-xl border border-slate-700 bg-[#111827] p-3 shadow-2xl">
@@ -444,7 +444,7 @@ const TOUR_SLIDES: { title: string; text: string }[] = [
   },
   {
     title: '3. Save your video',
-    text: 'Press Next, then Download video. If the captions are early or late, use the "Out of sync?" button to move them all at once.',
+    text: 'Press Next, then Download video. If the captions are early or late, use the clock button at the top ("Out of sync?") to move them all at once.',
   },
 ];
 

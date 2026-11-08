@@ -59,7 +59,7 @@ try {
   }
 } catch {}
 
-type AppSettings = { tourSeen: boolean; geminiApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string; clearOnExit?: boolean };
+type AppSettings = { tourSeen: boolean; geminiApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string; clearOnExit?: boolean; geminiUsage?: { date: string; calls: number } };
 const defaultAppSettings: AppSettings = { tourSeen: process.env.UCS_TOUR_DEFAULT_SEEN === '1' };
 let appSettings: AppSettings = { ...defaultAppSettings };
 try {
@@ -564,7 +564,26 @@ function publicAppSettings() {
     geminiApiKeyConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     canSecurelyStoreApiKey: secureStorageAvailable(),
     clearOnExit: appSettings.clearOnExit === true,
+    geminiCallsToday: geminiCallsToday(),
   };
+}
+
+function localDateKey(): string {
+  return new Date().toLocaleDateString('en-CA');
+}
+
+/** How many Gemini requests this app has made today (the free tier has a daily limit). */
+function geminiCallsToday(): number {
+  return appSettings.geminiUsage?.date === localDateKey() ? appSettings.geminiUsage.calls : 0;
+}
+
+function noteGeminiCall(): void {
+  const today = localDateKey();
+  const calls = (appSettings.geminiUsage?.date === today ? appSettings.geminiUsage.calls : 0) + 1;
+  appSettings.geminiUsage = { date: today, calls };
+  try {
+    persistAppSettings();
+  } catch {}
 }
 
 function persistAppSettings(): void {
@@ -675,6 +694,31 @@ const jobsMap = new Map<string, JobRecord>();
 const transcriptHashCache = new Map<string, Word[]>();
 const sseClients = new Map<string, Set<express.Response>>();
 const renderingJobs = new Set<string>();
+
+/**
+ * Projects saved before word confidence meant "how sure the timing is" used 0.88 for Gemini's rough
+ * guesses and 0.6-0.99 for aligner-measured words. Map them to the current values (0.5 rough,
+ * 0.95 measured) so the "rough timing" flags are right. New code never writes 0.88 or 0.6-0.7,
+ * so running this again changes nothing. Returns true when anything changed.
+ */
+function upgradeLegacyConfidence(project: CaptionsProject): boolean {
+  let changed = false;
+  const fix = (words?: Word[]) => {
+    for (const w of words || []) {
+      const c = w.confidence;
+      if (c === 0.88) {
+        w.confidence = 0.5;
+        changed = true;
+      } else if (typeof c === 'number' && c >= 0.6 && c < 0.7) {
+        w.confidence = 0.95;
+        changed = true;
+      }
+    }
+  };
+  fix(project.words);
+  for (const caption of project.captions || []) fix(caption.words);
+  return changed;
+}
 
 function sanitizeJobOutputs(job: JobRecord): void {
   if (!job.outputs) return;
@@ -801,6 +845,11 @@ function loadExistingJobsFromDisk(): void {
 
       if (loadedJob) {
         sanitizeJobOutputs(loadedJob);
+        if (loadedJob.project && upgradeLegacyConfidence(loadedJob.project)) {
+          try {
+            persistJobFiles(loadedJob);
+          } catch {}
+        }
         if (!loadedJob.sampleType && loadedJob.project?.video && !loadedJob.project.video.nativeWidth) {
           loadedJob.project.video.nativeWidth = 1280;
           loadedJob.project.video.nativeHeight = 720;
@@ -929,7 +978,7 @@ function spreadPhraseWords(phrase: RawPhrase, durationSec: number): Word[] {
       text: tok,
       start: Number(wStart.toFixed(2)),
       end: Number((wStart + Math.max(0.15, step * 0.92)).toFixed(2)),
-      confidence: 0.88,
+      confidence: 0.5, // rough: spread evenly across Gemini's guess, not measured
     };
   });
 }
@@ -1059,7 +1108,7 @@ function parseWordsOutput(rawText: string, durationSec: number): Word[] {
           text: tok,
           start: Number(wStart.toFixed(2)),
           end: Number(wEnd.toFixed(2)),
-          confidence: 0.88,
+          confidence: 0.5, // rough timing
         });
       });
     }
@@ -1077,7 +1126,7 @@ function parseWordsOutput(rawText: string, durationSec: number): Word[] {
             text: normalizeUrduText(String(w.text || w.word || '')),
             start: Number(Number(w.start ?? 0).toFixed(2)),
             end: Number(Number(w.end ?? 0.5).toFixed(2)),
-            confidence: Number(Number(w.confidence ?? 0.92).toFixed(2)),
+            confidence: 0.5, // Gemini's own times: rough until measured
           }))
           .filter((w) => w.text.length > 0);
         if (mapped.length > 0) return mapped;
@@ -1099,7 +1148,7 @@ function parseWordsOutput(rawText: string, durationSec: number): Word[] {
       text: tok,
       start: Number((startOffset + i * step).toFixed(2)),
       end: Number((startOffset + (i + 0.9) * step).toFixed(2)),
-      confidence: 0.9,
+      confidence: 0.5, // spread evenly across the clip: rough
     }));
   }
 
@@ -1132,6 +1181,7 @@ async function generateWithFallback(
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const params = buildParams(modelName);
+        noteGeminiCall();
         const resp = await ai.models.generateContent(params);
         if (resp.text && resp.text.trim().length > 0) {
           return resp.text.trim();
@@ -1479,7 +1529,7 @@ ${transcribed}`;
                 text: w.text,
                 start: Number(clampTime(w.start, opts.durationSec).toFixed(2)),
                 end: Number(clampTime(w.end, opts.durationSec).toFixed(2)),
-                confidence: Math.min(0.99, Math.max(0.6, 0.6 + mms.score * 0.4)),
+                confidence: 0.95, // measured against the audio by the aligner
               })),
               opts.durationSec
             )
@@ -2047,6 +2097,70 @@ app.post('/api/system/setup/use-model', async (req, res) => {
   persistAppSettings();
   resetSetupInstallState(requestedModel);
   res.json({ selected: true, status: await getSystemSetupStatus() });
+});
+
+/** Loudness over time for the timeline (about 100 values per second, 0-255). Cached beside the clip. */
+const WAVEFORM_PER_SECOND = 100;
+app.get('/api/jobs/:id/waveform', async (req, res) => {
+  const job = jobsMap.get(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: 'Job not found' });
+    return;
+  }
+  const empty = { peaks: [] as number[], perSecond: WAVEFORM_PER_SECOND };
+  const mediaName = path.basename(job.project.video?.file || '');
+  const mediaPath = mediaName ? path.join(UPLOAD_ROOT, mediaName) : '';
+  if (!mediaPath || !fs.existsSync(mediaPath)) {
+    res.json(empty);
+    return;
+  }
+  const jobDir = path.join(DATA_ROOT, job.id);
+  const cachePath = path.join(jobDir, 'waveform.json');
+  let signature = '';
+  try {
+    const stat = fs.statSync(mediaPath);
+    signature = `${stat.size}:${Math.round(stat.mtimeMs)}:${WAVEFORM_PER_SECOND}`;
+    if (fs.existsSync(cachePath)) {
+      const cached = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+      if (cached?.signature === signature && Array.isArray(cached.peaks)) {
+        res.json({ peaks: cached.peaks, perSecond: WAVEFORM_PER_SECOND });
+        return;
+      }
+    }
+  } catch {}
+
+  try {
+    const sampleRate = 8000;
+    const { stdout } = (await execFileAsync(
+      process.env.FFMPEG_PATH || 'ffmpeg',
+      ['-v', 'error', '-i', mediaPath, '-vn', '-ac', '1', '-ar', String(sampleRate), '-f', 's16le', '-'],
+      { encoding: 'buffer', maxBuffer: 256 * 1024 * 1024, timeout: 90_000, windowsHide: true } as any
+    )) as unknown as { stdout: Buffer };
+    const perBucket = Math.max(1, Math.floor(sampleRate / WAVEFORM_PER_SECOND));
+    const buckets = Math.floor(stdout.length / 2 / perBucket);
+    const raw = new Float32Array(buckets);
+    for (let b = 0; b < buckets; b++) {
+      let peak = 0;
+      const base = b * perBucket * 2;
+      for (let i = 0; i < perBucket; i++) {
+        const v = Math.abs(stdout.readInt16LE(base + i * 2));
+        if (v > peak) peak = v;
+      }
+      raw[b] = peak / 32768;
+    }
+    // Scale so a normal loud passage reaches the top: use the 98th percentile as full height.
+    const sorted = Float32Array.from(raw).sort();
+    const ref = Math.max(0.02, sorted[Math.floor(sorted.length * 0.98)] || 0.02);
+    const peaks = Array.from(raw, (v) => Math.min(255, Math.round(Math.sqrt(Math.min(1, v / ref)) * 255)));
+    try {
+      fs.mkdirSync(jobDir, { recursive: true });
+      writeFileAtomic(cachePath, JSON.stringify({ signature, peaks }));
+    } catch {}
+    res.json({ peaks, perSecond: WAVEFORM_PER_SECOND });
+  } catch (err: any) {
+    console.warn('Waveform unavailable:', String(err?.message || err).split('\n')[0]);
+    res.json(empty);
+  }
 });
 
 /** How much disk the saved (non-sample) projects use, so the Projects panel can show it. */

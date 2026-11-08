@@ -15,12 +15,13 @@ import {
   CaptionsProject,
   EmojiSegment,
   EmojiSuggestion,
-  PRESET_STYLES,
   RetroGrading,
   StyleConfig,
 } from '../types/studio';
 import { detectSilentGapsForEmojis } from '../utils/urduSegmenter';
 import { EmojiPicker } from './EmojiPicker';
+import { StyleGallery } from './StyleGallery';
+import { applyStylePack, applyCustomPreset } from '../utils/stylePacks';
 
 interface StyleAndEmojiPanelProps {
   jobId: string;
@@ -28,6 +29,8 @@ interface StyleAndEmojiPanelProps {
   project: CaptionsProject;
   onUpdateProject: (next: CaptionsProject) => void;
   onSeek: (timeSec: number) => void;
+  /** Where the playhead is: the previews use the picture from here when the panel opens. */
+  currentTime?: number;
 }
 
 const POPULAR_EMOJI_CLUSTERS = [
@@ -59,6 +62,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
   project,
   onUpdateProject,
   onSeek,
+  currentTime,
 }) => {
   const [suggestions, setSuggestions] = useState<EmojiSuggestion[]>([]);
   const [isSuggesting, setIsSuggesting] = useState(false);
@@ -73,6 +77,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
   });
   const [newPresetName, setNewPresetName] = useState('');
   const [pickerOpenId, setPickerOpenId] = useState<string | null>(null);
+  const [showAdvancedVhs, setShowAdvancedVhs] = useState<boolean>(false);
 
   const updateStyle = (patch: Partial<StyleConfig>) => {
     onUpdateProject({
@@ -228,6 +233,15 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
       localStorage.setItem('ucs_custom_presets', JSON.stringify(next));
     } catch {}
     setNewPresetName('');
+  };
+
+  const handleDeleteCustomPreset = (name: string) => {
+    const next = { ...customPresets };
+    delete next[name];
+    setCustomPresets(next);
+    try {
+      localStorage.setItem('ucs_custom_presets', JSON.stringify(next));
+    } catch {}
   };
 
   if (mode === 'emojis') {
@@ -476,27 +490,18 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
             <Sliders className="w-4 h-4 text-amber-400" />
-            Visual Preset & Aspect Ratio
+            Styles & Aspect Ratio
           </h3>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-          {Object.entries(PRESET_STYLES).map(([key, item]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => updateStyle(item.style)}
-              className={`p-3 rounded-lg border text-left transition-colors ${
-                project.style.preset === key
-                  ? 'bg-amber-500/15 border-amber-500/50 text-white'
-                  : 'bg-[#111827] border-slate-800 hover:border-slate-700 text-slate-300'
-              }`}
-            >
-              <div className="text-xs font-semibold mb-1">{item.name}</div>
-              <p className="text-[11px] text-slate-400 line-clamp-2">{item.description}</p>
-            </button>
-          ))}
-        </div>
+        <StyleGallery
+          project={project}
+          currentTime={currentTime ?? 0}
+          onApply={(pack) => onUpdateProject(applyStylePack(project, pack))}
+          customPresets={customPresets}
+          onApplyCustom={(name) => onUpdateProject(applyCustomPreset(project, customPresets[name]))}
+          onDeleteCustom={handleDeleteCustomPreset}
+        />
 
         {/* Aspect Ratio Selector */}
         <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
@@ -536,17 +541,6 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
             <BookmarkPlus className="w-3.5 h-3.5 text-amber-400" />
             Save Preset
           </button>
-
-          {Object.keys(customPresets).map((name) => (
-            <button
-              key={name}
-              type="button"
-              onClick={() => updateStyle(customPresets[name])}
-              className="px-2.5 py-1 text-xs bg-amber-500/10 text-amber-300 border border-amber-500/30 rounded-lg"
-            >
-              Load: {name}
-            </button>
-          ))}
         </div>
       </div>
 
@@ -676,10 +670,10 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-semibold text-slate-100">
-              Retro VHS / CRT Filter (<code className="font-mono text-xs text-amber-300">hyperframes media-treatment</code>)
+              Retro VHS look
             </h3>
             <p className="text-xs text-slate-400">
-              Controls the 0–1 grading parameters passed to <code className="font-mono">--selector &quot;#a-roll&quot; --apply --grading</code>
+              Old-tape scanlines, colour bleed and noise on the video.
             </p>
           </div>
 
@@ -695,6 +689,17 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
         </div>
 
         {project.style.retro && (
+          <button
+            type="button"
+            onClick={() => setShowAdvancedVhs((v) => !v)}
+            aria-expanded={showAdvancedVhs}
+            className="text-xs font-medium text-slate-300 hover:text-white underline-offset-2 hover:underline"
+          >
+            {showAdvancedVhs ? 'Hide advanced sliders' : 'Advanced sliders…'}
+          </button>
+        )}
+
+        {project.style.retro && showAdvancedVhs && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
             {(
               [

@@ -30,6 +30,7 @@ import { OverlayPanel } from './components/OverlayPanel';
 import { TimelineScrubber } from './components/TimelineScrubber';
 import { SystemSetupModal } from './components/SystemSetupModal';
 import { ProjectsModal } from './components/ProjectsModal';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { OfflineIndicator, ProjectFileModal } from './components/ProjectFileModal';
 import {
   ExportStep,
@@ -141,6 +142,8 @@ export default function App() {
   const pendingSavesRef = useRef<Map<string, CaptionsProject>>(new Map());
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [isProjectsOpen, setIsProjectsOpen] = useState<boolean>(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
+  const [geminiCallsToday, setGeminiCallsToday] = useState<number>(0);
 
   const activeJob = jobs.find((j) => j.id === activeJobId) || jobs[0];
   // Shown on first open (no uploaded clips yet); add ?welcome to the URL to preview it any time
@@ -184,6 +187,7 @@ export default function App() {
           typeof settings?.tourSeen === 'boolean' ? settings.tourSeen : readFlag(TOUR_KEY) === '1';
         setTourOpen(!tourSeen);
         setApiKeyConfigured(Boolean(settings?.geminiApiKeyConfigured));
+        setGeminiCallsToday(Number(settings?.geminiCallsToday) || 0);
         setCanSecurelyStoreApiKey(Boolean(settings?.canSecurelyStoreApiKey));
         if (tourSeen) writeFlag(TOUR_KEY, '1');
       })
@@ -208,9 +212,15 @@ export default function App() {
   // Global keyboard shortcuts (Space = Play/Pause, Left/Right = Seek ±1s) when not typing
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.code === 'Space') {
+      // Space on a focused button or caption row presses that control; it must not also play/pause.
+      if (e.code === 'Space' && target?.closest?.('button, a, summary, [role="button"], [role="radio"], [role="tab"]')) return;
+      if (e.key === '?') {
+        e.preventDefault();
+        setIsShortcutsOpen((open) => !open);
+      } else if (e.code === 'Space') {
         e.preventDefault();
         setIsPlaying((p) => !p);
       } else if (e.code === 'ArrowLeft') {
@@ -508,6 +518,11 @@ export default function App() {
       showMessage(err?.message || 'Could not transcribe audio', 'error');
     } finally {
       setIsTranscribing(false);
+      // The free Gemini tier has a daily limit, so keep the counter in the bar current.
+      fetch('/api/app-settings')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((settings) => setGeminiCallsToday(Number(settings?.geminiCallsToday) || 0))
+        .catch(() => {});
     }
   };
 
@@ -627,7 +642,7 @@ export default function App() {
             ) : (
               <Upload className="w-3.5 h-3.5" />
             )}
-            {isUploading ? 'Uploading...' : 'Upload Video'}
+            <span className="hidden min-[480px]:inline">{isUploading ? 'Uploading...' : 'Upload Video'}</span>
             <input
               ref={fileInputRef}
               type="file"
@@ -652,7 +667,7 @@ export default function App() {
               setCurrentTime(0);
               setIsPlaying(false);
             }}
-            className="min-w-0 max-w-[min(45vw,340px)] rounded-lg border border-slate-700/80 bg-[#0B0F17] px-3 py-2 text-xs font-medium text-slate-100 focus:border-amber-500 focus:outline-none"
+            className="min-w-0 max-w-[min(40vw,240px)] rounded-lg border border-slate-700/80 bg-[#0B0F17] px-3 py-2 text-xs font-medium text-slate-100 focus:border-amber-500 focus:outline-none"
           >
             {jobs.some((job) => !job.sampleType) && (
               <optgroup label="My clips">
@@ -672,10 +687,6 @@ export default function App() {
             <FolderOpen className="h-3.5 w-3.5 text-amber-400" />
             <span className="hidden sm:inline">Projects</span>
           </button>
-          <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-slate-800/80 px-2.5 py-1 text-[11px] text-slate-300">
-            <span className={`h-1.5 w-1.5 rounded-full ${activeJob.project.captions.length > 0 ? 'bg-emerald-400' : 'bg-slate-500'}`} />
-            {activeJob.project.captions.length > 0 ? `${activeJob.project.captions.length} captions` : 'No captions yet'}
-          </span>
           <span
             role="status"
             aria-live="polite"
@@ -690,57 +701,74 @@ export default function App() {
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B0F17] px-1.5 py-1">
             <UndoRedo canUndo={canUndo} canRedo={canRedo} onUndo={handleUndo} onRedo={handleRedo} />
             <span className="mx-0.5 h-5 w-px bg-slate-800" />
             <SyncHelper onShift={handleShiftAll} resetKey={activeJob.id} />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0B0F17] p-1">
+            <label className="sr-only" htmlFor="asr-engine">Transcription engine</label>
+            <select
+              id="asr-engine"
+              value={asrProvider}
+              onChange={(event) => {
+                providerTouchedRef.current = true;
+                setAsrProvider(event.target.value as AsrProviderId);
+              }}
+              className="rounded-md border border-slate-700/80 bg-[#111827] px-2 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+              title="Gemini writes the best Urdu and Punjabi. Offline Whisper needs no internet but is much weaker."
+            >
+              <option value="gemini-free">Gemini (best)</option>
+              <option value="local-whisper">Offline Whisper</option>
+            </select>
+            {asrProvider === 'gemini-free' && geminiCallsToday > 0 && (
+              <span
+                className="hidden xl:inline text-[10px] tabular-nums text-slate-500"
+                title="Gemini requests this app made today. The free tier has a daily limit; if captions start failing, it may be used up until tomorrow."
+              >
+                {geminiCallsToday} today
+              </span>
+            )}
+            <label className="sr-only" htmlFor="asr-language">Spoken language and script</label>
+            <select
+              id="asr-language"
+              value={transcriptionLanguage}
+              onChange={(event) => setTranscriptionLanguage(event.target.value as typeof transcriptionLanguage)}
+              className="rounded-md border border-slate-700/80 bg-[#111827] px-2 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+              title="Language and script the captions are written in"
+            >
+              <option value="ur">Urdu</option>
+              <option value="pa-Arab">Punjabi (Shahmukhi)</option>
+              <option value="pa-Guru">Punjabi (Gurmukhi)</option>
+              <option value="hi">Hindi</option>
+              <option value="auto">Auto detect</option>
+            </select>
+            <button
+              type="button"
+              disabled={isTranscribing}
+              onClick={() => {
+                if (activeJob.project.captions.length > 0 && !window.confirm('Replace the current captions and edits?')) return;
+                runTranscriptionForJob(activeJob.id, asrProvider);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
+              title={activeJob.project.captions.length > 0 ? 'Listen again and write new captions (replaces the current ones)' : 'Listen to the video and write the captions'}
+            >
+              {isTranscribing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
+              <span className="hidden 2xl:inline">{isTranscribing ? 'Writing…' : activeJob.project.captions.length > 0 ? 'Transcribe again' : 'Transcribe'}</span>
+            </button>
           </div>
           <details className="group relative shrink-0">
             <summary className="list-none cursor-pointer select-none rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800">
               More
             </summary>
             <div className="absolute right-0 top-full z-40 mt-2 w-[min(88vw,320px)] rounded-xl border border-slate-700 bg-[#111827] p-3 shadow-2xl">
-              <label className="block px-2 pb-2 text-xs text-slate-300">
-                Transcription engine
-                <select
-                  value={asrProvider}
-                  onChange={(event) => {
-                    providerTouchedRef.current = true;
-                    setAsrProvider(event.target.value as AsrProviderId);
-                  }}
-                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-2.5 py-2 text-xs text-white outline-none focus:border-amber-500"
-                >
-                  <option value="local-whisper">Free offline captions (Whisper — weak for Urdu)</option>
-                  <option value="gemini-free">Gemini online (best for Urdu & Punjabi)</option>
-                </select>
-              </label>
-              <label className="block px-2 pb-2 text-xs text-slate-300">
-                Spoken language and script
-                <select
-                  value={transcriptionLanguage}
-                  onChange={(event) => setTranscriptionLanguage(event.target.value as typeof transcriptionLanguage)}
-                  className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-2.5 py-2 text-xs text-white outline-none focus:border-amber-500"
-                >
-                  <option value="auto">Auto detect</option>
-                  <option value="ur">Urdu · Shahmukhi</option>
-                  <option value="hi">Hindi · Devanagari</option>
-                  <option value="pa-Arab">Punjabi · Shahmukhi</option>
-                  <option value="pa-Guru">Punjabi · Gurmukhi</option>
-                </select>
-              </label>
-              <div className="mx-2 mb-2 border-t border-slate-800" />
               <button
                 type="button"
-                disabled={isTranscribing}
-                onClick={() => {
-                  if (activeJob.project.captions.length > 0 && !window.confirm('Replace the current captions and edits?')) return;
-                  runTranscriptionForJob(activeJob.id, asrProvider);
-                }}
-                className="w-full rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-60"
+                onClick={() => setIsShortcutsOpen(true)}
+                className="w-full rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-200 hover:bg-slate-800"
               >
-                {isTranscribing ? <Loader2 className="mr-1.5 inline h-3.5 w-3.5 animate-spin" /> : <Mic className="mr-1.5 inline h-3.5 w-3.5 text-amber-400" />}
-                {isTranscribing ? 'Writing captions…' : 'Transcribe again'}
+                Keyboard shortcuts <kbd className="ml-1 rounded border border-slate-600 bg-slate-800 px-1 font-mono text-[10px]">?</kbd>
               </button>
               {!activeJob.sampleType && (
                 <button type="button" onClick={handleDeleteActiveJob} className="mt-1 w-full rounded-lg px-2.5 py-2 text-left text-xs text-rose-300 hover:bg-rose-500/10">
@@ -760,6 +788,19 @@ export default function App() {
               </div>
             </div>
           </details>
+          <button
+            type="button"
+            disabled={!hasCaptions}
+            onClick={() => {
+              setIsPlaying(false);
+              setFlowStage('export');
+            }}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+            title={hasCaptions ? 'Save the finished video' : 'Write some captions first'}
+          >
+            Export
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
 
@@ -894,7 +935,7 @@ export default function App() {
           {flowStage === 'edit' ? (
             <>
               {/* Two simple tabs: the words, and how they look */}
-              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-slate-800 bg-[#0B0F17]/80">
+              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-1.5 border-b border-slate-800 bg-[#0B0F17]/80">
                 <div className="flex items-center gap-1.5 overflow-x-auto">
                   <button
                     type="button"
@@ -1010,12 +1051,13 @@ export default function App() {
                     project={activeJob.project}
                     onUpdateProject={handleUpdateProject}
                     onSeek={(t) => setCurrentTime(t)}
+                    currentTime={currentTime}
                   />
                 )}
               </div>
 
               {/* Big, obvious way forward */}
-              <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-t border-slate-800 bg-[#0B0F17]/80">
+              <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-2 border-t border-slate-800 bg-[#0B0F17]/80">
                 <p className="text-xs text-slate-400 hidden sm:block">
                   Play the video and check the captions. Happy with them?
                 </p>
@@ -1026,7 +1068,7 @@ export default function App() {
                     setIsPlaying(false);
                     setFlowStage('export');
                   }}
-                  className="ml-auto px-5 py-2.5 text-sm font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                  className="ml-auto px-4 py-1.5 text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
                 >
                   Next: Save video
                   <ChevronRight className="w-4 h-4" />
@@ -1054,6 +1096,7 @@ export default function App() {
       {/* Bottom Scrubber Timeline */}
       <div className="shrink-0 sticky bottom-0 z-30" hidden={showWelcome || flowStage === 'export'}>
         <TimelineScrubber
+          jobId={activeJob.id}
           duration={activeJob.project.video.duration}
           currentTime={currentTime}
           isPlaying={isPlaying}
@@ -1173,6 +1216,8 @@ export default function App() {
           </section>
         </div>
       )}
+
+      {isShortcutsOpen && <ShortcutsModal onClose={() => setIsShortcutsOpen(false)} />}
 
       {isProjectsOpen && (
         <ProjectsModal

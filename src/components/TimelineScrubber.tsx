@@ -1,8 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Minus, Plus, Scissors, Trash2, PlusCircle, Maximize2, ChevronDown, ChevronUp } from 'lucide-react';
 import { Caption, EmojiSegment } from '../types/studio';
+import { captionNeedsCheck } from './CaptionEditorPanel';
+import { mergeCaptionWithNext } from '../utils/urduSegmenter';
 
 interface TimelineScrubberProps {
+  /** Used to load the audio waveform for this clip. */
+  jobId?: string;
   duration: number;
   currentTime: number;
   isPlaying?: boolean;
@@ -37,6 +41,14 @@ const MIN_LEN = 0.3;
 const MIN_BODY_H = 96;
 const MAX_BODY_H = 420;
 const DEFAULT_BODY_H = 150;
+/** Shorter default on short windows so the caption list keeps enough room. */
+function defaultBodyHeight(): number {
+  try {
+    return window.innerHeight < 820 ? MIN_BODY_H + 16 : DEFAULT_BODY_H;
+  } catch {
+    return DEFAULT_BODY_H;
+  }
+}
 const HEIGHT_KEY = 'ucs.timeline.height';
 const COLLAPSED_KEY = 'ucs.timeline.collapsed';
 
@@ -85,6 +97,7 @@ function formatTick(t: number): string {
 }
 
 export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
+  jobId,
   duration,
   currentTime,
   isPlaying = false,
@@ -105,12 +118,33 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [bodyHeight, setBodyHeight] = useState<number>(() => {
     const stored = Number(readStored(HEIGHT_KEY));
-    return Number.isFinite(stored) && stored >= MIN_BODY_H ? Math.min(MAX_BODY_H, stored) : DEFAULT_BODY_H;
+    return Number.isFinite(stored) && stored >= MIN_BODY_H ? Math.min(MAX_BODY_H, stored) : defaultBodyHeight();
   });
   const [collapsed, setCollapsed] = useState<boolean>(() => captions.length === 0 && readStored(COLLAPSED_KEY) === '1');
   const resizeRef = useRef<{ startY: number; startH: number } | null>(null);
 
-  useEffect(() => writeStored(HEIGHT_KEY, String(bodyHeight)), [bodyHeight]);
+  // Audio loudness, drawn behind the caption blocks so you can see where the voice really is.
+  const [peaks, setPeaks] = useState<Uint8Array | null>(null);
+  const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Dragging the marker between two words moves just that boundary.
+  const [wordDrag, setWordDrag] = useState<{ capId: string; idx: number; t: number } | null>(null);
+  const wordDragRef = useRef<{ capId: string; idx: number } | null>(null);
+  useEffect(() => {
+    setPeaks(null);
+    if (!jobId) return;
+    let cancelled = false;
+    fetch(`/api/jobs/${jobId}/waveform`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && Array.isArray(data?.peaks) && data.peaks.length > 0) setPeaks(Uint8Array.from(data.peaks));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [jobId]);
+
   useEffect(() => writeStored(COLLAPSED_KEY, collapsed ? '1' : '0'), [collapsed]);
   useEffect(() => {
     if (captions.length > 0) setCollapsed(false);
@@ -128,6 +162,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   };
   const onResizeUp = () => {
     resizeRef.current = null;
+    writeStored(HEIGHT_KEY, String(bodyHeight));
   };
 
   useLayoutEffect(() => {
@@ -235,7 +270,20 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       const nextStart =
         idx >= 0 && idx < list.length - 1 ? Math.max(list[idx + 1].start, drag.origEnd) : safeDuration;
       const snapPx = 8 / pxPerSec;
-      const snap = (t: number) => (Math.abs(t - currentTime) <= snapPx ? currentTime : t);
+      // Snap to the playhead and to the edges of the other blocks on the same track.
+      const targets = [currentTime, ...list.filter((x) => x.id !== drag.id).flatMap((x) => [x.start, x.end])];
+      const snap = (t: number) => {
+        let best = t;
+        let bestDist = snapPx;
+        for (const target of targets) {
+          const d = Math.abs(t - target);
+          if (d <= bestDist) {
+            best = target;
+            bestDist = d;
+          }
+        }
+        return best;
+      };
       const len = drag.origEnd - drag.origStart;
 
       let start = drag.origStart;
@@ -394,6 +442,36 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     setSelected(null);
   }, [selected, captions, emojiSegments, onUpdateCaptions, onUpdateEmojis]);
 
+  /** [ and ]: pull the selected caption's start or end to the playhead. */
+  const setEdgeToPlayhead = useCallback(
+    (edge: 'start' | 'end') => {
+      if (selected?.kind !== 'cap') return;
+      const list = sortedFor('cap') as Caption[];
+      const idx = list.findIndex((c) => c.id === selected.id);
+      if (idx < 0) return;
+      const c = list[idx];
+      const prevEnd = idx > 0 ? list[idx - 1].end : 0;
+      const nextStart = idx < list.length - 1 ? list[idx + 1].start : safeDuration;
+      const start = edge === 'start' ? clamp(currentTime, prevEnd, c.end - MIN_LEN) : c.start;
+      const end = edge === 'end' ? clamp(currentTime, c.start + MIN_LEN, nextStart) : c.end;
+      onUpdateCaptions(captions.map((x) => (x.id === c.id ? retimeCaption(x, round2(start), round2(end)) : x)));
+    },
+    [selected, sortedFor, safeDuration, currentTime, captions, onUpdateCaptions]
+  );
+
+  /** M: join the selected caption with the one after it. */
+  const mergeSelectedWithNext = useCallback(() => {
+    if (selected?.kind !== 'cap') return;
+    const list = sortedFor('cap') as Caption[];
+    const idx = list.findIndex((c) => c.id === selected.id);
+    if (idx < 0 || idx >= list.length - 1) return;
+    // Same rules as Merge in the caption list.
+    const next = mergeCaptionWithNext(list, idx, safeDuration);
+    onUpdateCaptions(next);
+    const joined = next.find((c) => c.start === list[idx].start) ?? next[idx];
+    if (joined) setSelected({ kind: 'cap', id: joined.id });
+  }, [selected, sortedFor, safeDuration, onUpdateCaptions]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
@@ -407,11 +485,81 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       } else if ((e.key === 's' || e.key === 'S') && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         splitAtPlayhead();
+      } else if (e.key === '[' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setEdgeToPlayhead('start');
+      } else if (e.key === ']' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setEdgeToPlayhead('end');
+      } else if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        mergeSelectedWithNext();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selected, deleteSelected, splitAtPlayhead]);
+  }, [selected, deleteSelected, splitAtPlayhead, setEdgeToPlayhead, mergeSelectedWithNext]);
+
+  const onTickDown = (e: React.PointerEvent<HTMLElement>, c: Caption, idx: number) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    wordDragRef.current = { capId: c.id, idx };
+    setSelected({ kind: 'cap', id: c.id });
+    setWordDrag({ capId: c.id, idx, t: c.words![idx].start });
+  };
+  const onTickMove = (e: React.PointerEvent<HTMLElement>, c: Caption) => {
+    const d = wordDragRef.current;
+    if (!d || d.capId !== c.id || !c.words) return;
+    const lo = (c.words[d.idx - 1]?.start ?? c.start) + 0.05;
+    const hi = (c.words[d.idx]?.end ?? c.end) - 0.05;
+    setWordDrag({ capId: c.id, idx: d.idx, t: round2(clamp(timeFromClientX(e.clientX), lo, Math.max(lo, hi))) });
+  };
+  const onTickUp = (c: Caption) => {
+    const d = wordDragRef.current;
+    wordDragRef.current = null;
+    const draft = wordDrag;
+    setWordDrag(null);
+    if (!d || !draft || draft.capId !== c.id || !c.words) return;
+    onUpdateCaptions(
+      captions.map((x) =>
+        x.id !== c.id || !x.words
+          ? x
+          : {
+              ...x,
+              // Timing is now hand-checked, so these words are no longer "rough".
+              words: x.words.map((w, i) =>
+                i === d.idx - 1 ? { ...w, end: draft.t, confidence: Math.max(w.confidence ?? 0, 0.95) }
+                : i === d.idx ? { ...w, start: draft.t, confidence: Math.max(w.confidence ?? 0, 0.95) }
+                : w
+              ),
+            }
+      )
+    );
+  };
+
+  // ---- Waveform drawing ---------------------------------------------------
+  useEffect(() => {
+    const canvas = waveCanvasRef.current;
+    if (!canvas || !peaks) return;
+    const width = Math.max(200, Math.min(12000, Math.round(contentWidth)));
+    const height = 64;
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.38)';
+    const perPixel = peaks.length / width;
+    const mid = height / 2;
+    for (let x = 0; x < width; x++) {
+      const from = Math.floor(x * perPixel);
+      const to = Math.max(from + 1, Math.floor((x + 1) * perPixel));
+      let top = 0;
+      for (let i = from; i < to && i < peaks.length; i++) if (peaks[i] > top) top = peaks[i];
+      const h = Math.max(1, (top / 255) * height * 0.92);
+      ctx.fillRect(x, mid - h / 2, 1, h);
+    }
+  }, [peaks, contentWidth]);
 
   // ---- Render ------------------------------------------------------------
   const tickStep = pickTickStep(pxPerSec);
@@ -440,7 +588,12 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         onPointerMove={onResizeMove}
         onPointerUp={onResizeUp}
         onPointerCancel={onResizeUp}
-        onDoubleClick={() => setBodyHeight(DEFAULT_BODY_H)}
+        onDoubleClick={() => {
+          setBodyHeight(defaultBodyHeight());
+          try {
+            window.localStorage.removeItem(HEIGHT_KEY);
+          } catch {}
+        }}
         title="Drag to resize the timeline (double-click to reset)"
         className="h-3 flex items-center justify-center cursor-row-resize touch-none group"
       >
@@ -477,7 +630,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
 
         <div className="flex items-center gap-1.5">
           <span className="hidden md:inline text-[11px] text-slate-500">
-            Drag a block to move it, drag its edges to trim. Ctrl + scroll to zoom.
+            Drag a block to move it, its edges to trim. S split · [ ] set start/end at the playhead · M merge · Ctrl + scroll to zoom.
           </span>
           <span className="font-mono tabular-nums text-[11px] text-slate-300 mx-1">
             {currentTime.toFixed(1)}s / {safeDuration.toFixed(1)}s
@@ -533,9 +686,17 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
 
           {/* Captions track */}
           <div
-            className="relative flex-[3] min-h-0 border-b border-slate-800/60"
+            className="relative flex-[4] min-h-0 border-b border-slate-800/60"
             onPointerDown={() => setSelected(null)}
           >
+            {peaks && (
+              <canvas
+                ref={waveCanvasRef}
+                aria-hidden="true"
+                className="absolute inset-0 h-full w-full pointer-events-none"
+                style={{ width: contentWidth }}
+              />
+            )}
             <span className="absolute left-1 top-0.5 text-[9px] uppercase tracking-wide text-slate-600 pointer-events-none z-0">
               Captions
             </span>
@@ -554,7 +715,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                 <div
                   key={c.id}
                   style={{ left: r.start * pxPerSec, width: Math.max(8, (r.end - r.start) * pxPerSec) }}
-                  title={`${c.text}\n${r.start.toFixed(2)}s – ${r.end.toFixed(2)}s`}
+                  title={`${c.text}\n${r.start.toFixed(2)}s – ${r.end.toFixed(2)}s${captionNeedsCheck(c) ? '\nRough timing: check this line' : ''}`}
                   onPointerDown={(e) => beginDrag(e, 'cap', c, 'move')}
                   onPointerMove={onBlockPointerMove}
                   onPointerUp={onBlockPointerUp}
@@ -564,6 +725,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                       ? 'bg-amber-500/35 border-amber-300 text-amber-50 ring-1 ring-amber-300 z-10'
                       : active
                       ? 'bg-amber-500/25 border-amber-400 text-amber-100'
+                      : captionNeedsCheck(c)
+                      ? 'bg-amber-500/10 border-amber-400/70 border-dashed text-amber-100 hover:bg-amber-500/20'
                       : 'bg-sky-500/20 border-sky-500/50 text-sky-100 hover:bg-sky-500/30'
                   }`}
                 >
@@ -574,9 +737,32 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                     onPointerCancel={onBlockPointerUp}
                     className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize bg-white/10 hover:bg-white/30 z-10"
                   />
-                  <span className="font-urdu text-[12px] leading-none truncate w-full px-2.5 text-right pointer-events-none" dir="rtl" lang="ur">
-                    {c.text}
-                  </span>
+                  {c.words && c.words.length > 1 && (r.end - r.start) * pxPerSec > 70 &&
+                    c.words.slice(1).map((w, wi) => {
+                      const idx = wi + 1;
+                      const t = wordDrag && wordDrag.capId === c.id && wordDrag.idx === idx ? wordDrag.t : w.start;
+                      return (
+                        <span
+                          key={`${c.id}-tick-${wi}`}
+                          title="Drag to move the boundary between these two words"
+                          onPointerDown={(e) => onTickDown(e, c, idx)}
+                          onPointerMove={(e) => onTickMove(e, c)}
+                          onPointerUp={() => onTickUp(c)}
+                          onPointerCancel={() => onTickUp(c)}
+                          style={{ left: `${clamp(((t - c.start) / Math.max(0.01, c.end - c.start)) * 100, 0, 100)}%` }}
+                          className="absolute top-0 bottom-0 z-[5] -ml-1.5 w-3 cursor-col-resize touch-none"
+                        >
+                          <span aria-hidden="true" className="absolute left-1/2 top-1 bottom-1 w-px bg-white/35 pointer-events-none" />
+                        </span>
+                      );
+                    })}
+                  {(r.end - r.start) * pxPerSec >= 44 ? (
+                    <span className="relative font-urdu text-[14px] leading-6 truncate w-full px-3 text-right pointer-events-none drop-shadow" dir="rtl" lang="ur">
+                      {c.text}
+                    </span>
+                  ) : (
+                    <span className="w-full text-center text-[10px] text-sky-200/70 pointer-events-none">…</span>
+                  )}
                   <div
                     onPointerDown={(e) => beginDrag(e, 'cap', c, 'right')}
                     onPointerMove={onBlockPointerMove}
@@ -590,7 +776,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           </div>
 
           {/* Emoji track */}
-          <div className="relative flex-[2] min-h-0" onPointerDown={() => setSelected(null)}>
+          <div className="relative flex-[1] min-h-[30px]" onPointerDown={() => setSelected(null)}>
             <span className="absolute left-1 top-0.5 text-[9px] uppercase tracking-wide text-slate-600 pointer-events-none">
               Emoji pauses
             </span>

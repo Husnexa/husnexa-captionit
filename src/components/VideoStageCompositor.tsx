@@ -3,13 +3,14 @@ import {
   Play,
   Pause,
   RotateCcw,
-  Download,
   Volume2,
   VolumeX,
   Eye,
   Camera,
   Maximize2,
   Move,
+  SlidersHorizontal,
+  Expand,
 } from 'lucide-react';
 import {
   ASPECT_DIMENSIONS,
@@ -61,7 +62,7 @@ const TINT_RGB: Record<string, string> = {
 };
 
 /** Film grain, light leaks, glow, tint, vignette and cinema bars, drawn over the picture. */
-function drawVideoEffects(
+export function drawVideoEffects(
   ctx: CanvasRenderingContext2D,
   W: number,
   H: number,
@@ -273,6 +274,20 @@ interface VideoStageCompositorProps {
   onExportStateChange?: (state: { recording: boolean; converting: boolean; error?: string }) => void;
 }
 
+const ASPECT_CHOICES: { id: AspectRatioPreset; label: string; hint: string }[] = [
+  { id: 'original', label: 'Original', hint: '' },
+  { id: '9:16', label: '9:16', hint: 'Tall: TikTok, Reels, Shorts' },
+  { id: '4:5', label: '4:5', hint: 'Portrait: Instagram feed' },
+  { id: '1:1', label: '1:1', hint: 'Square' },
+  { id: '16:9', label: '16:9', hint: 'Wide: YouTube' },
+];
+
+function formatStageClock(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const minutes = Math.floor(safe / 60);
+  return `${minutes}:${(safe - minutes * 60).toFixed(1).padStart(4, '0')}`;
+}
+
 export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   project,
   currentTime,
@@ -297,6 +312,24 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
   const [overlayOnlyPreview, setOverlayOnlyPreview] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [framingOpen, setFramingOpen] = useState<boolean>(false);
+  // Bumped when the hidden video has a new picture ready, so a paused stage redraws after a seek.
+  const [frameTick, setFrameTick] = useState<number>(0);
+  const stageRootRef = useRef<HTMLDivElement | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+
+  useEffect(() => {
+    const onChange = () => setIsFullscreen(document.fullscreenElement === stageRootRef.current);
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
+  const toggleFullscreen = () => {
+    const el = stageRootRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void el.requestFullscreen?.().catch(() => {});
+  };
   const [isRecordingBrowser, setIsRecordingBrowser] = useState<boolean>(false);
   const [recordingMode, setRecordingMode] = useState<'composite' | 'overlay'>('composite');
 
@@ -782,7 +815,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     renderFrame(ctx, currentTime, overlayOnlyPreview);
-  }, [currentTime, project, overlayOnlyPreview, renderFrame]);
+  }, [currentTime, project, overlayOnlyPreview, renderFrame, frameTick]);
 
   // Mouse drag on canvas to pan the video manually
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -962,122 +995,153 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
   const isLandscapeCanvas = dims.width > dims.height;
 
+  const applyAspect = (aspect: AspectRatioPreset) => {
+    const targetDims =
+      aspect === 'original'
+        ? { width: video.nativeWidth || 1280, height: video.nativeHeight || 720 }
+        : ASPECT_DIMENSIONS[aspect];
+    onUpdateVideoMeta?.({ aspect, width: targetDims.width, height: targetDims.height });
+  };
+
   return (
-    <div className="flex flex-col h-full min-h-0 bg-[#111827] border border-slate-800 rounded-xl overflow-hidden">
-      {/* Row 1: Frame Aspect Ratio & Manual Video Fit Controls */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 bg-[#0B0F17]/80">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Aspect Ratio Selector */}
-          <select
-            value={video.aspect}
-            onChange={(e) => {
-              const aspect = e.target.value as AspectRatioPreset;
-              const targetDims =
-                aspect === 'original'
-                  ? {
-                      width: video.nativeWidth || 1280,
-                      height: video.nativeHeight || 720,
-                    }
-                  : ASPECT_DIMENSIONS[aspect];
-              onUpdateVideoMeta?.({
-                aspect,
-                width: targetDims.width,
-                height: targetDims.height,
-              });
-            }}
-            className="px-2 py-1 text-xs font-medium bg-[#111827] border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-amber-500"
-            title="Choose Canvas Frame Ratio"
-          >
-            <option value="original">
-              Original ({video.nativeWidth || video.width}×{video.nativeHeight || video.height})
-            </option>
-            <option value="9:16">9:16 TikTok/Reels</option>
-            <option value="1:1">1:1 Square</option>
-            <option value="4:5">4:5 Portrait</option>
-            <option value="16:9">16:9 YouTube</option>
-          </select>
-
-          {/* Video Fit / Crop Mode */}
-          <select
-            value={fitMode}
-            onChange={(e) => onUpdateVideoMeta?.({ fitMode: e.target.value as VideoFitMode })}
-            className="px-2 py-1 text-xs font-medium bg-[#111827] border border-slate-700 rounded-md text-slate-200 focus:outline-none focus:border-amber-500"
-            title="How the video fits inside the frame"
-          >
-            <option value="contain">Fit (Full Video, No Crop)</option>
-            <option value="cover">Fill (Crop to Frame)</option>
-            <option value="stretch">Stretch to Frame</option>
-          </select>
-
-          {fitMode === 'contain' && (
-            <label
-              className="inline-flex items-center gap-1 text-[11px] text-slate-300 cursor-pointer px-1.5 py-0.5 bg-slate-800/70 rounded border border-slate-700"
-              title="Blur background bars when fitting video"
-            >
-              <input
-                type="checkbox"
-                checked={blurPadding}
-                onChange={(e) => onUpdateVideoMeta?.({ blurPadding: e.target.checked })}
-                className="rounded border-slate-600 bg-slate-900 text-amber-500"
-              />
-              Blur Bars
-            </label>
-          )}
+    <div ref={stageRootRef} className="flex flex-col h-full min-h-0 bg-[#111827] border border-slate-800 rounded-xl overflow-hidden">
+      {/* One slim toolbar: frame shape on the left, framing + quick tools on the right */}
+      <div className="relative shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 bg-[#0B0F17]/80">
+        <div role="radiogroup" aria-label="Frame shape" className="flex items-center rounded-lg border border-slate-700 bg-[#111827] p-0.5">
+          {ASPECT_CHOICES.map((choice) => {
+            const selected = video.aspect === choice.id;
+            return (
+              <button
+                key={choice.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => applyAspect(choice.id)}
+                title={
+                  choice.id === 'original'
+                    ? `Keep the video's own shape (${video.nativeWidth || video.width}×${video.nativeHeight || video.height})`
+                    : choice.hint
+                }
+                className={`rounded-md px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                  selected ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                {choice.label}
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setOverlayOnlyPreview((v) => !v)}
-            className={`px-2 py-1 text-xs font-medium rounded-md transition-colors flex items-center gap-1 whitespace-nowrap ${
-              overlayOnlyPreview
-                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                : 'text-slate-400 hover:text-slate-200 border border-slate-800'
+            onClick={() => setFramingOpen((open) => !open)}
+            aria-expanded={framingOpen}
+            className={`px-2 py-1 text-xs font-medium rounded-md border flex items-center gap-1 whitespace-nowrap transition-colors ${
+              framingOpen || zoom !== 1 || panX !== 0 || panY !== 0 || fitMode !== 'contain'
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                : 'border-slate-700 text-slate-300 hover:bg-slate-800'
             }`}
+            title="How the video sits inside the frame: fit, zoom and position"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Framing
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setOverlayOnlyPreview((v) => !v)}
+            aria-pressed={overlayOnlyPreview}
+            className={`p-1.5 rounded-md transition-colors border ${
+              overlayOnlyPreview
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                : 'text-slate-400 hover:text-slate-200 border-slate-800'
+            }`}
+            title={overlayOnlyPreview ? 'Showing captions only (transparent). Click for the full video.' : 'Show captions only, without the video'}
           >
             <Eye className="w-3.5 h-3.5" />
-            {overlayOnlyPreview ? 'Overlay' : 'Alpha'}
           </button>
 
           <button
             type="button"
             onClick={handleSnapshot}
-            className="px-2 py-1 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-800 border border-slate-700 rounded-md transition-colors flex items-center gap-1"
-            title="Save PNG frame"
+            className="p-1.5 text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-800 border border-slate-700 rounded-md transition-colors"
+            title="Save this frame as a PNG picture"
           >
             <Camera className="w-3.5 h-3.5" />
-            PNG
           </button>
-        </div>
-      </div>
 
-      {/* Row 2: Manual Zoom & Drag-to-Reposition Bar */}
-      <div className="shrink-0 flex items-center justify-between gap-3 px-3 py-1.5 border-b border-slate-800/80 bg-[#0B0F17]/40 text-[11px] text-slate-400">
-        <div className="flex items-center gap-2 flex-1">
-          <Maximize2 className="w-3 h-3 text-amber-400 shrink-0" />
-          <span className="whitespace-nowrap">Zoom: {Math.round(zoom * 100)}%</span>
-          <input
-            type="range"
-            min="0.5"
-            max="2.5"
-            step="0.05"
-            value={zoom}
-            onChange={(e) => onUpdateVideoMeta?.({ zoom: parseFloat(e.target.value) })}
-            className="w-24 sm:w-32 accent-amber-500"
-          />
-          <span className="hidden sm:inline-flex items-center gap-1 text-slate-500">
-            <Move className="w-3 h-3" /> Drag video to pan ({panX}%, {panY}%)
-          </span>
-        </div>
-
-        {(zoom !== 1 || panX !== 0 || panY !== 0) && (
           <button
             type="button"
-            onClick={() => onUpdateVideoMeta?.({ zoom: 1, panX: 0, panY: 0 })}
-            className="px-2 py-0.5 text-[11px] text-amber-300 hover:text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded"
+            onClick={toggleFullscreen}
+            aria-pressed={isFullscreen}
+            className="p-1.5 text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-800 border border-slate-700 rounded-md transition-colors"
+            title={isFullscreen ? 'Leave full screen (Esc)' : 'Watch full screen'}
           >
-            Reset Framing
+            <Expand className="w-3.5 h-3.5" />
           </button>
+        </div>
+
+        {framingOpen && (
+          <>
+            <div className="fixed inset-0 z-30" onMouseDown={() => setFramingOpen(false)} aria-hidden="true" />
+            <div className="absolute right-3 top-full z-40 mt-1.5 w-[min(92vw,300px)] rounded-xl border border-slate-700 bg-[#111827] p-3 shadow-2xl">
+              <label className="block text-[11px] font-medium text-slate-300">
+                How the video fits the frame
+                <select
+                  value={fitMode}
+                  onChange={(e) => onUpdateVideoMeta?.({ fitMode: e.target.value as VideoFitMode })}
+                  className="mt-1 w-full px-2 py-1.5 text-xs bg-[#0B0F17] border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-amber-500"
+                >
+                  <option value="contain">Fit (whole video, no crop)</option>
+                  <option value="cover">Fill (crop to the frame)</option>
+                  <option value="stretch">Stretch to the frame</option>
+                </select>
+              </label>
+
+              {fitMode === 'contain' && (
+                <label className="mt-2.5 flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={blurPadding}
+                    onChange={(e) => onUpdateVideoMeta?.({ blurPadding: e.target.checked })}
+                    className="rounded border-slate-600 bg-slate-900 text-amber-500"
+                  />
+                  Blur the empty bars
+                </label>
+              )}
+
+              <label className="mt-3 block text-[11px] font-medium text-slate-300">
+                <span className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5"><Maximize2 className="w-3 h-3 text-amber-400" /> Zoom</span>
+                  <span className="font-mono tabular-nums text-slate-400">{Math.round(zoom * 100)}%</span>
+                </span>
+                <input
+                  type="range"
+                  min="0.5"
+                  max="2.5"
+                  step="0.05"
+                  value={zoom}
+                  onChange={(e) => onUpdateVideoMeta?.({ zoom: parseFloat(e.target.value) })}
+                  className="mt-1 w-full accent-amber-500"
+                />
+              </label>
+
+              <p className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500">
+                <Move className="w-3 h-3 shrink-0" /> Drag the picture to move it ({panX}%, {panY}%)
+              </p>
+
+              {(zoom !== 1 || panX !== 0 || panY !== 0) && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateVideoMeta?.({ zoom: 1, panX: 0, panY: 0 })}
+                  className="mt-2 w-full px-2 py-1.5 text-[11px] font-medium text-amber-300 hover:text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-md"
+                >
+                  Reset zoom and position
+                </button>
+              )}
+            </div>
+          </>
         )}
       </div>
 
@@ -1090,6 +1154,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             muted={isMuted}
             playsInline
             onLoadedMetadata={handleLoadedMetadata}
+            onSeeked={() => setFrameTick((n) => n + 1)}
+            onLoadedData={() => setFrameTick((n) => n + 1)}
             className="hidden"
           />
         )}
@@ -1133,79 +1199,61 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         </div>
       </div>
 
-      {/* Simple Play & Quick Download Bar */}
-      <div className="shrink-0 px-3 sm:px-4 py-2.5 bg-[#111827] border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      {/* Transport: play, scrub and time. Saving the video lives in the export step. */}
+      <div className="shrink-0 px-3 sm:px-4 py-2.5 bg-[#111827] border-t border-slate-800 flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={onTogglePlay}
+          className="px-3.5 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+        >
+          {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+          {isPlaying ? 'Pause' : 'Play'}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onTimeUpdate(0)}
+          className="p-1.5 text-slate-400 hover:text-slate-200 bg-slate-800/70 hover:bg-slate-800 rounded-lg transition-colors shrink-0"
+          title="Back to the start"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+        </button>
+
+        {video.videoUrl && (
           <button
             type="button"
-            onClick={onTogglePlay}
-            className="px-3.5 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            onClick={() => setIsMuted((m) => !m)}
+            className="p-1.5 text-slate-400 hover:text-slate-200 bg-slate-800/70 hover:bg-slate-800 rounded-lg transition-colors shrink-0"
+            title={isMuted ? 'Unmute' : 'Mute'}
           >
-            {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            {isPlaying ? 'Pause' : 'Play'}
+            {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
+        )}
 
+        <input
+          type="range"
+          min={0}
+          max={duration}
+          step={0.05}
+          value={Math.min(currentTime, duration)}
+          onChange={(e) => onTimeUpdate(parseFloat(e.target.value))}
+          aria-label="Position in the video"
+          className="min-w-0 flex-1 accent-amber-500"
+        />
+
+        <span className="shrink-0 text-xs font-mono tabular-nums text-slate-400">
+          {formatStageClock(currentTime)} / {formatStageClock(duration)}
+        </span>
+
+        {isRecordingBrowser && (
           <button
             type="button"
-            onClick={() => onTimeUpdate(0)}
-            className="p-1.5 text-slate-400 hover:text-slate-200 bg-slate-800/70 hover:bg-slate-800 rounded-lg transition-colors"
-            title="Restart from 0s"
+            onClick={handleStopBrowserExport}
+            className="px-3 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-500 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
+            Stop &amp; Download Now
           </button>
-
-          {video.videoUrl && (
-            <button
-              type="button"
-              onClick={() => setIsMuted((m) => !m)}
-              className="p-1.5 text-slate-400 hover:text-slate-200 bg-slate-800/70 hover:bg-slate-800 rounded-lg transition-colors"
-              title={isMuted ? 'Unmute' : 'Mute'}
-            >
-              {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-            </button>
-          )}
-
-          <span className="text-xs font-mono tabular-nums text-slate-400 ml-1">
-            {currentTime.toFixed(1)}s / {duration.toFixed(1)}s
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          {isRecordingBrowser ? (
-            <button
-              type="button"
-              onClick={handleStopBrowserExport}
-              className="px-3 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-500 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              Stop &amp; Download Now
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  exportFormatRef.current = 'mp4';
-                  handleBrowserExport('composite');
-                }}
-                className="px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5 text-amber-400" />
-                Save Video
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  exportFormatRef.current = 'webm';
-                  handleBrowserExport('overlay');
-                }}
-                className="px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5 text-emerald-400" />
-                Save Overlay
-              </button>
-            </>
-          )}
-        </div>
+        )}
       </div>
     </div>
   );

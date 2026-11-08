@@ -5,6 +5,7 @@ import {
   EmojiSegment,
   HyperframesCheckResult,
   Word,
+  resolveOverlay,
 } from '../types/studio';
 
 /**
@@ -263,6 +264,28 @@ export function segmentWordsToCaptions(
   });
 
   return clampNonOverlappingCaptions(captions, videoDuration);
+}
+
+/**
+ * Joins caption `index` with the one after it (used by the caption list and the timeline's M key).
+ * The joined line keeps the first line's start and the second line's end and fade, and ids are
+ * renumbered afterwards.
+ */
+export function mergeCaptionWithNext(captions: Caption[], index: number, videoDuration: number): Caption[] {
+  if (index < 0 || index >= captions.length - 1) return captions;
+  const current = captions[index];
+  const nextCap = captions[index + 1];
+  const merged: Caption = {
+    id: current.id,
+    start: current.start,
+    end: nextCap.end,
+    text: normalizeUrduText(`${current.text} ${nextCap.text}`),
+    fadeOut: nextCap.fadeOut,
+    words: current.words && nextCap.words ? [...current.words, ...nextCap.words] : undefined,
+  };
+  const nextList = [...captions];
+  nextList.splice(index, 2, merged);
+  return clampNonOverlappingCaptions(nextList, videoDuration).map((c, idx) => ({ ...c, id: `c${idx + 1}` }));
 }
 
 /**
@@ -551,14 +574,31 @@ export function generateHyperframesHtml(
     },
   });
 
+  const overlayConfig = resolveOverlay(style);
+  const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const captionDivs = captions
     .map((c) => {
       const duration = Math.max(0.1, Number((c.end - c.start).toFixed(3)));
-      const escapedText = normalizeUrduText(c.text)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-      return `    <div id="${c.id}" class="clip cap" lang="ur" dir="rtl" data-start="${c.start}" data-duration="${duration}" data-fade-out="${c.fadeOut}">${escapedText}</div>`;
+      const normalized = normalizeUrduText(c.text);
+      const escapedText = escapeHtml(normalized);
+      const base = `    <div id="${c.id}" class="clip cap" lang="ur" dir="rtl" data-start="${c.start}" data-duration="${duration}" data-fade-out="${c.fadeOut}">${escapedText}</div>`;
+
+      // Karaoke: one see-through copy of the line per word, with only that word coloured, laid exactly
+      // over the base line for as long as the word is spoken.
+      const tokens = normalized.split(/\s+/).filter(Boolean);
+      if (!overlayConfig.wordHighlight || !c.words || c.words.length !== tokens.length || tokens.length === 0) return base;
+      const highlights = c.words
+        .map((w, wi) => {
+          const nextStart = wi < c.words!.length - 1 ? c.words![wi + 1].start : c.end;
+          const wordStart = Math.max(c.start, w.start);
+          const wordDuration = Math.max(0.05, Number((Math.max(w.end, nextStart) - wordStart).toFixed(3)));
+          const spans = tokens
+            .map((tok, ti) => `<span class="${ti === wi ? 'hl' : 'dim'}">${escapeHtml(tok)}</span>`)
+            .join(' ');
+          return `    <div id="${c.id}-w${wi + 1}" class="clip cap cap-hl" lang="ur" dir="rtl" data-start="${Number(wordStart.toFixed(3))}" data-duration="${wordDuration}" data-fade-out="false">${spans}</div>`;
+        })
+        .join('\n');
+      return `${base}\n${highlights}`;
     })
     .join('\n');
 
@@ -681,6 +721,11 @@ export function generateHyperframesHtml(
       z-index: 30;
       opacity: 0;
     }
+
+    /* Karaoke copies sit exactly over the caption: unspoken words are invisible, the spoken one is coloured. */
+    .cap-hl { z-index: 31; }
+    .cap-hl .dim { color: transparent; text-shadow: none; }
+    .cap-hl .hl { color: ${overlayConfig.accentColor}; text-shadow: none; }
 
     .emoji-cluster {
       position: absolute;

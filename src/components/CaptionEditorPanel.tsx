@@ -14,15 +14,36 @@ import {
   Loader2,
   FileText,
   Zap,
+  ChevronUp,
 } from 'lucide-react';
 import { Caption, Word } from '../types/studio';
 import {
   clampNonOverlappingCaptions,
+  mergeCaptionWithNext,
   localRomanToUrdu,
   normalizeUrduText,
   parseSrtOrVtt,
   segmentWordsToCaptions,
 } from '../utils/urduSegmenter';
+
+/** A line needs a human check when any of its word times were only roughly estimated. */
+export function captionNeedsCheck(c: Caption): boolean {
+  return !!c.words && c.words.length > 0 && c.words.some((w) => (w.confidence ?? 1) < 0.7);
+}
+
+/** The person has checked this line's timing by hand, so it is no longer "rough". */
+function markTimingChecked(c: Caption): Caption {
+  if (!captionNeedsCheck(c)) return c;
+  return { ...c, words: c.words!.map((w) => ((w.confidence ?? 1) < 0.7 ? { ...w, confidence: 0.95 } : w)) };
+}
+
+/** 75.3 -> "1:15.30" so long clips are easy to read at a glance. */
+function formatClock(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const minutes = Math.floor(safe / 60);
+  const rest = safe - minutes * 60;
+  return `${minutes}:${rest.toFixed(2).padStart(5, '0')}`;
+}
 
 interface CaptionEditorPanelProps {
   captions: Caption[];
@@ -74,6 +95,18 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
   const [showMoreTools, setShowMoreTools] = useState<boolean>(false);
   const [showFindReplace, setShowFindReplace] = useState<boolean>(false);
   const [followPlayhead, setFollowPlayhead] = useState<boolean>(true);
+  const [onlyNeedsCheck, setOnlyNeedsCheck] = useState<boolean>(false);
+  const needsCheckCount = captions.filter(captionNeedsCheck).length;
+  const showOnlyRough = onlyNeedsCheck && needsCheckCount > 0;
+
+  /** Jump to the next line (after the playhead) whose timing is only a rough guess. */
+  const goToNextNeedsCheck = () => {
+    const rough = captions.filter(captionNeedsCheck);
+    if (rough.length === 0) return;
+    const next = rough.find((c) => c.start > currentTime + 0.05) ?? rough[0];
+    setFocusedCapId(next.id);
+    onSeek(next.start);
+  };
 
   const handleSrtUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -147,6 +180,13 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
       el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }, [activeCaption?.id, followPlayhead]);
+
+  // When a collapsed line is opened for editing it grows; make sure all of it is visible.
+  useEffect(() => {
+    if (!focusedCapId) return;
+    const el = rowRefs.current[focusedCapId];
+    if (el) window.requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+  }, [focusedCapId]);
 
   const handleTextChange = (id: string, newText: string) => {
     const next = captions.map((c) => {
@@ -333,10 +373,10 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
     const next = captions.map((c) => {
       if (c.id !== id) return c;
       const updatedVal = Number((c[field] + delta).toFixed(2));
-      return {
+      return markTimingChecked({
         ...c,
         [field]: Math.max(0, Math.min(videoDuration, updatedVal)),
-      };
+      });
     });
     onUpdateCaptions(clampNonOverlappingCaptions(next, videoDuration));
   };
@@ -354,9 +394,13 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
     const parsed = parseFloat(rawValue);
     if (Number.isNaN(parsed)) return;
     const next = captions.map((c) =>
-      c.id === id ? { ...c, [field]: parsed } : c
+      c.id === id ? markTimingChecked({ ...c, [field]: parsed }) : c
     );
     onUpdateCaptions(clampNonOverlappingCaptions(next, videoDuration));
+  };
+
+  const handleMarkChecked = (id: string) => {
+    onUpdateCaptions(captions.map((c) => (c.id === id ? markTimingChecked(c) : c)));
   };
 
   const handleToggleFadeOut = (id: string) => {
@@ -442,28 +486,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
 
   const handleMergeWithNext = (captionIndex: number) => {
     if (captionIndex < 0 || captionIndex >= captions.length - 1) return;
-    const current = captions[captionIndex];
-    const nextCap = captions[captionIndex + 1];
-
-    const merged: Caption = {
-      id: current.id,
-      start: current.start,
-      end: nextCap.end,
-      text: normalizeUrduText(`${current.text} ${nextCap.text}`),
-      fadeOut: nextCap.fadeOut,
-      words:
-        current.words && nextCap.words
-          ? [...current.words, ...nextCap.words]
-          : undefined,
-    };
-
-    const nextList = [...captions];
-    nextList.splice(captionIndex, 2, merged);
-    const reindexed = clampNonOverlappingCaptions(nextList, videoDuration).map((c, idx) => ({
-      ...c,
-      id: `c${idx + 1}`,
-    }));
-    onUpdateCaptions(reindexed);
+    onUpdateCaptions(mergeCaptionWithNext(captions, captionIndex, videoDuration));
   };
 
   const handleDeleteCaption = (captionIndex: number) => {
@@ -720,6 +743,31 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
         </div>
       )}
 
+      {needsCheckCount > 0 && (
+        <div className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1 px-3 sm:px-4 py-1.5 border-b border-slate-800 bg-amber-500/[0.06] text-xs">
+          <span className="flex items-center gap-1.5 text-amber-200">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+            {needsCheckCount} line{needsCheckCount === 1 ? '' : 's'} with rough timing
+          </span>
+          <button
+            type="button"
+            onClick={goToNextNeedsCheck}
+            className="px-2 py-0.5 rounded-md border border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 font-medium"
+          >
+            Next to check
+          </button>
+          <label className="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={onlyNeedsCheck}
+              onChange={(e) => setOnlyNeedsCheck(e.target.checked)}
+              className="rounded border-slate-600 bg-slate-900 text-amber-500"
+            />
+            Show only these
+          </label>
+        </div>
+      )}
+
       {/* Caption Rows (strictly scrollable inside panel) */}
       <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-800/80">
         {captions.length === 0 ? (
@@ -740,8 +788,66 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
           </div>
         ) : (
           captions.map((cap, idx) => {
+            if (showOnlyRough && !captionNeedsCheck(cap)) return null;
             const isActive = currentTime >= cap.start && currentTime <= cap.end;
+            const rough = captionNeedsCheck(cap);
             const tokens = normalizeUrduText(cap.text).split(/\s+/).filter(Boolean);
+            const isOpen = focusedCapId === cap.id;
+
+            // Lines you are not editing stay on one row, so many captions fit on screen at once.
+            if (!isOpen) {
+              const openLine = () => {
+                setFocusedCapId(cap.id);
+                onSeek(cap.start);
+              };
+              return (
+                <div
+                  key={cap.id}
+                  ref={(el) => {
+                    rowRefs.current[cap.id] = el;
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onClick={openLine}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openLine();
+                    }
+                  }}
+                  title="Click to edit this line"
+                  className={`flex items-center gap-3 px-3.5 py-1.5 sm:px-4 cursor-pointer transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-amber-500/60 ${
+                    isActive ? 'bg-amber-500/[0.10] hover:bg-amber-500/[0.14]' : 'hover:bg-slate-800/40'
+                  }`}
+                >
+                  <span
+                    className={`shrink-0 font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded ${
+                      isActive ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    #{idx + 1}
+                  </span>
+                  <span className="shrink-0 w-[4.4rem] font-mono text-[11px] tabular-nums text-slate-400">
+                    {formatClock(cap.start)}
+                  </span>
+                  <span
+                    dir="rtl"
+                    lang="ur"
+                    className="min-w-0 flex-1 truncate py-1 text-right font-urdu text-lg leading-9 text-slate-100"
+                  >
+                    {cap.text || <span className="text-xs text-slate-600">(empty line)</span>}
+                  </span>
+                  {rough && (
+                    <span title="Timing is a rough guess. Open the line and check it against the sound." className="shrink-0">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                    </span>
+                  )}
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-slate-500">
+                    {Math.max(0, cap.end - cap.start).toFixed(1)}s
+                  </span>
+                </div>
+              );
+            }
 
             return (
               <div
@@ -870,6 +976,15 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => setFocusedCapId(null)}
+                      className="p-1 text-slate-400 hover:text-white bg-slate-800/70 hover:bg-slate-800 border border-slate-700/80 rounded transition-colors"
+                      title="Done editing this line"
+                    >
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => handleDeleteCaption(idx)}
                       className="p-1 text-slate-400 hover:text-red-400 bg-slate-800/70 hover:bg-slate-800 border border-slate-700/80 rounded transition-colors"
                       title="Delete line"
@@ -878,6 +993,23 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {rough && (
+                  <p className="mb-2 flex items-start gap-1.5 text-[11px] leading-snug text-amber-300" onClick={(e) => e.stopPropagation()}>
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
+                    <span className="flex-1">
+                      The timing of this line is a rough guess. Play it, then fix it with the − / + buttons or by dragging the word markers in the timeline.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleMarkChecked(cap.id)}
+                      className="shrink-0 px-2 py-0.5 rounded-md border border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 font-medium"
+                      title="The timing already matches the sound: stop flagging this line"
+                    >
+                      Timing is fine
+                    </button>
+                  </p>
+                )}
 
                 {/* Row 2: Editable RTL Nastaliq Urdu Line Box (Type directly here!) */}
                 <div onClick={(e) => e.stopPropagation()}>

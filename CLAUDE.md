@@ -65,6 +65,8 @@ npm run desktop:exe
     ├── types/studio.ts              # Core data contracts: CaptionsProject, Caption, Word, StyleConfig, OverlayConfig, JobRecord
     ├── utils/
     │   ├── urduSegmenter.ts         # RTL word-to-caption segmenter, silent gap emoji detector, SRT & Hyperframes HTML generator
+    │   ├── stylePacks.ts            # One-click styles (caption look + colours + position + effects + grade) and applyStylePack()
+    │   ├── stylePreview.ts          # Draws a style preview onto a canvas (shares drawVideoEffects with the stage)
     │   └── samplePresets.ts         # Built-in reference clips/captions
     ├── hooks/
     │   └── usePWAInstall.ts         # PWA install prompt & offline status hooks
@@ -76,6 +78,8 @@ npm run desktop:exe
         ├── OverlayPanel.tsx         # Caption look, tint, grain, light leaks, progress bar, title card
         ├── TimelineScrubber.tsx     # Draggable caption/emoji timeline tracks
         ├── SystemSetupModal.tsx     # Gemini key, Python/Whisper/ffmpeg status and installer
+        ├── StyleGallery.tsx         # Styles gallery: previews on a real frame of the clip, categories, My presets
+        ├── ShortcutsModal.tsx       # Keyboard shortcut cheat sheet (press ?)
         ├── ProjectsModal.tsx        # Saved clips list (open/delete), storage use, "delete my clips on exit" switch
         └── ProjectFileModal.tsx     # Import and export .ucs.json project files
 ```
@@ -105,6 +109,15 @@ npm run desktop:exe
 - Clips, captions and edits persist between sessions under `data/jobs` and `data/uploads` (userData folder in the desktop app). `clearDesktopSessionData()` only erases them when the `clearOnExit` app setting is on.
 - Project files (`job.meta.json`, `captions.json`) are written atomically (temp file + rename).
 - The client debounces edits (280 ms), shows Saving / Saved / "Can't save — retrying" in the top bar, retries failed saves with backoff (2 s … 30 s), and flushes unsaved edits with `keepalive` fetches on `pagehide`.
+
+### A3. Word timing confidence
+`Word.confidence` now means *how sure the timing is*: `0.95` = measured against the audio by the aligner (Whisper words get `0.9`), `0.5` = rough (Gemini's own times, or spread evenly across its guess). Projects saved before this are upgraded on load (`upgradeLegacyConfidence` in `server.ts`). A caption with any word below `0.7` is flagged "rough timing" in the list (⚠, "Next to check", "Show only these") and drawn with a dashed amber block on the timeline. Dragging a word boundary on the timeline marks both neighbouring words as checked (`0.95`); editing a line's start/end, or pressing "Timing is fine", marks the whole line checked.
+
+### A4. Karaoke
+`style.overlay.wordHighlight` colours the spoken word with `accentColor`, from the per-word times. The canvas preview/WebM export draw it directly; the Hyperframes HTML export adds one see-through copy of the line per word (`.cap-hl`).
+
+### A5. Styles
+A style is a `StylePack` in `src/utils/stylePacks.ts`. `applyStylePack()` (and `applyCustomPreset()` for My presets) *replaces* overlay and grading (never merges) so styles don't stack; the person's font, credit line and captions are untouched. To add a style, add an entry to `NEW_PACKS` (keep `position` within 0.15-0.8). The gallery draws previews with `drawStylePreview` over a frame grabbed from the clip; its caption rules mirror `renderFrame` in `VideoStageCompositor.tsx`, so change both together. Effects (tint, grain, glow, bars, ...) and caption looks are only drawn by the canvas (preview and Save Video); the Hyperframes HTML export supports only the retro grading and karaoke.
 
 ### B. Manual Video Aspect Ratio & Framing (`VideoStageCompositor.tsx` & `StyleAndEmojiPanel.tsx`)
 - Uploaded videos default to **`original`** (preserving their exact native width & height without forced 9:16 cropping).
@@ -136,6 +149,7 @@ npm run desktop:exe
 | `DELETE` | `/api/jobs/:id` | Delete a job and its uploaded media/artifacts from `data/` and `uploads/` |
 | `POST` | `/api/system/setup/install-aligner` | Install the MMS aligner (venv + CPU PyTorch + model); progress is in `GET /api/system/setup` → `aligner` |
 | `POST` | `/api/system/setup/cancel-aligner` | Cancel a running aligner install (downloaded files are kept) |
+| `GET` | `/api/jobs/:id/waveform` | Loudness peaks (~100/s, 0-255) for the timeline, cached in the job folder |
 | `GET` | `/api/storage` | Saved-clip count, disk use, and clips whose video file is missing |
 | `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) |
 | `POST` | `/api/fonts/upload` | Upload custom `.ttf` / `.otf` / `.woff2` Urdu font |
