@@ -374,11 +374,15 @@ async function runMmsAlign(
   if (!isAlignerReady() || !fs.existsSync(audioPath) || phrases.length === 0) return null;
   const dir = path.dirname(audioPath);
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const wavPath = path.join(dir, `mms-input-${stamp}.wav`);
+  // A WAV from the transcribe route is already 16 kHz mono PCM; anything else is converted.
+  const ownWav = !audioPath.toLowerCase().endsWith('.wav');
+  const wavPath = ownWav ? path.join(dir, `mms-input-${stamp}.wav`) : audioPath;
   const phrasesPath = path.join(dir, `mms-phrases-${stamp}.json`);
   const outPath = path.join(dir, `mms-words-${stamp}.json`);
   try {
-    await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', ['-y', '-i', audioPath, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wavPath], { windowsHide: true });
+    if (ownWav) {
+      await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', ['-y', '-i', audioPath, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wavPath], { windowsHide: true });
+    }
     fs.writeFileSync(phrasesPath, JSON.stringify(phrases.map((p) => ({ start: p.start, end: p.end, text: p.text }))), 'utf8');
     onStatus?.('Matching every word to the audio for exact timing…', 86);
     await new Promise<void>((resolve, reject) => {
@@ -418,7 +422,8 @@ async function runMmsAlign(
     console.warn('MMS timing unavailable:', String(err?.message || err).split('\n')[0]);
     return null;
   } finally {
-    for (const p of [wavPath, phrasesPath, outPath]) {
+    for (const p of [ownWav ? wavPath : '', phrasesPath, outPath]) {
+      if (!p) continue;
       try {
         fs.rmSync(p, { force: true });
       } catch {}
@@ -817,6 +822,9 @@ function persistJobFiles(job: JobRecord): void {
  * them any more, so remove them. The video copy is only removed when the uploaded original is still
  * there with the same size, and rendered videos in out/ are left alone.
  */
+/** Temporary lossless audio written for one transcription run (see POST /api/jobs/:id/transcribe). */
+const TIMING_WAV_NAME = 'audio-16k.wav';
+
 function removeHtmlExportLeftovers(job: JobRecord): void {
   const jobDir = path.join(DATA_ROOT, job.id);
   const remove = (target: string, recursive = false) => {
@@ -828,6 +836,7 @@ function removeHtmlExportLeftovers(job: JobRecord): void {
   remove(path.join(jobDir, 'index.overlay.html'));
   remove(path.join(jobDir, 'render-windows.cmd'));
   remove(path.join(jobDir, 'overlay', 'index.html'));
+  remove(path.join(jobDir, TIMING_WAV_NAME)); // left behind if the app closed mid-transcription
 
   const copy = path.join(jobDir, 'input.mp4');
   const originalName = path.basename(job.project?.video?.file || '');
@@ -1353,6 +1362,8 @@ interface AsrProvider {
       leadingSilenceSec?: number;
       /** Every silence in the clip (from ffmpeg silencedetect), used to cut parts between words. */
       silences?: Silence[];
+      /** 16 kHz mono WAV of the original audio, when it could be made: used for timing and for Gemini's parts. */
+      timingAudioPath?: string;
       /** Skip the saved transcript and ask the engine again. */
       force?: boolean;
       onProgress?: (doneParts: number, totalParts: number) => void;
@@ -1467,7 +1478,7 @@ ${transcribed}`;
     const whisperPromise: Promise<WhisperWord[] | null> =
       audioOrVideoPath && whisperModelReady
         ? Promise.race([
-            runWhisperWords(audioOrVideoPath, whisperLanguage(opts.language), undefined, undefined, whisperController.signal),
+            runWhisperWords(opts.timingAudioPath || audioOrVideoPath, whisperLanguage(opts.language), undefined, undefined, whisperController.signal),
             new Promise<null>((resolve) => {
               whisperTimer = setTimeout(() => {
                 whisperController.abort();
@@ -1483,6 +1494,8 @@ ${transcribed}`;
     // Split long audio into parts of about 30 s, cut inside silences where possible, so timestamps
     // stay accurate, no word is cut in half, and the whole clip is covered.
     const audioExists = !!audioOrVideoPath && fs.existsSync(audioOrVideoPath);
+    // Parts are cut from the lossless copy when there is one, so each part is encoded only once.
+    const partSource = opts.timingAudioPath && fs.existsSync(opts.timingAudioPath) ? opts.timingAudioPath : audioOrVideoPath;
     const plan = audioExists ? planChunks(opts.durationSec, opts.silences ?? []) : [];
     const phrases: RawPhrase[] = [];
     let fallbackWords: Word[] | null = null;
@@ -1519,14 +1532,14 @@ ${transcribed}`;
             '-t',
             String(chunkDur),
             '-i',
-            audioOrVideoPath!,
+            partSource!,
             '-vn',
             '-ac',
             '1',
             '-ar',
             '16000',
             '-b:a',
-            '32k',
+            '48k',
             chunkPath,
           ], { windowsHide: true });
           const text = await transcribeChunk(chunkPath, chunkDur);
@@ -1618,7 +1631,7 @@ ${transcribed}`;
       opts.onStatus?.('Finding exact word timing...', 86);
       // Preferred timing source: the MMS forced aligner times Gemini's own words directly.
       const mmsResults = alignerReady && audioOrVideoPath && phrases.length > 0
-        ? await runMmsAlign(audioOrVideoPath, phrases, opts.language, opts.durationSec, opts.onStatus)
+        ? await runMmsAlign(opts.timingAudioPath || audioOrVideoPath, phrases, opts.language, opts.durationSec, opts.onStatus)
         : null;
       const whisperWords = await whisperPromise;
       whisperUsable = !!whisperWords && whisperWords.length > 0;
@@ -1708,7 +1721,7 @@ const localWhisperAsrProvider: AsrProvider = {
       if (cached?.length) return cached;
     }
     const language = whisperLanguage(opts.language);
-    const rawWords = await runWhisperWords(audioPath, language, opts.onStatus, python);
+    const rawWords = await runWhisperWords(opts.timingAudioPath || audioPath, language, opts.onStatus, python);
     if (!rawWords?.length) throw new Error('Whisper could not recognize any words after checking with and without voice filtering. Confirm the selected language and try a clip with clearer vocals.');
     const words: Word[] = rawWords.flatMap((word) => {
       const text = normalizeUrduText(String(word.text || '').trim());
@@ -2590,6 +2603,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
   // Which engine wrote the current captions; put back if this run fails so the app's notes stay right.
   const previousProvider = job.asrProvider;
   job.asrProvider = providerId;
+  let timingWavPath = '';
 
   try {
     job.status = 'extracting_audio';
@@ -2606,7 +2620,11 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     fs.mkdirSync(jobDir, { recursive: true });
     const uploadedMediaPath = path.join(UPLOAD_ROOT, job.project.video.file);
     const mp3OutPath = path.join(jobDir, 'audio.mp3');
+    // Lossless 16 kHz copy of the original for the aligner, Whisper and Gemini's parts; deleted
+    // when transcription ends.
+    timingWavPath = path.join(jobDir, TIMING_WAV_NAME);
     let mediaForAsr: string | undefined = undefined;
+    let timingAudioPath: string | undefined = undefined;
     let leadingSilenceSec = 0;
     let silences: Silence[] = [];
 
@@ -2626,14 +2644,23 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
           '-ar',
           '16000',
           '-b:a',
-          '32k',
+          '48k',
           mp3OutPath,
-        ]);
+          '-vn',
+          '-ac',
+          '1',
+          '-ar',
+          '16000',
+          '-c:a',
+          'pcm_s16le',
+          timingWavPath,
+        ], { windowsHide: true });
         silences = parseSilenceLog(audioPreparationLog, job.project.video.duration);
         leadingSilenceSec = leadingSilence(silences);
         if (fs.existsSync(mp3OutPath)) {
           mediaForAsr = mp3OutPath;
         }
+        if (fs.existsSync(timingWavPath)) timingAudioPath = timingWavPath;
       } catch {}
     }
 
@@ -2657,6 +2684,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       originalVideoPath: fs.existsSync(uploadedMediaPath) ? uploadedMediaPath : undefined,
       leadingSilenceSec,
       silences,
+      timingAudioPath,
       force: req.body?.force === true,
       onStatus: (message, progress) => {
         job.progress = progress;
@@ -2733,6 +2761,12 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       message: cleanMsg,
     });
     res.status(500).json({ error: cleanMsg });
+  } finally {
+    if (timingWavPath) {
+      try {
+        fs.rmSync(timingWavPath, { force: true });
+      } catch {}
+    }
   }
 });
 
