@@ -34,7 +34,7 @@ Options: `--provider gemini-free|local-whisper` (default `gemini-free`), `--lang
 (`ur` default, also `auto`, `hi`, `pa`, `pa-Arab`, `pa-Guru`), `--only <name>`, `--server <url>`
 (default `http://localhost:3000`, or `EVAL_SERVER_URL`).
 
-Each clip is uploaded as a new job named `[eval] <name>`, transcribed, scored and deleted again.
+Each clip is uploaded as a new job (named after the file), transcribed, scored and deleted again.
 The table is printed and also saved to `eval/results/<date-time>-<provider>.json`.
 
 ## Reading the numbers
@@ -51,8 +51,7 @@ are ignored, so only real word differences count.
 
 ## Things to know
 
-- Gemini runs spend free daily quota: one request per 30 s of audio, plus retries. Use `--only`
-  while developing.
-- Until the transcript cache is reworked (phase 2 of `docs/accuracy-master-plan.md`), a clip the
-  app has transcribed before may come back from the cache instead of being transcribed again. The
-  `force` flag the script sends is ignored until then.
+- Gemini runs spend free daily quota: about one request per 30 s of audio, plus retries. Use
+  `--only` while developing.
+- The script sends `force: true`, so every run transcribes again instead of using a saved
+  transcript.

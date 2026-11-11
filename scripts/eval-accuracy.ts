@@ -177,7 +177,8 @@ async function runClip(clip: Clip, opts: Options): Promise<ClipResult> {
     const durationSec = await probeDuration(clip.mediaPath);
     const form = new FormData();
     form.append('video', await fs.openAsBlob(clip.mediaPath), path.basename(clip.mediaPath));
-    form.append('title', `[eval] ${clip.name}`);
+    // The file name, like the app does: a file name is never sent to Gemini as a hint.
+    form.append('title', path.basename(clip.mediaPath));
     form.append('duration', String(durationSec));
     form.append('asrProvider', opts.provider);
     form.append('language', opts.language);

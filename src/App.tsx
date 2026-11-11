@@ -556,11 +556,13 @@ export default function App() {
   const runTranscriptionForJob = async (jobId: string, provider: AsrProviderId) => {
     setIsTranscribing(true);
     setSseStatus(null);
+    // Transcribing a clip that already has captions means "try again": skip the saved transcript.
+    const force = (jobs.find((j) => j.id === jobId)?.project.captions.length ?? 0) > 0;
     try {
       const res = await fetch(`/api/jobs/${jobId}/transcribe`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ asrProvider: provider, language: transcriptionLanguage }),
+        body: JSON.stringify({ asrProvider: provider, language: transcriptionLanguage, force }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Transcription failed');

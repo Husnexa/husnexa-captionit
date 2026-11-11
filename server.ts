@@ -26,6 +26,7 @@ import {
 } from './src/utils/urduSegmenter';
 import { createInitialSampleJobs, REFERENCE_PUNJABI_WORDS } from './src/utils/samplePresets';
 import { geminiQuotaResetsAt, isGeminiDailyLimitError, quotaDateKey } from './src/utils/geminiQuota';
+import { leadingSilence, mergeChunkPhrases, parseSilenceLog, planChunks, Silence } from './src/utils/chunkPlan';
 
 const envPath = process.env.UCS_ENV_PATH || path.resolve(process.env.UCS_USER_DATA_DIR || process.cwd(), '.env');
 dotenv.config({ path: envPath });
@@ -732,6 +733,26 @@ function getFileSha256(filePath: string): string | null {
 
 const jobsMap = new Map<string, JobRecord>();
 const transcriptHashCache = new Map<string, Word[]>();
+
+/**
+ * Key for a transcript in transcriptHashCache: the same clip transcribed by another engine, in
+ * another language, or with another timing source is a different result. The bare file hash is
+ * only used at startup to fill in duplicate uploads that have no captions.
+ */
+function transcriptCacheKey(
+  hash: string,
+  parts: { provider: AsrProviderId; language: string; timing: 'mms' | 'whisper' | 'rough'; extra?: string }
+): string {
+  return `${hash}:${parts.provider}:${parts.language}:${parts.timing}:v3${parts.extra ? `:${parts.extra}` : ''}`;
+}
+
+/** Forgets every saved transcript of one file. */
+function forgetTranscripts(hash: string): void {
+  for (const key of [...transcriptHashCache.keys()]) {
+    if (key === hash || key.startsWith(`${hash}:`)) transcriptHashCache.delete(key);
+  }
+}
+
 const sseClients = new Map<string, Set<express.Response>>();
 
 /**
@@ -1212,6 +1233,54 @@ const DEFAULT_GEMINI_MODELS = [
   'gemini-2.5-flash-lite',
 ];
 
+/** What the transcription prompt asks for, per language choice. */
+function scriptRulesFor(language: string): { spoken: string; script: string; example: string; urduScript: boolean } {
+  if (language === 'hi') {
+    return {
+      spoken: 'spoken or sung Hindi',
+      script: 'Write strictly in Devanagari script.',
+      example: '0.6|2.1|आप कैसे हैं\n2.4|4.2|मैं ठीक हूँ',
+      urduScript: false,
+    };
+  }
+  if (language === 'pa' || language === 'pa-Guru') {
+    return {
+      spoken: 'spoken or sung Punjabi',
+      script: 'Write strictly in Gurmukhi script.',
+      example: '0.6|2.1|ਤੁਸੀਂ ਕਿੱਥੇ ਹੋ\n2.4|4.2|ਮੈਂ ਘਰ ਹਾਂ',
+      urduScript: false,
+    };
+  }
+  return {
+    spoken: 'spoken or sung Urdu / Punjabi',
+    script: 'Write strictly in Perso-Arabic Urdu (Nastaliq) script. Preserve Punjabi words (تسی، ایڈی، اودے، ویکھ، گئیاں، ملنگ) in Urdu script.',
+    example: '0.6|2.1|تسی شعر سنایا نا۔\n2.4|4.2|ایڈی وی او سونی نہیں',
+    urduScript: true,
+  };
+}
+
+/** Whisper's language code for the app's language choice (Shahmukhi Punjabi is written like Urdu). */
+function whisperLanguage(language: string): string {
+  return language === 'pa-Arab' ? 'ur' : language === 'pa-Guru' ? 'pa' : language;
+}
+
+/** The clip's title as prompt context, or nothing when it is just a file name. */
+function usefulPromptHint(hint: string | undefined): string {
+  const text = String(hint || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!text || !text.includes(' ')) return '';
+  if (/\.(mp4|mov|m4v|mkv|webm|avi|mp3|wav|m4a|aac|ogg|flac)$/i.test(text)) return '';
+  return text.slice(0, 200);
+}
+
+/**
+ * Generation settings for transcription. Older (2.x) models get temperature 0 for steady output.
+ * Gemini 3 models are left at their default: Google advises against lowering their temperature,
+ * which can make them loop.
+ */
+function transcriptionConfig(modelName: string): { temperature?: number } {
+  return /^gemini-2\./.test(modelName) ? { temperature: 0 } : {};
+}
+
 /**
  * Resilient multi-model caller with exponential backoff across all available free Gemini models
  */
@@ -1282,6 +1351,10 @@ interface AsrProvider {
       promptHint?: string;
       originalVideoPath?: string;
       leadingSilenceSec?: number;
+      /** Every silence in the clip (from ffmpeg silencedetect), used to cut parts between words. */
+      silences?: Silence[];
+      /** Skip the saved transcript and ask the engine again. */
+      force?: boolean;
       onProgress?: (doneParts: number, totalParts: number) => void;
       onStatus?: (message: string, progress: number) => void;
       /** Providers add human-readable problems here (e.g. parts of the clip that failed). */
@@ -1296,85 +1369,63 @@ const geminiFreeAsrProvider: AsrProvider = {
     // 1. Check SHA-256 content cache first so re-transcribing or re-uploading the same clip is instant & never hits 503
     const hashTarget = opts.originalVideoPath || audioOrVideoPath;
     const fileHash = hashTarget ? getFileSha256(hashTarget) : null;
-    const alignedCacheKey = fileHash ? `${fileHash}:aligned-v1` : null;
-    const phraseCacheKey = fileHash ? `${fileHash}:gemini-v1` : null;
     const alignerReady = isAlignerReady();
-    const mmsCacheKey = fileHash ? `${fileHash}:aligned-mms-v2` : null;
-    if (alignerReady && mmsCacheKey && transcriptHashCache.has(mmsCacheKey)) {
-      const mmsCached = transcriptHashCache.get(mmsCacheKey)!;
-      if (!containsDevanagari(mmsCached.map((word) => word.text).join(' '))) return mmsCached;
-      transcriptHashCache.delete(mmsCacheKey);
-    }
     // The MMS aligner replaces Whisper as the timing source whenever it is installed.
-    const whisperModelReady = !alignerReady && (process.env.ASR_WHISPER === 'on' ||
+    const whisperModelReady = !alignerReady && process.env.ASR_WHISPER !== 'off' && (process.env.ASR_WHISPER === 'on' ||
       (fs.existsSync(bundledWhisperPython) && isWhisperModelCached()));
-    if (process.env.ASR_WHISPER !== 'off' && whisperModelReady && alignedCacheKey && transcriptHashCache.has(alignedCacheKey)) {
-      const alignedCached = transcriptHashCache.get(alignedCacheKey)!;
-      if (!containsDevanagari(alignedCached.map((word) => word.text).join(' '))) return alignedCached;
-      transcriptHashCache.delete(alignedCacheKey);
-    }
-    // Older cache entries hold words timed without the aligner; skip them so installing the
-    // aligner actually improves a clip that was transcribed before (the MMS key is checked above).
-    for (const key of alignerReady ? [] : [phraseCacheKey, fileHash]) {
-      if (!key) continue;
-      const cached = transcriptHashCache.get(key);
-      if (!cached) continue;
-      if (containsDevanagari(cached.map((word) => word.text).join(' '))) {
-        transcriptHashCache.delete(key);
-        continue;
-      }
-      return cached;
+    const expectedTiming = alignerReady ? 'mms' : whisperModelReady ? 'whisper' : 'rough';
+    const cacheKeyFor = (timing: 'mms' | 'whisper' | 'rough') =>
+      fileHash ? transcriptCacheKey(fileHash, { provider: 'gemini-free', language: opts.language, timing }) : null;
+    const cacheKey = cacheKeyFor(expectedTiming);
+    if (!opts.force && cacheKey) {
+      const cached = transcriptHashCache.get(cacheKey);
+      if (cached?.length) return cached;
     }
 
     const candidateModels = DEFAULT_GEMINI_MODELS;
+    const rules = scriptRulesFor(opts.language);
+    const hint = usefulPromptHint(opts.promptHint);
 
-    const transcribeChunk = async (
-      chunkPath: string | undefined,
-      chunkDurationSec: number
-    ): Promise<string> => {
-      let mediaPart: { inlineData: { mimeType: string; data: string } } | null = null;
-
-      if (chunkPath && fs.existsSync(chunkPath)) {
-        const stat = fs.statSync(chunkPath);
-        if (stat.size <= 19 * 1024 * 1024) {
-          const ext = path.extname(chunkPath).toLowerCase();
-          const mimeType =
-            ext === '.mp3'
-              ? 'audio/mp3'
-              : ext === '.wav'
-              ? 'audio/wav'
-              : ext === '.ogg'
-              ? 'audio/ogg'
-              : ext === '.webm'
-              ? 'video/webm'
-              : 'video/mp4';
-          mediaPart = {
-            inlineData: { mimeType, data: fs.readFileSync(chunkPath).toString('base64') },
-          };
-        }
+    const transcribeChunk = async (chunkPath: string | undefined, chunkDurationSec: number): Promise<string> => {
+      // Never ask Gemini without the audio: it would make captions up.
+      if (!chunkPath || !fs.existsSync(chunkPath)) {
+        throw new Error('The audio for this clip is missing. Upload the video again.');
       }
+      if (fs.statSync(chunkPath).size > 19 * 1024 * 1024) {
+        throw new Error('The audio for this part is too large to send. Check that ffmpeg is installed, then try again.');
+      }
+      const ext = path.extname(chunkPath).toLowerCase();
+      const mimeType =
+        ext === '.mp3'
+          ? 'audio/mp3'
+          : ext === '.wav'
+          ? 'audio/wav'
+          : ext === '.ogg'
+          ? 'audio/ogg'
+          : ext === '.webm'
+          ? 'video/webm'
+          : 'video/mp4';
+      const mediaPart = { inlineData: { mimeType, data: fs.readFileSync(chunkPath).toString('base64') } };
 
-      // Use ultra-compact pipe format ("start|end|urdu line") so response is 5x smaller & faster and avoids 503 timeouts
-      const compactPrompt = `Listen to this spoken or sung Urdu / Punjabi audio clip (${chunkDurationSec.toFixed(1)}s total) and transcribe every phrase with its start and end timestamp in seconds, measured from the very beginning of THIS clip.
+      // Use ultra-compact pipe format ("start|end|text") so the response is small and fast and avoids 503 timeouts
+      const compactPrompt = `Listen to this ${rules.spoken} audio clip (${chunkDurationSec.toFixed(1)}s total) and transcribe every phrase with its start and end timestamp in seconds, measured from the very beginning of THIS clip.
 Rules:
-1. Write strictly in Perso-Arabic Urdu (Nastaliq) script. Preserve Punjabi words (تسی، ایڈی، اودے، ویکھ، گئیاں، ملنگ) in Urdu script.
+1. ${rules.script}
 2. Listen for any quiet or silent lead-in. Do not place the first caption at 0 unless a voice is already audible at 0. Start each timestamp when the words are actually heard, not when the clip begins. Never exceed ${chunkDurationSec.toFixed(1)}s.
 3. Keep each phrase short (about 2-6 words) and make its timestamps match when it is actually heard.
 4. Output ONLY one line per phrase in this exact format:
-start_seconds|end_seconds|Urdu phrase text
+start_seconds|end_seconds|phrase text
 5. If nothing is spoken or sung in this clip, output nothing.
 Example:
-0.6|2.1|تسی شعر سنایا نا۔
-2.4|4.2|ایڈی وی او سونی نہیں`;
+${rules.example}${hint ? `\nContext (may help with names; do not copy it into the captions): ${hint}` : ''}`;
 
-      const transcribed = await generateWithFallback(candidateModels, (modelName) => {
-        const parts: any[] = [];
-        if (mediaPart) parts.push(mediaPart);
-        parts.push({ text: compactPrompt });
-        return { model: modelName, contents: { parts } };
-      });
+      const transcribed = await generateWithFallback(candidateModels, (modelName) => ({
+        model: modelName,
+        contents: { parts: [mediaPart, { text: compactPrompt }] },
+        config: transcriptionConfig(modelName),
+      }));
 
-      if (!containsDevanagari(transcribed)) return transcribed;
+      if (!rules.urduScript || !containsDevanagari(transcribed)) return transcribed;
 
       // Some models ignore the requested Urdu script and return Hindi/Devanagari.
       // Repair only the script while preserving the recognized words and timestamps.
@@ -1386,6 +1437,7 @@ ${transcribed}`;
       const repaired = await generateWithFallback(candidateModels, (modelName) => ({
         model: modelName,
         contents: scriptRepairPrompt,
+        config: transcriptionConfig(modelName),
       }));
       const sourceLines = transcribed.split('\n').map((line) => line.trim()).filter((line) => /^\d+(\.\d+)?\s*\|\s*\d+(\.\d+)?\s*\|/.test(line));
       const repairedLines = repaired.split('\n').map((line) => line.trim()).filter((line) => /^\d+(\.\d+)?\s*\|\s*\d+(\.\d+)?\s*\|/.test(line));
@@ -1413,9 +1465,9 @@ ${transcribed}`;
     const whisperController = new AbortController();
     let whisperTimer: ReturnType<typeof setTimeout> | undefined;
     const whisperPromise: Promise<WhisperWord[] | null> =
-      audioOrVideoPath && process.env.ASR_WHISPER !== 'off' && whisperModelReady
+      audioOrVideoPath && whisperModelReady
         ? Promise.race([
-            runWhisperWords(audioOrVideoPath, 'ur', undefined, undefined, whisperController.signal),
+            runWhisperWords(audioOrVideoPath, whisperLanguage(opts.language), undefined, undefined, whisperController.signal),
             new Promise<null>((resolve) => {
               whisperTimer = setTimeout(() => {
                 whisperController.abort();
@@ -1428,36 +1480,42 @@ ${transcribed}`;
           })
         : Promise.resolve(null);
 
-    // Split the audio into short chunks so timestamps stay accurate and the whole clip is covered
-    const CHUNK_SEC = 30;
-    const canChunk =
-      !!audioOrVideoPath && fs.existsSync(audioOrVideoPath) && opts.durationSec > CHUNK_SEC * 1.2;
+    // Split long audio into parts of about 30 s, cut inside silences where possible, so timestamps
+    // stay accurate, no word is cut in half, and the whole clip is covered.
+    const audioExists = !!audioOrVideoPath && fs.existsSync(audioOrVideoPath);
+    const plan = audioExists ? planChunks(opts.durationSec, opts.silences ?? []) : [];
     const phrases: RawPhrase[] = [];
     let fallbackWords: Word[] | null = null;
     let complete = true;
 
-    if (canChunk) {
+    if (plan.length > 1) {
       const chunkDir = path.dirname(audioOrVideoPath!);
       let lastError: any = null;
       let succeeded = 0;
-      const chunkCount = Math.ceil(opts.durationSec / CHUNK_SEC);
-      const chunkPhrases: RawPhrase[][] = Array.from({ length: chunkCount }, () => []);
+      const chunkCount = plan.length;
+      const chunkPhrases: (RawPhrase[] | null)[] = plan.map(() => null);
       const failedChunks = new Set<number>();
+      const unclean = plan.filter((span, i) => i < plan.length - 1 && !span.cleanCut).length;
+      console.log(
+        `Transcription: ${chunkCount} parts, cut at ${plan.slice(0, -1).map((s) => `${s.end}s${s.cleanCut ? '' : ' (no silence)'}`).join(', ')}` +
+          (unclean ? `; ${unclean} cut(s) overlap` : '')
+      );
 
       const processChunk = async (i: number) => {
         failedChunks.add(i);
-        const offset = i * CHUNK_SEC;
-        const chunkDur = Math.min(CHUNK_SEC, opts.durationSec - offset);
+        const span = plan[i];
+        const chunkDur = span.extractEnd - span.start;
         if (chunkDur < 0.5) {
           failedChunks.delete(i);
+          chunkPhrases[i] = [];
           return;
         }
         const chunkPath = path.join(chunkDir, `chunk-${i}.mp3`);
         try {
-          await execFileAsync('ffmpeg', [
+          await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', [
             '-y',
             '-ss',
-            String(offset),
+            String(span.start),
             '-t',
             String(chunkDur),
             '-i',
@@ -1470,14 +1528,14 @@ ${transcribed}`;
             '-b:a',
             '32k',
             chunkPath,
-          ]);
+          ], { windowsHide: true });
           const text = await transcribeChunk(chunkPath, chunkDur);
           succeeded++;
           failedChunks.delete(i);
           chunkPhrases[i] = parsePipePhrases(text, chunkDur).map((p) => ({
             ...p,
-            start: Number((p.start + offset).toFixed(2)),
-            end: Number((p.end + offset).toFixed(2)),
+            start: Number((p.start + span.start).toFixed(2)),
+            end: Number((p.end + span.start).toFixed(2)),
           }));
         } catch (err) {
           lastError = err;
@@ -1511,13 +1569,13 @@ ${transcribed}`;
       }
       if (failedChunks.size > 0) {
         complete = false;
-        const failedList = [...failedChunks].sort((a, b) => a - b).map((i) => `${i * CHUNK_SEC}–${Math.min(opts.durationSec, (i + 1) * CHUNK_SEC)}s`);
+        const failedList = [...failedChunks].sort((a, b) => a - b).map((i) => `${Math.round(plan[i].start)}–${Math.round(plan[i].end)}s`);
         opts.warnings?.push(
           `${failedChunks.size} of ${chunkCount} parts of the clip could not be transcribed (${failedList.join(', ')}): ${String(lastError?.message || 'Gemini was busy or rate-limited').split('\n')[0].slice(0, 140)}. Press Transcribe again to fill the gaps.`
         );
         console.warn(`Transcription: ${failedChunks.size} chunk(s) failed after retries: ${[...failedChunks].join(', ')}`);
       }
-      for (const part of chunkPhrases) phrases.push(...part);
+      phrases.push(...mergeChunkPhrases(plan.map((span, i) => ({ span, phrases: chunkPhrases[i] }))));
       if (succeeded === 0) throw lastError || new Error('Transcription service temporarily busy');
     } else {
       const text = await transcribeChunk(audioOrVideoPath, opts.durationSec);
@@ -1552,7 +1610,7 @@ ${transcribed}`;
     });
 
     let aligned: Word[];
-    let whisperUsable = true;
+    let whisperUsable = false;
     let mmsPlaced = 0;
     if (fallbackWords) {
       aligned = fallbackWords.map(shiftWord);
@@ -1613,12 +1671,11 @@ ${transcribed}`;
       );
     }
 
-    // Keep complete Gemini results and Whisper-refined results in separate keys for instant retries.
-    if (fileHash && aligned.length > 0 && complete) {
-      transcriptHashCache.set(phraseCacheKey!, aligned);
-      transcriptHashCache.set(fileHash, aligned);
-      if (whisperUsable) transcriptHashCache.set(alignedCacheKey!, aligned);
-      if (mmsPlaced > 0 && mmsCacheKey) transcriptHashCache.set(mmsCacheKey, aligned);
+    // Save a complete result for instant retries, but only when the timing source we expected
+    // actually worked (a failed aligner run should be tried again next time, not remembered).
+    const actualTiming = mmsPlaced > 0 ? 'mms' : whisperModelReady && whisperUsable ? 'whisper' : 'rough';
+    if (cacheKey && aligned.length > 0 && complete && actualTiming === expectedTiming) {
+      transcriptHashCache.set(cacheKey, aligned);
     }
     return aligned;
   },
@@ -1644,12 +1701,13 @@ const localWhisperAsrProvider: AsrProvider = {
       );
     }
     const hashTarget = opts.originalVideoPath || audioPath;
-    const cacheKey = hashTarget ? `${getFileSha256(hashTarget)}:whisper-${modelName}-${opts.language}` : null;
-    if (cacheKey) {
+    const hash = hashTarget ? getFileSha256(hashTarget) : null;
+    const cacheKey = hash ? transcriptCacheKey(hash, { provider: 'local-whisper', language: opts.language, timing: 'whisper', extra: modelName }) : null;
+    if (cacheKey && !opts.force) {
       const cached = transcriptHashCache.get(cacheKey);
       if (cached?.length) return cached;
     }
-    const language = opts.language === 'pa-Arab' ? 'ur' : opts.language === 'pa-Guru' ? 'pa' : opts.language;
+    const language = whisperLanguage(opts.language);
     const rawWords = await runWhisperWords(audioPath, language, opts.onStatus, python);
     if (!rawWords?.length) throw new Error('Whisper could not recognize any words after checking with and without voice filtering. Confirm the selected language and try a clip with clearer vocals.');
     const words: Word[] = rawWords.flatMap((word) => {
@@ -2306,11 +2364,7 @@ app.delete('/api/jobs/:id', (req, res) => {
     if (uploaded) {
       const mediaPath = path.join(UPLOAD_ROOT, uploaded);
       const hash = getFileSha256(mediaPath);
-      if (hash) {
-        transcriptHashCache.delete(hash);
-        transcriptHashCache.delete(`${hash}:aligned-v1`);
-        transcriptHashCache.delete(`${hash}:gemini-v1`);
-      }
+      if (hash) forgetTranscripts(hash);
       const stillUsed = [...jobsMap.values()].some((j) => j.project?.video?.file === uploaded);
       if (!stillUsed && fs.existsSync(mediaPath)) fs.rmSync(mediaPath, { force: true });
     }
@@ -2554,11 +2608,12 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     const mp3OutPath = path.join(jobDir, 'audio.mp3');
     let mediaForAsr: string | undefined = undefined;
     let leadingSilenceSec = 0;
+    let silences: Silence[] = [];
 
     if (fs.existsSync(uploadedMediaPath)) {
       mediaForAsr = uploadedMediaPath;
       try {
-        const { stderr: audioPreparationLog } = await execFileAsync('ffmpeg', [
+        const { stderr: audioPreparationLog } = await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', [
           '-hide_banner',
           '-y',
           '-i',
@@ -2574,11 +2629,8 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
           '32k',
           mp3OutPath,
         ]);
-        const silenceStart = audioPreparationLog.match(/silence_start:\s*(-?[\d.]+)/);
-        const silenceEnd = audioPreparationLog.match(/silence_end:\s*(-?[\d.]+)/);
-        if (silenceStart && silenceEnd && Math.abs(Number(silenceStart[1])) < 0.1) {
-          leadingSilenceSec = Math.max(0, Number(silenceEnd[1]));
-        }
+        silences = parseSilenceLog(audioPreparationLog, job.project.video.duration);
+        leadingSilenceSec = leadingSilence(silences);
         if (fs.existsSync(mp3OutPath)) {
           mediaForAsr = mp3OutPath;
         }
@@ -2604,6 +2656,8 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       promptHint: promptHint || job.title,
       originalVideoPath: fs.existsSync(uploadedMediaPath) ? uploadedMediaPath : undefined,
       leadingSilenceSec,
+      silences,
+      force: req.body?.force === true,
       onStatus: (message, progress) => {
         job.progress = progress;
         job.statusMessage = message;
