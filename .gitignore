@@ -44,3 +44,7 @@ $RECYCLE.BIN/
 # Local aligner model and Python environments
 models/
 runtime/
+
+# Caption accuracy clips and results (eval/README.md)
+eval/clips/
+eval/results/

@@ -26,6 +26,9 @@ npm run desktop
 
 # Package a Windows installer into dist-desktop/
 npm run desktop:exe
+
+# Score caption accuracy against hand-corrected clips in eval/clips/ (needs npm run dev running; see eval/README.md)
+npm run eval
 ```
 
 ### Windows One-Click Batch Scripts
@@ -56,6 +59,9 @@ npm run desktop:exe
 ├── electron-main.cjs                # Electron main process for standalone Windows/Desktop .exe
 ├── scripts/mms_align.py             # MMS forced aligner: exact word timings for Gemini's text
 ├── scripts/mms_align_setup.py       # Downloads/verifies the aligner model
+├── scripts/eval-accuracy.ts         # npm run eval: transcribes eval/clips/* and scores them (WER, timing error)
+├── eval/README.md                   # How to add reference clips (clips and results are git-ignored)
+├── docs/accuracy-master-plan.md     # Phased plan for caption accuracy work (phase 1 done)
 ├── electron-builder.json            # Electron Builder config targeting the Windows NSIS installer
 ├── Start-Urdu-Caption-Studio.bat    # Windows 1-click desktop launcher
 ├── Build-Windows-Desktop-EXE.bat    # Windows 1-click .exe builder
@@ -65,6 +71,7 @@ npm run desktop:exe
     ├── types/studio.ts              # Core data contracts: CaptionsProject, Caption, Word, StyleConfig, OverlayConfig, JobRecord
     ├── utils/
     │   ├── urduSegmenter.ts         # RTL word-to-caption segmenter, silent gap emoji detector, SRT import/export, caption merge
+    │   ├── accuracyScore.ts         # Word error rate + timing error against a reference (used by npm run eval)
     │   ├── stylePacks.ts            # One-click styles (caption look + colours + position + effects + grade) and applyStylePack()
     │   ├── stylePreview.ts          # Draws a style preview onto a canvas (shares drawVideoEffects with the stage)
     │   └── samplePresets.ts         # Built-in reference clips/captions

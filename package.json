@@ -17,7 +17,8 @@
     "preview": "vite preview",
     "clean": "node -e \"['dist','dist-server','server.js'].forEach(d=>{try{fs.rmSync(d,{recursive:true,force:true})}catch{}})\"",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/__tests__/*.test.ts"
+    "test": "tsx --test src/__tests__/*.test.ts",
+    "eval": "tsx scripts/eval-accuracy.ts"
   },
   "dependencies": {
     "@google/genai": "^2.32.0",
