@@ -73,7 +73,7 @@ type SetupStatus = {
 
 const MODEL_META: Record<string, { name: string; tagline: string; Icon: typeof Zap }> = {
   tiny: { name: 'Tiny', tagline: 'Fastest — best for quick drafts', Icon: Zap },
-  small: { name: 'Small', tagline: 'Balanced speed and accuracy', Icon: Gauge },
+  small: { name: 'Small', tagline: 'Faster, lower accuracy', Icon: Gauge },
   medium: { name: 'Medium', tagline: 'Good accuracy — slow on CPU', Icon: Sparkles },
   'large-v3-turbo': { name: 'Large v3 Turbo', tagline: 'Best offline accuracy for Urdu & Punjabi', Icon: Sparkles },
 };
@@ -693,7 +693,7 @@ export const SystemSetupModal: React.FC<{
                           </div>
                           <div className="mt-2 flex flex-wrap items-center gap-1.5">
                             <span className="text-sm font-semibold text-white">{meta.name}</span>
-                            {option.id === 'small' && (
+                            {option.id === 'large-v3-turbo' && (
                               <span className="rounded bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300">
                                 Recommended
                               </span>

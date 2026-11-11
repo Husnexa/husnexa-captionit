@@ -72,12 +72,16 @@ supports_hotwords = "hotwords" in inspect.signature(model.transcribe).parameters
 
 def transcribe(use_vad: bool):
     extra = {}
+    if use_vad:
+        # Only treat pauses of 0.4 s or more as silence, so short gaps between words are kept.
+        extra["vad_parameters"] = {"min_silence_duration_ms": 400}
     if my_words and supports_hotwords:
         extra["hotwords"] = " ".join(my_words)
     segments, info = model.transcribe(
         samples,
         language=language,
         word_timestamps=True,
+        beam_size=5,
         vad_filter=use_vad,
         condition_on_previous_text=False,
         initial_prompt=script_prompt,

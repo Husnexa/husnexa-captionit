@@ -27,6 +27,7 @@ import {
 import { createInitialSampleJobs, REFERENCE_PUNJABI_WORDS } from './src/utils/samplePresets';
 import { geminiQuotaResetsAt, isGeminiDailyLimitError, quotaDateKey } from './src/utils/geminiQuota';
 import { myWordsTag, sanitizeMyWords } from './src/utils/myWords';
+import { wordsToPhrases } from './src/server/asr';
 import { leadingSilence, mergeChunkPhrases, parseSilenceLog, planChunks, Silence } from './src/utils/chunkPlan';
 
 const envPath = process.env.UCS_ENV_PATH || path.resolve(process.env.UCS_USER_DATA_DIR || process.cwd(), '.env');
@@ -120,9 +121,9 @@ const whisperHubCacheDir = path.resolve(
 );
 const WHISPER_MODELS: Record<string, { title: string; bytes: number }> = {
   tiny: { title: 'Tiny (fastest, lower accuracy)', bytes: 76 * 1024 * 1024 },
-  small: { title: 'Small (recommended)', bytes: 466 * 1024 * 1024 },
+  small: { title: 'Small (faster, lower accuracy)', bytes: 466 * 1024 * 1024 },
   medium: { title: 'Medium (good accuracy, slower)', bytes: 1.5 * 1024 * 1024 * 1024 },
-  'large-v3-turbo': { title: 'Large v3 Turbo (best offline accuracy)', bytes: Math.round(1.55 * 1024 * 1024 * 1024) },
+  'large-v3-turbo': { title: 'Large v3 Turbo (recommended, best for Urdu & Punjabi)', bytes: Math.round(1.55 * 1024 * 1024 * 1024) },
 };
 // faster-whisper downloads most models from Systran; a few aliases live in other repositories.
 const WHISPER_REPO_OVERRIDES: Record<string, string> = {
@@ -1725,7 +1726,10 @@ const localWhisperAsrProvider: AsrProvider = {
     }
     const hashTarget = opts.originalVideoPath || audioPath;
     const hash = hashTarget ? getFileSha256(hashTarget) : null;
-    const cacheKey = hash ? transcriptCacheKey(hash, { provider: 'local-whisper', language: opts.language, timing: 'whisper', extra: [modelName, myWordsTag(myWords())].filter(Boolean).join('-') }) : null;
+    // With the aligner installed, Whisper's words get the same exact timing as Gemini's.
+    const alignerReady = isAlignerReady();
+    const expectedTiming = alignerReady ? 'mms' : 'whisper';
+    const cacheKey = hash ? transcriptCacheKey(hash, { provider: 'local-whisper', language: opts.language, timing: expectedTiming, extra: [modelName, myWordsTag(myWords())].filter(Boolean).join('-') }) : null;
     if (cacheKey && !opts.force) {
       const cached = transcriptHashCache.get(cacheKey);
       if (cached?.length) return cached;
@@ -1733,7 +1737,7 @@ const localWhisperAsrProvider: AsrProvider = {
     const language = whisperLanguage(opts.language);
     const rawWords = await runWhisperWords(opts.timingAudioPath || audioPath, language, opts.onStatus, python);
     if (!rawWords?.length) throw new Error('Whisper could not recognize any words after checking with and without voice filtering. Confirm the selected language and try a clip with clearer vocals.');
-    const words: Word[] = rawWords.flatMap((word) => {
+    let words: Word[] = rawWords.flatMap((word) => {
       const text = normalizeUrduText(String(word.text || '').trim());
       const start = Number(word.s);
       const end = Number(word.e);
@@ -1745,7 +1749,40 @@ const localWhisperAsrProvider: AsrProvider = {
     if ((opts.language === 'ur' || opts.language === 'pa-Arab') && containsDevanagari(words.map((word) => word.text).join(' '))) {
       throw new Error('Whisper detected Hindi script for this clip. Choose Hindi or Auto in the language menu, or select Punjabi Shahmukhi if the speaker is using Punjabi.');
     }
-    if (cacheKey) transcriptHashCache.set(cacheKey, words);
+    let actualTiming: 'mms' | 'whisper' = 'whisper';
+    if (alignerReady) {
+      const groups = wordsToPhrases(words);
+      const mms = await runMmsAlign(
+        opts.timingAudioPath || audioPath,
+        groups.map((g) => ({ start: g.start, end: g.end, text: g.text })),
+        opts.language,
+        opts.durationSec,
+        opts.onStatus
+      );
+      if (mms) {
+        let placed = 0;
+        words = groups.flatMap((g, i) => {
+          const r = mms[i];
+          if (!r?.ok || r.words.length !== g.words.length) return g.words; // keep Whisper's own times
+          placed++;
+          return refineAlignedWords(
+            r.words.map((w, j) => ({
+              text: g.words[j].text,
+              start: Number(clampTime(w.start, opts.durationSec).toFixed(2)),
+              end: Number(clampTime(w.end, opts.durationSec).toFixed(2)),
+              confidence: 0.95,
+            })),
+            opts.durationSec
+          );
+        });
+        words.sort((a, b) => a.start - b.start);
+        if (placed > 0) actualTiming = 'mms';
+        console.log(`MMS timing (offline Whisper): placed ${placed} of ${groups.length} phrases`);
+      } else {
+        console.log('MMS timing (offline Whisper): failed, used Whisper times');
+      }
+    }
+    if (cacheKey && actualTiming === expectedTiming) transcriptHashCache.set(cacheKey, words);
     return words;
   },
 };
