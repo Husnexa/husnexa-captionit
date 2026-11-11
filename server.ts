@@ -26,6 +26,7 @@ import {
 } from './src/utils/urduSegmenter';
 import { createInitialSampleJobs, REFERENCE_PUNJABI_WORDS } from './src/utils/samplePresets';
 import { geminiQuotaResetsAt, isGeminiDailyLimitError, quotaDateKey } from './src/utils/geminiQuota';
+import { myWordsTag, sanitizeMyWords } from './src/utils/myWords';
 import { leadingSilence, mergeChunkPhrases, parseSilenceLog, planChunks, Silence } from './src/utils/chunkPlan';
 
 const envPath = process.env.UCS_ENV_PATH || path.resolve(process.env.UCS_USER_DATA_DIR || process.cwd(), '.env');
@@ -58,7 +59,7 @@ try {
   }
 } catch {}
 
-type AppSettings = { tourSeen: boolean; geminiApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string; clearOnExit?: boolean; geminiUsage?: { date: string; calls: number; limitHitModels?: string[] } };
+type AppSettings = { tourSeen: boolean; geminiApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string; clearOnExit?: boolean; customWords?: string[]; geminiUsage?: { date: string; calls: number; limitHitModels?: string[] } };
 const defaultAppSettings: AppSettings = { tourSeen: process.env.UCS_TOUR_DEFAULT_SEEN === '1' };
 let appSettings: AppSettings = { ...defaultAppSettings };
 try {
@@ -562,12 +563,18 @@ if (appSettings.geminiApiKeyEncrypted && secureStorageAvailable()) {
   }
 }
 
+/** The saved "My words" list (names and words the engines should spell this way). */
+function myWords(): string[] {
+  return sanitizeMyWords(appSettings.customWords);
+}
+
 function publicAppSettings() {
   return {
     tourSeen: appSettings.tourSeen,
     geminiApiKeyConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     canSecurelyStoreApiKey: secureStorageAvailable(),
     clearOnExit: appSettings.clearOnExit === true,
+    customWords: myWords(),
     geminiCallsToday: geminiCallsToday(),
     geminiUsage: geminiUsageSummary(),
   };
@@ -1089,13 +1096,15 @@ async function runWhisperWords(
   const dir = path.dirname(audioPath);
   const wavPath = audioPath.toLowerCase().endsWith('.wav') ? audioPath : path.join(dir, 'whisper-input.wav');
   const outPath = path.join(dir, 'whisper-words.json');
+  const wordsPath = path.join(dir, 'whisper-my-words.json');
   try {
     if (wavPath !== audioPath) {
       await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', ['-y', '-i', audioPath, '-vn', '-ac', '1', '-ar', '16000', wavPath]);
     }
+    fs.writeFileSync(wordsPath, JSON.stringify(myWords()), 'utf8');
     onStatus?.('Loading the local Whisper model. The first run can take a few minutes.', 58);
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(python.command, [...python.args, script, wavPath, outPath, selectedWhisperModel(), language], {
+      const child = spawn(python.command, [...python.args, script, wavPath, outPath, selectedWhisperModel(), language, wordsPath], {
         windowsHide: true,
         env: process.env,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -1140,7 +1149,7 @@ async function runWhisperWords(
     }
     return null;
   } finally {
-    for (const p of [outPath, wavPath !== audioPath ? wavPath : '']) {
+    for (const p of [outPath, wordsPath, wavPath !== audioPath ? wavPath : '']) {
       if (p) {
         try {
           fs.rmSync(p, { force: true });
@@ -1381,12 +1390,13 @@ const geminiFreeAsrProvider: AsrProvider = {
     const hashTarget = opts.originalVideoPath || audioOrVideoPath;
     const fileHash = hashTarget ? getFileSha256(hashTarget) : null;
     const alignerReady = isAlignerReady();
+    const customWords = myWords();
     // The MMS aligner replaces Whisper as the timing source whenever it is installed.
     const whisperModelReady = !alignerReady && process.env.ASR_WHISPER !== 'off' && (process.env.ASR_WHISPER === 'on' ||
       (fs.existsSync(bundledWhisperPython) && isWhisperModelCached()));
     const expectedTiming = alignerReady ? 'mms' : whisperModelReady ? 'whisper' : 'rough';
     const cacheKeyFor = (timing: 'mms' | 'whisper' | 'rough') =>
-      fileHash ? transcriptCacheKey(fileHash, { provider: 'gemini-free', language: opts.language, timing }) : null;
+      fileHash ? transcriptCacheKey(fileHash, { provider: 'gemini-free', language: opts.language, timing, extra: myWordsTag(customWords) }) : null;
     const cacheKey = cacheKeyFor(expectedTiming);
     if (!opts.force && cacheKey) {
       const cached = transcriptHashCache.get(cacheKey);
@@ -1428,7 +1438,7 @@ Rules:
 start_seconds|end_seconds|phrase text
 5. If nothing is spoken or sung in this clip, output nothing.
 Example:
-${rules.example}${hint ? `\nContext (may help with names; do not copy it into the captions): ${hint}` : ''}`;
+${rules.example}${customWords.length ? `\nThese names and words may be spoken; when you hear one, spell it exactly like this: ${customWords.join('، ')}` : ''}${hint ? `\nContext (may help with names; do not copy it into the captions): ${hint}` : ''}`;
 
       const transcribed = await generateWithFallback(candidateModels, (modelName) => ({
         model: modelName,
@@ -1715,7 +1725,7 @@ const localWhisperAsrProvider: AsrProvider = {
     }
     const hashTarget = opts.originalVideoPath || audioPath;
     const hash = hashTarget ? getFileSha256(hashTarget) : null;
-    const cacheKey = hash ? transcriptCacheKey(hash, { provider: 'local-whisper', language: opts.language, timing: 'whisper', extra: modelName }) : null;
+    const cacheKey = hash ? transcriptCacheKey(hash, { provider: 'local-whisper', language: opts.language, timing: 'whisper', extra: [modelName, myWordsTag(myWords())].filter(Boolean).join('-') }) : null;
     if (cacheKey && !opts.force) {
       const cached = transcriptHashCache.get(cacheKey);
       if (cached?.length) return cached;
@@ -1755,6 +1765,7 @@ app.get('/api/app-settings', (_req, res) => {
 app.put('/api/app-settings', (req, res) => {
   if (typeof req.body?.tourSeen === 'boolean') appSettings.tourSeen = req.body.tourSeen;
   if (typeof req.body?.clearOnExit === 'boolean') appSettings.clearOnExit = req.body.clearOnExit;
+  if (Array.isArray(req.body?.customWords)) appSettings.customWords = sanitizeMyWords(req.body.customWords);
   try {
     persistAppSettings();
     res.json(publicAppSettings());

@@ -15,7 +15,10 @@ import {
   FileText,
   Zap,
   ChevronUp,
+  BookMarked,
 } from 'lucide-react';
+import { MyWordsPanel } from './MyWordsPanel';
+import { addMyWord } from '../utils/myWords';
 import { Caption, Word } from '../types/studio';
 import {
   clampNonOverlappingCaptions,
@@ -94,6 +97,9 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
   const [showTypingHelper, setShowTypingHelper] = useState<boolean>(false);
   const [showMoreTools, setShowMoreTools] = useState<boolean>(false);
   const [showFindReplace, setShowFindReplace] = useState<boolean>(false);
+  const [showMyWords, setShowMyWords] = useState<boolean>(false);
+  /** Feedback for the word chip's "My words" button: the word last added, or a problem. */
+  const [myWordNote, setMyWordNote] = useState<string>('');
   const [followPlayhead, setFollowPlayhead] = useState<boolean>(true);
   const [onlyNeedsCheck, setOnlyNeedsCheck] = useState<boolean>(false);
   const needsCheckCount = captions.filter(captionNeedsCheck).length;
@@ -556,6 +562,20 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             Find &amp; Replace Word
           </button>
 
+          <button
+            type="button"
+            onClick={() => setShowMyWords((v) => !v)}
+            className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 ${
+              showMyWords
+                ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-white'
+            }`}
+            title="Names and words the transcription should always spell your way"
+          >
+            <BookMarked className="w-3.5 h-3.5" />
+            My words
+          </button>
+
           <div className="hidden sm:flex items-center gap-1 bg-[#0B0F17] border border-slate-800 rounded-lg px-2 py-0.5 text-[11px] text-slate-400">
             <Clock className="w-3 h-3 text-amber-400" />
             <span>Shift All:</span>
@@ -706,6 +726,8 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
           </div>
         </div>
       )}
+
+      {showMyWords && <MyWordsPanel />}
 
       {/* Collapsible Bar 2: Batch Find & Replace Word Across All Captions */}
       {showFindReplace && (
@@ -1100,6 +1122,20 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                                 title="Replace this word in ALL lines of the song"
                               >
                                 All Lines
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const word = editingWordChip.value.trim();
+                                  if (!word) return;
+                                  addMyWord(word)
+                                    .then((ok) => setMyWordNote(ok ? `Added ${word} to My words` : 'My words is full'))
+                                    .catch(() => setMyWordNote('Could not save My words'));
+                                }}
+                                className="px-1.5 py-0.5 text-[10px] font-medium bg-sky-500/15 text-sky-300 border border-sky-500/40 rounded"
+                                title={myWordNote || 'Add this spelling to My words, so the next transcription spells it this way'}
+                              >
+                                {myWordNote.startsWith('Added') && myWordNote.includes(editingWordChip.value.trim()) ? 'In My words ✓' : '+ My words'}
                               </button>
                               <button
                                 type="button"

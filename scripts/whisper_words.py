@@ -1,7 +1,10 @@
 """Transcribe speech locally and return each recognized word with its timing.
 
-Usage: python whisper_words.py <audio.wav (16 kHz mono)> <out.json> [model] [language]
+Usage: python whisper_words.py <audio.wav (16 kHz mono)> <out.json> [model] [language] [my_words.json]
+
+my_words.json: optional JSON list of names and words the person wants spelled exactly this way.
 """
+import inspect
 import json
 import os
 import sys
@@ -35,6 +38,16 @@ script_prompt = (
     else "Transcribe speech in its natural language and script."
 )
 
+my_words = []
+if len(sys.argv) > 5 and os.path.exists(sys.argv[5]):
+    try:
+        with open(sys.argv[5], encoding="utf-8") as f:
+            my_words = [str(w).strip() for w in json.load(f) if str(w).strip()]
+    except Exception:
+        my_words = []
+if my_words:
+    script_prompt += " Names and words that may be spoken: " + "، ".join(my_words) + "."
+
 # Decode the WAV ourselves so we do not depend on the optional "av" decoder
 with wave.open(audio_path) as w:
     samples = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
@@ -53,7 +66,14 @@ def load_model(name: str):
 
 print(f"Loading Whisper {model_name} model", flush=True)
 model = load_model(model_name)
+# Older faster-whisper versions have no "hotwords" option; only pass it when it exists.
+supports_hotwords = "hotwords" in inspect.signature(model.transcribe).parameters
+
+
 def transcribe(use_vad: bool):
+    extra = {}
+    if my_words and supports_hotwords:
+        extra["hotwords"] = " ".join(my_words)
     segments, info = model.transcribe(
         samples,
         language=language,
@@ -61,6 +81,7 @@ def transcribe(use_vad: bool):
         vad_filter=use_vad,
         condition_on_previous_text=False,
         initial_prompt=script_prompt,
+        **extra,
     )
     words = []
     last_reported_progress = 0
