@@ -50,6 +50,7 @@ const TOUR_KEY = 'ucs.tour.v1';
 const HISTORY_LIMIT = 60;
 
 const WHISPER_NOTE_KEY = 'ucs.whisperNote.closed';
+const LITE_NOTE_KEY = 'ucs.liteModelNote.closed';
 const STAGE_PCT_KEY = 'ucs.layout.stagePct';
 const STAGE_PCT_DEFAULT = 41.7; // the old 5-of-12 columns
 const STAGE_PCT_MIN = 28;
@@ -1162,6 +1163,38 @@ export default function App() {
                         setWhisperNoteClosed((prev) => ({ ...prev, [activeJob.id]: true }));
                       }}
                       className="shrink-0 rounded-md px-2 py-0.5 text-sky-200 hover:bg-sky-500/15"
+                    >
+                      Got it
+                    </button>
+                  </div>
+                )}
+
+              {/* Gemini falls back to a lighter model when the main one is busy or used up: say so. */}
+              {activeTab === 'captions' &&
+                activeJob.asrProvider === 'gemini-free' &&
+                /lite/i.test(activeJob.asrModel || '') &&
+                activeJob.project.captions.length > 0 &&
+                !isTranscribing &&
+                !whisperNoteClosed[`lite:${activeJob.id}:${activeJob.asrModel}`] &&
+                readFlag(`${LITE_NOTE_KEY}.${activeJob.id}.${activeJob.asrModel}`) !== '1' && (
+                  <div
+                    role="note"
+                    className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 sm:px-4 py-2 border-b border-slate-800 bg-amber-500/[0.07] text-xs text-amber-100"
+                  >
+                    <span className="flex min-w-0 flex-1 items-start gap-1.5">
+                      <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      <span>
+                        Some of this clip was transcribed by a lighter Gemini model because the main one was busy.
+                        Check the words, or transcribe again later.
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        writeFlag(`${LITE_NOTE_KEY}.${activeJob.id}.${activeJob.asrModel}`, '1');
+                        setWhisperNoteClosed((prev) => ({ ...prev, [`lite:${activeJob.id}:${activeJob.asrModel}`]: true }));
+                      }}
+                      className="shrink-0 rounded-md px-2 py-0.5 text-amber-200 hover:bg-amber-500/15"
                     >
                       Got it
                     </button>

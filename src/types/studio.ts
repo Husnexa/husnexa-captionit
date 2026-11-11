@@ -162,6 +162,10 @@ export interface JobRecord {
   progress: number;
   statusMessage: string;
   asrProvider: AsrProviderId;
+  /** Model(s) that wrote the current captions, e.g. "gemini-3.5-flash" or "whisper-small". */
+  asrModel?: string;
+  /** Language chosen when the current captions were transcribed. */
+  asrLanguage?: string;
   windowsShortPath: string;
   sampleType?: 'reference-punjabi' | 'clean-ghazal' | 'noisy-street';
   project: CaptionsProject;

@@ -1306,7 +1306,9 @@ function transcriptionConfig(modelName: string): { temperature?: number } {
  */
 async function generateWithFallback(
   models: string[],
-  buildParams: (modelName: string) => any
+  buildParams: (modelName: string) => any,
+  /** Told which model gave the answer (models fall back when one is busy or used up). */
+  onModel?: (modelName: string) => void
 ): Promise<string> {
   const ai = getGenAIClient();
   let lastError: any = null;
@@ -1323,6 +1325,7 @@ async function generateWithFallback(
         noteGeminiCall();
         const resp = await ai.models.generateContent(params);
         if (resp.text && resp.text.trim().length > 0) {
+          onModel?.(modelName);
           return resp.text.trim();
         }
       } catch (err: any) {
@@ -1379,6 +1382,8 @@ interface AsrProvider {
       force?: boolean;
       onProgress?: (doneParts: number, totalParts: number) => void;
       onStatus?: (message: string, progress: number) => void;
+      /** Providers add the names of the models that wrote the words here. */
+      modelsUsed?: string[];
       /** Providers add human-readable problems here (e.g. parts of the clip that failed). */
       warnings?: string[];
     }
@@ -1446,7 +1451,7 @@ ${rules.example}${customWords.length ? `\nThese names and words may be spoken; w
         model: modelName,
         contents: { parts: [mediaPart, { text: compactPrompt }] },
         config: transcriptionConfig(modelName),
-      }));
+      }), (m) => opts.modelsUsed?.push(m));
 
       if (!rules.urduScript || !containsDevanagari(transcribed)) return transcribed;
 
@@ -2741,8 +2746,10 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
 
     const provider = getAsrProvider(providerId);
     const warnings: string[] = [];
+    const modelsUsed: string[] = [];
     const words = await provider.transcribe(mediaForAsr, {
       warnings,
+      modelsUsed,
       language,
       durationSec: job.project.video.duration,
       promptHint: promptHint || job.title,
@@ -2799,6 +2806,11 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     job.project.captions = captions;
     job.project.emojiSegments = emojiSegments;
     job.status = 'completed';
+    // Which model wrote these captions (a cached result keeps the names from the run that made it).
+    if (providerId === 'local-whisper') job.asrModel = `whisper-${selectedWhisperModel()}`;
+    else if (modelsUsed.length > 0) job.asrModel = [...new Set(modelsUsed)].join(', ');
+    else if (previousProvider !== providerId) job.asrModel = undefined;
+    job.asrLanguage = language;
     job.progress = 100;
     job.statusMessage = `Created ${captions.length} Urdu captions (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`;
     job.updatedAt = new Date().toISOString();
