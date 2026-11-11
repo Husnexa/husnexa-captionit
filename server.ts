@@ -359,7 +359,8 @@ function alignerEnv(): NodeJS.ProcessEnv {
   };
 }
 
-type MmsPhraseResult = { ok: boolean; score: number; words: { text: string; start: number; end: number }[] };
+/** One phrase from scripts/mms_align.py. "anchored": not trusted, but placed between its trusted neighbours. */
+type MmsPhraseResult = { ok: boolean; anchored?: boolean; score: number; words: { text: string; start: number; end: number }[] };
 
 /**
  * Runs scripts/mms_align.py: finds when every word of the given phrases is spoken.
@@ -1636,6 +1637,7 @@ ${transcribed}`;
     let aligned: Word[];
     let whisperUsable = false;
     let mmsPlaced = 0;
+    let mmsAnchored = 0;
     if (fallbackWords) {
       aligned = fallbackWords.map(shiftWord);
     } else {
@@ -1673,6 +1675,21 @@ ${transcribed}`;
               opts.durationSec
             )
           );
+        } else if (mms?.anchored && mms.words.length > 0) {
+          // Placed inside the gap between trusted phrases: much closer than an even spread, but
+          // still flagged rough timing so the person checks it.
+          mmsAnchored++;
+          aligned.push(
+            ...refineAlignedWords(
+              mms.words.map((w) => ({
+                text: w.text,
+                start: Number(clampTime(w.start, opts.durationSec).toFixed(2)),
+                end: Number(clampTime(w.end, opts.durationSec).toFixed(2)),
+                confidence: 0.6,
+              })),
+              opts.durationSec
+            )
+          );
         } else if (result?.matched[i]) {
           matchedCount++;
           for (const w of result.words[i]) {
@@ -1690,7 +1707,7 @@ ${transcribed}`;
       aligned.sort((a, b) => a.start - b.start);
       console.log(
         alignerReady
-          ? `MMS timing: ${mmsResults ? `placed ${mmsPlaced} of ${phrases.length} phrases` : 'failed, used Gemini times'}`
+          ? `MMS timing: ${mmsResults ? `placed ${mmsPlaced} of ${phrases.length} phrases, anchored ${mmsAnchored}` : 'failed, used Gemini times'}`
           : `Whisper timing: ${whisperUsable ? `placed ${matchedCount} of ${phrases.length} phrases` : 'not available, used Gemini times'}`
       );
     }

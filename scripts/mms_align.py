@@ -137,6 +137,34 @@ def compute_emissions(samples: np.ndarray, model, device: str):
     return out
 
 
+def word_spans(sub, labels, owners, blank):
+    """Aligns `labels` (letters, each owned by a (phrase, word) pair) inside `sub`, with free audio
+    allowed before and after. Returns {owner: [first_frame, last_frame, [letter probs]]} in frames
+    relative to `sub`, or None when the text does not fit."""
+    path = ctc_viterbi(sub, [-1] + labels + [-1], blank)
+    if path is None:
+        return None
+    first_frame, last_frame, best_prob = {}, {}, {}
+    for t, s in enumerate(path):
+        if s % 2 == 0:
+            continue  # blank state
+        k = (s - 1) // 2 - 1  # undo the leading wildcard
+        if k < 0 or k >= len(labels):
+            continue
+        first_frame.setdefault(k, t)
+        last_frame[k] = t
+        best_prob[k] = max(best_prob.get(k, 0.0), float(np.exp(sub[t, labels[k]])))
+    spans = {}
+    for k, owner in enumerate(owners):
+        if k not in first_frame:
+            continue
+        span = spans.setdefault(owner, [first_frame[k], last_frame[k], []])
+        span[0] = min(span[0], first_frame[k])
+        span[1] = max(span[1], last_frame[k])
+        span[2].append(best_prob[k])
+    return spans
+
+
 def align_pass(phrases, tokens_of, logp, blank, window_sec, pad_sec, jitter_seed):
     """One alignment of every phrase, grouped into windows of `window_sec` with `pad_sec` of padding.
 
@@ -178,27 +206,9 @@ def align_pass(phrases, tokens_of, logp, blank, window_sec, pad_sec, jitter_seed
                 for tok in toks:
                     labels.append(tok)
                     owners.append((i, wj))
-        path = ctc_viterbi(sub, [-1] + labels + [-1], blank)
-        if path is None:
+        spans = word_spans(sub, labels, owners, blank)
+        if spans is None:
             continue
-        first_frame, last_frame, best_prob = {}, {}, {}
-        for t, s in enumerate(path):
-            if s % 2 == 0:
-                continue  # blank state
-            k = (s - 1) // 2 - 1  # undo the leading wildcard
-            if k < 0 or k >= len(labels):
-                continue
-            first_frame.setdefault(k, t)
-            last_frame[k] = t
-            best_prob[k] = max(best_prob.get(k, 0.0), float(np.exp(sub[t, labels[k]])))
-        spans = {}
-        for k, owner in enumerate(owners):
-            if k not in first_frame:
-                continue
-            span = spans.setdefault(owner, [first_frame[k], last_frame[k], []])
-            span[0] = min(span[0], first_frame[k])
-            span[1] = max(span[1], last_frame[k])
-            span[2].append(best_prob[k])
         for i in win["items"]:
             words = []
             for wj in range(len(tokens_of[i]["words"])):
@@ -280,6 +290,66 @@ def enforce_order(results, phrases):
         results[worse]["ok"] = False
 
 
+ANCHOR_MARGIN_SEC = 0.2  # audio allowed beyond the neighbouring trusted phrases
+MIN_SEC_PER_LETTER = 0.06  # a gap shorter than this per letter cannot hold the text
+
+
+def anchor_rejected(results, texts_of, tokens_of, logp, blank):
+    """Second chance for phrases the passes could not agree on.
+
+    Phrases are spoken in order, so a run of rejected phrases must sit between the trusted phrase
+    before it and the trusted phrase after it. Align the run once inside that gap, without using
+    Gemini's rough times at all. Results are marked "anchored" (still not "ok"): the caller shows
+    them as rough timing, but they are far closer than words spread evenly over a guess.
+    """
+    n = len(results)
+    total_sec = logp.shape[0] * STRIDE_SEC
+    anchored = 0
+    i = 0
+    while i < n:
+        if results[i]["ok"]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and not results[j + 1]["ok"]:
+            j += 1
+        run = [k for k in range(i, j + 1) if tokens_of[k]["flat"]]
+        prev_end = next((results[k]["words"][-1]["end"] for k in range(i - 1, -1, -1) if results[k]["ok"] and results[k]["words"]), 0.0)
+        next_start = next((results[k]["words"][0]["start"] for k in range(j + 1, n) if results[k]["ok"] and results[k]["words"]), total_sec)
+        w_start = max(0.0, prev_end - ANCHOR_MARGIN_SEC)
+        w_end = min(total_sec, next_start + ANCHOR_MARGIN_SEC)
+        letters = sum(len(tokens_of[k]["flat"]) for k in run)
+        i = j + 1
+        if not run or w_end - w_start > MAX_WINDOW_SEC or w_end - w_start < letters * MIN_SEC_PER_LETTER:
+            continue
+        f0 = int(w_start / STRIDE_SEC)
+        f1 = min(logp.shape[0], int(w_end / STRIDE_SEC) + 1)
+        labels, owners = [], []
+        for k in run:
+            for wj, toks in enumerate(tokens_of[k]["words"]):
+                for tok in toks:
+                    labels.append(tok)
+                    owners.append((k, wj))
+        spans = word_spans(logp[f0:f1], labels, owners, blank)
+        if spans is None:
+            continue
+        for k in run:
+            got = [spans.get((k, wj)) for wj in range(len(tokens_of[k]["words"]))]
+            if any(g is None for g in got):
+                continue  # a word with no letters the model knows (digits, symbols): leave it
+            score = float(np.mean([p for g in got for p in g[2]]))
+            if score < MIN_SCORE:
+                continue
+            results[k]["words"] = [
+                {"text": texts_of[k][wj], "start": round((f0 + g[0]) * STRIDE_SEC, 3), "end": round((f0 + g[1] + 1) * STRIDE_SEC, 3)}
+                for wj, g in enumerate(got)
+            ]
+            results[k]["score"] = round(score, 3)
+            results[k]["anchored"] = True
+            anchored += 1
+    return anchored
+
+
 def main() -> None:
     if len(sys.argv) < 4:
         raise SystemExit(__doc__)
@@ -330,9 +400,10 @@ def main() -> None:
 
     results = [combine(per_phrase[i], texts_of[i]) if texts_of[i] else {"ok": False, "score": 0.0, "agree": 0.0, "words": []} for i in range(len(phrases))]
     enforce_order(results, phrases)
+    anchored = anchor_rejected(results, texts_of, tokens_of, logp, blank)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False)
-    log(f"Aligned {sum(1 for r in results if r['ok'])} of {len(results)} phrases")
+    log(f"Aligned {sum(1 for r in results if r['ok'])} of {len(results)} phrases, anchored {anchored}")
 
 
 if __name__ == "__main__":
