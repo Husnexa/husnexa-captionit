@@ -107,6 +107,20 @@ describe('timingError', () => {
   });
 });
 
+describe('scoreTranscript mistakes', () => {
+  it('lists wrong, missing and extra words', () => {
+    const kinds = (hyp: string) =>
+      scoreTranscript(words('ایک دو تین'), words(hyp)).mistakes.map((m) => [m.kind, m.reference ?? '', m.heard ?? '']);
+    assert.deepEqual(kinds('ایک دس تین'), [['wrong', 'دو', 'دس']]);
+    assert.deepEqual(kinds('ایک تین'), [['missing', 'دو', '']]);
+    assert.deepEqual(kinds('ایک دو تین چار'), [['extra', '', 'چار']]);
+  });
+
+  it('no mistakes for the same text', () => {
+    assert.deepEqual(scoreTranscript(words('ایک دو'), words('ایک دو')).mistakes, []);
+  });
+});
+
 describe('scoreTranscript', () => {
   it('reports the share of rough-timing words', () => {
     const hyp = words('ایک دو تین چار').map((w, i) => ({ ...w, confidence: i < 1 ? 0.5 : 0.95 }));

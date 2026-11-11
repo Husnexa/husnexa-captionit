@@ -11,11 +11,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { scoreTranscript, TranscriptScore } from '../src/utils/accuracyScore.ts';
 import { Word } from '../src/types/studio.ts';
 
 const execFileAsync = promisify(execFile);
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLIPS_DIR = path.join(ROOT, 'eval', 'clips');
 const RESULTS_DIR = path.join(ROOT, 'eval', 'results');
 const MEDIA_EXT = new Set(['.mp4', '.mov', '.mkv', '.webm', '.mp3', '.wav', '.m4a']);
@@ -167,6 +168,10 @@ interface ClipResult {
   referenceWords?: number;
   score?: TranscriptScore;
   statusMessage?: string;
+  /** Model(s) that wrote the transcript. */
+  model?: string;
+  /** The transcript, one line per caption, to read the mistakes in context. */
+  captions?: { start: number; end: number; text: string }[];
   error?: string;
 }
 
@@ -194,6 +199,8 @@ async function runClip(clip: Clip, opts: Options): Promise<ClipResult> {
       referenceWords: reference.length,
       score: scoreTranscript(reference, hypothesis),
       statusMessage: job?.statusMessage,
+      model: job?.asrModel,
+      captions: (job?.project?.captions || []).map((c: any) => ({ start: c.start, end: c.end, text: c.text })),
     };
   } catch (err: any) {
     process.stdout.write('\r'.padEnd(102) + '\r');

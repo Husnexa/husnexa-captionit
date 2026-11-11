@@ -116,7 +116,15 @@ export function mergeChunkPhrases(parts: { span: ChunkSpan; phrases: TimedPhrase
     if (!last || next.length === 0) continue;
     const tail = last.text.split(/\s+/).filter(Boolean);
     const head = next[0].text.split(/\s+/).filter(Boolean);
-    const same = (a: string, b: string) => normalizeForScoring(a) === normalizeForScoring(b);
+    // A word at the cut is often heard cut short by one part ("لا" for "لال"), so a word that is
+    // the start of the other one counts as the same word.
+    const same = (a: string, b: string) => {
+      const x = normalizeForScoring(a);
+      const y = normalizeForScoring(b);
+      if (x === y) return true;
+      const [short, long] = x.length < y.length ? [x, y] : [y, x];
+      return short.length >= 2 && long.startsWith(short);
+    };
     let repeat = 0;
     for (let k = Math.min(MAX_REPEAT_WORDS, tail.length, head.length); k > 0; k--) {
       const tailRun = tail.slice(tail.length - k);
@@ -126,6 +134,13 @@ export function mergeChunkPhrases(parts: { span: ChunkSpan; phrases: TimedPhrase
       }
     }
     if (repeat === 0) continue;
+    // Keep the fuller spelling of each repeated word on the first part's line.
+    const fixedTail = tail.map((word, j) => {
+      const h = head[j - (tail.length - repeat)];
+      return h !== undefined && normalizeForScoring(h).length > normalizeForScoring(word).length ? h : word;
+    });
+    const lastIdx = kept[i]!.length - 1;
+    kept[i]![lastIdx] = { ...last, text: fixedTail.join(' ') };
     const rest = head.slice(repeat);
     if (rest.length === 0) {
       next.shift();

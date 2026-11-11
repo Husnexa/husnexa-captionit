@@ -95,6 +95,22 @@ describe('mergeChunkPhrases', () => {
     assert.deepEqual(merged.map((p) => p.text), ['دل دی گل', 'سن لے']);
   });
 
+  it('a word cut short at the cut counts as a repeat, and the full word is kept', () => {
+    const merged = mergeChunkPhrases([
+      { span: unclean, phrases: [{ start: 28, end: 29.9, text: 'تیرے موں چوں کڑدے لا' }] },
+      { span: second, phrases: [{ start: 30, end: 33, text: 'لال چلڑے چلڑے' }] },
+    ]);
+    assert.deepEqual(merged.map((p) => p.text), ['تیرے موں چوں کڑدے لال', 'چلڑے چلڑے']);
+  });
+
+  it('a one-letter fragment is not treated as a repeat', () => {
+    const merged = mergeChunkPhrases([
+      { span: unclean, phrases: [{ start: 28, end: 29.9, text: 'دل و' }] },
+      { span: second, phrases: [{ start: 30, end: 33, text: 'وچ رہ' }] },
+    ]);
+    assert.deepEqual(merged.map((p) => p.text), ['دل و', 'وچ رہ']);
+  });
+
   it('leaves clean cuts alone', () => {
     const merged = mergeChunkPhrases([
       { span: { ...unclean, cleanCut: true, extractEnd: 30 }, phrases: [{ start: 27, end: 29, text: 'دل دی گل' }] },

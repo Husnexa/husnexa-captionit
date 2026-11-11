@@ -55,3 +55,9 @@ are ignored, so only real word differences count.
   `--only` while developing.
 - The script sends `force: true`, so every run transcribes again instead of using a saved
   transcript.
+- Gemini 3 models give somewhat different words on every run (they run at their default
+  temperature). On one test clip the same setup scored 23 % and then 45 %. Run each setup two or
+  three times and compare averages, not single runs. Timing numbers were steady (0.01–0.03 s).
+- The results file also lists every mistake with its time (`score.mistakes`), the model that
+  answered (`model`) and the captions it wrote (`captions`), so you can see whether the app or the
+  reference is wrong.

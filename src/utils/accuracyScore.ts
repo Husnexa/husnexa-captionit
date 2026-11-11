@@ -157,6 +157,22 @@ export interface TranscriptScore extends Omit<WerResult, 'pairs'> {
   hypothesisWords: number;
   /** Share of hypothesis words whose timing confidence is below 0.7 ("rough timing"). */
   roughShare: number;
+  /** Every wrong, missing and extra word, in order, with the time it was heard. */
+  mistakes: { kind: 'wrong' | 'missing' | 'extra'; at: number; reference?: string; heard?: string }[];
+}
+
+function listMistakes(ref: TimedToken[], hyp: TimedToken[], pairs: AlignedPair[]): TranscriptScore['mistakes'] {
+  const out: TranscriptScore['mistakes'] = [];
+  let r = 0;
+  let h = 0;
+  for (const p of [...pairs, { ref: ref.length, hyp: hyp.length, same: true }]) {
+    for (; r < p.ref; r++) out.push({ kind: 'missing', at: ref[r].start, reference: ref[r].token });
+    for (; h < p.hyp; h++) out.push({ kind: 'extra', at: hyp[h].start, heard: hyp[h].token });
+    if (p.ref < ref.length && !p.same) out.push({ kind: 'wrong', at: hyp[p.hyp].start, reference: ref[p.ref].token, heard: hyp[p.hyp].token });
+    r = p.ref + 1;
+    h = p.hyp + 1;
+  }
+  return out;
 }
 
 /** Everything the eval script reports for one clip. */
@@ -171,6 +187,7 @@ export function scoreTranscript(reference: Word[], hypothesis: Word[]): Transcri
     timing: timingError(ref, hyp, pairs),
     hypothesisWords: hypothesis.length,
     roughShare: hypothesis.length ? round3(rough / hypothesis.length) : 0,
+    mistakes: listMistakes(ref, hyp, pairs),
   };
 }
 
