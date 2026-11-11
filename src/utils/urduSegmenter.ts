@@ -151,6 +151,23 @@ export function localRomanToUrdu(input: string): string {
     .join(' ');
 }
 
+/**
+ * Short words that belong to the word before them (postpositions, helping verbs, Punjabi
+ * particles). A caption line should not start with one of them when the break is only because the
+ * line got long.
+ */
+export const TRAILING_PARTICLES = new Set([
+  'کا', 'کی', 'کے', 'کو', 'سے', 'نے', 'میں', 'پر', 'تک', 'ہے', 'ہیں', 'تھا', 'تھی', 'تھے', 'ہوں',
+  'گا', 'گی', 'گے', 'دا', 'دی', 'دے', 'نوں', 'توں', 'وچ',
+]);
+
+function isTrailingParticle(text: string): boolean {
+  return TRAILING_PARTICLES.has(text.replace(/[۔،؟!.,?]+$/u, ''));
+}
+
+/** Extra characters a line may take to keep a trailing particle with the word before it. */
+const PARTICLE_EXTRA_CHARS = 6;
+
 export interface SegmentationOptions {
   mode?: 'classic' | 'punchy';
   maxWords?: number;
@@ -165,8 +182,10 @@ export interface SegmentationOptions {
  *   - 'classic' mode (default): max ~7 words OR ~28 characters OR a pause > 0.35 s
  *   - 'punchy' mode (Shorts/Reels): max ~3 words OR ~16 characters OR a pause > 0.25 s
  * - Never split in the middle of a word; keep punctuation (Urdu full stop ۔, ،, ؟)
+ * - Do not start a line with a trailing particle (کا، کی، ہے، دا، نوں…) when the break is only
+ *   because the line got long: it stays on the line before (one extra word, up to 6 characters).
  * - Each caption start = first word start (minus 0.05 s lead), end = last word end (+0.1 s hold),
- *   clamped so captions do not overlap.
+ *   clamped so captions do not overlap; a line is never cut short while its words are heard.
  */
 export function segmentWordsToCaptions(
   rawWords: Word[],
@@ -203,14 +222,21 @@ export function segmentWordsToCaptions(
       const prospectiveChars = currentCharCount + 1 + word.text.length;
       const prospectiveDuration = word.end - currentGroup[0].start;
       const endsWithTerminalPunct = /[۔؟!]$/.test(prevWord.text);
+      const naturalBreak = pause > pauseThreshold || endsWithTerminalPunct;
+      const tooLong =
+        prospectiveWords > maxWords || prospectiveChars > maxChars || prospectiveDuration > maxDuration;
 
-      if (
-        pause > pauseThreshold ||
-        prospectiveWords > maxWords ||
-        prospectiveChars > maxChars ||
-        prospectiveDuration > maxDuration ||
-        endsWithTerminalPunct
-      ) {
+      if (!naturalBreak && tooLong && isTrailingParticle(word.text) &&
+        prospectiveWords <= maxWords + 1 && prospectiveChars <= maxChars + PARTICLE_EXTRA_CHARS) {
+        // Keep the particle with the word it belongs to, then end the line.
+        currentGroup.push(word);
+        groups.push(currentGroup);
+        currentGroup = [];
+        currentCharCount = 0;
+        continue;
+      }
+
+      if (naturalBreak || tooLong) {
         groups.push(currentGroup);
         currentGroup = [word];
         currentCharCount = word.text.length;
@@ -231,12 +257,10 @@ export function segmentWordsToCaptions(
     const rawStart = Math.max(0, group[0].start - 0.05);
     let rawEnd = Math.min(videoDuration, group[group.length - 1].end + 0.1);
 
-    // Clamp max and min durations
-    const capMaxDur = isPunchy ? 2.0 : 3.5;
+    // A line stays on screen while its words are heard (a long sung word can make it long), but
+    // never flashes by too fast to read.
     const capMinDur = isPunchy ? 0.3 : 0.5;
-    if (rawEnd - rawStart > capMaxDur) {
-      rawEnd = rawStart + capMaxDur;
-    } else if (rawEnd - rawStart < capMinDur) {
+    if (rawEnd - rawStart < capMinDur) {
       rawEnd = Math.min(videoDuration, rawStart + capMinDur);
     }
 

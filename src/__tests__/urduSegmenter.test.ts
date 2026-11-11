@@ -153,3 +153,34 @@ describe('mergeCaptionWithNext', () => {
     assert.deepEqual(out.map((c) => c.id), ['c1', 'c2']);
   });
 });
+
+describe('segmentWordsToCaptions line breaks', () => {
+  const timed = (texts: string[], step = 0.3): Word[] =>
+    texts.map((text, i) => ({ text, start: i * step, end: i * step + 0.25, confidence: 0.95 }));
+
+  it('keeps a trailing particle on the line before (punchy)', () => {
+    // punchy: 3 words per line, so "کا" would start line 2 without the rule
+    const caps = segmentWordsToCaptions(timed(['میرے', 'دوست', 'احمد', 'کا', 'گھر', 'یہاں']), 10, { mode: 'punchy' });
+    assert.deepEqual(caps.map((c) => c.text), ['میرے دوست احمد کا', 'گھر یہاں']);
+  });
+
+  it('keeps a trailing particle on the line before (classic)', () => {
+    const words = ['ایک', 'دو', 'تین', 'چار', 'پانچ', 'چھے', 'سات', 'ہے', 'آٹھ'];
+    const caps = segmentWordsToCaptions(timed(words, 0.25), 10);
+    assert.equal(caps[0].text.split(' ').pop(), 'ہے');
+    assert.equal(caps[1].text.split(' ')[0], 'آٹھ');
+  });
+
+  it('a particle after a pause still starts a new line', () => {
+    const words = timed(['میرے', 'دوست', 'احمد']);
+    words.push({ text: 'کا', start: 2, end: 2.3, confidence: 0.95 });
+    const caps = segmentWordsToCaptions(words, 10, { mode: 'punchy' });
+    assert.deepEqual(caps.map((c) => c.text), ['میرے دوست احمد', 'کا']);
+  });
+
+  it('does not cut a long sung word short', () => {
+    const caps = segmentWordsToCaptions([{ text: 'دل', start: 1, end: 6, confidence: 0.95 }], 10);
+    assert.equal(caps.length, 1);
+    assert.ok(caps[0].end >= 6, `ends at ${caps[0].end}`);
+  });
+});
