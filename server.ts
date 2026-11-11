@@ -27,7 +27,16 @@ import {
 import { createInitialSampleJobs, REFERENCE_PUNJABI_WORDS } from './src/utils/samplePresets';
 import { geminiQuotaResetsAt, isGeminiDailyLimitError, quotaDateKey } from './src/utils/geminiQuota';
 import { myWordsTag, sanitizeMyWords } from './src/utils/myWords';
-import { wordsToPhrases } from './src/server/asr';
+import {
+  clampTime,
+  parsePipePhrases,
+  RawPhrase,
+  refineAlignedWords,
+  spreadPhraseWords,
+  transcriptCacheKey,
+  upgradeLegacyConfidence,
+  wordsToPhrases,
+} from './src/server/asr';
 import { leadingSilence, mergeChunkPhrases, parseSilenceLog, planChunks, Silence } from './src/utils/chunkPlan';
 
 const envPath = process.env.UCS_ENV_PATH || path.resolve(process.env.UCS_USER_DATA_DIR || process.cwd(), '.env');
@@ -434,24 +443,6 @@ async function runMmsAlign(
   }
 }
 
-/** Tidies aligner output: letter-level peaks are short, so stretch words to the next one and remove overlaps. */
-function refineAlignedWords(words: Word[], durationSec: number): Word[] {
-  const out = words.map((w) => ({ ...w }));
-  for (let i = 0; i < out.length; i++) {
-    const next = out[i + 1];
-    let start = Math.max(0, out[i].start - 0.04); // a letter's peak sits slightly after the word begins
-    if (i > 0) start = Math.max(start, out[i - 1].end);
-    let end = Math.max(out[i].end + 0.06, start + 0.12);
-    if (next) {
-      const gap = next.start - end;
-      end = gap <= 0.35 ? next.start : Math.min(end + 0.12, next.start);
-    }
-    out[i].start = Number(clampTime(start, durationSec).toFixed(2));
-    out[i].end = Number(clampTime(Math.max(end, start + 0.1), durationSec).toFixed(2));
-  }
-  return out;
-}
-
 function killProcessTree(child: ReturnType<typeof spawn> | null | undefined): void {
   if (!child || child.killed) return;
   try {
@@ -748,18 +739,6 @@ function getFileSha256(filePath: string): string | null {
 const jobsMap = new Map<string, JobRecord>();
 const transcriptHashCache = new Map<string, Word[]>();
 
-/**
- * Key for a transcript in transcriptHashCache: the same clip transcribed by another engine, in
- * another language, or with another timing source is a different result. The bare file hash is
- * only used at startup to fill in duplicate uploads that have no captions.
- */
-function transcriptCacheKey(
-  hash: string,
-  parts: { provider: AsrProviderId; language: string; timing: 'mms' | 'whisper' | 'rough'; extra?: string }
-): string {
-  return `${hash}:${parts.provider}:${parts.language}:${parts.timing}:v3${parts.extra ? `:${parts.extra}` : ''}`;
-}
-
 /** Forgets every saved transcript of one file. */
 function forgetTranscripts(hash: string): void {
   for (const key of [...transcriptHashCache.keys()]) {
@@ -768,31 +747,6 @@ function forgetTranscripts(hash: string): void {
 }
 
 const sseClients = new Map<string, Set<express.Response>>();
-
-/**
- * Projects saved before word confidence meant "how sure the timing is" used 0.88 for Gemini's rough
- * guesses and 0.6-0.99 for aligner-measured words. Map them to the current values (0.5 rough,
- * 0.95 measured) so the "rough timing" flags are right. New code never writes 0.88 or 0.6-0.7,
- * so running this again changes nothing. Returns true when anything changed.
- */
-function upgradeLegacyConfidence(project: CaptionsProject): boolean {
-  let changed = false;
-  const fix = (words?: Word[]) => {
-    for (const w of words || []) {
-      const c = w.confidence;
-      if (c === 0.88) {
-        w.confidence = 0.5;
-        changed = true;
-      } else if (typeof c === 'number' && c >= 0.6 && c < 0.7) {
-        w.confidence = 0.95;
-        changed = true;
-      }
-    }
-  };
-  fix(project.words);
-  for (const caption of project.captions || []) fix(caption.words);
-  return changed;
-}
 
 function sanitizeJobOutputs(job: JobRecord): void {
   if (!job.outputs) return;
@@ -1018,53 +972,8 @@ function broadcastJobEvent(event: RenderStatusEvent): void {
   }
 }
 
-function clampTime(t: number, durationSec: number): number {
-  return Math.min(durationSec, Math.max(0, t));
-}
-
-interface RawPhrase {
-  start: number;
-  end: number;
-  text: string;
-}
-
 function containsDevanagari(text: string): boolean {
   return /[\u0900-\u097F]/u.test(text);
-}
-
-/** Parses "start|end|urdu text" lines into phrases (no sample-text fallback, unlike parseWordsOutput). */
-function parsePipePhrases(rawText: string, durationSec: number): RawPhrase[] {
-  const out: RawPhrase[] = [];
-  const lines = rawText
-    .replace(/^```[a-z]*\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => /^\d+(\.\d+)?\s*\|\s*\d+(\.\d+)?\s*\|/.test(l));
-  for (const line of lines) {
-    const [startStr, endStr, ...rest] = line.split('|');
-    const start = Math.max(0, parseFloat(startStr) || 0);
-    const end = Math.min(durationSec, Math.max(start + 0.3, parseFloat(endStr) || start + 1.5));
-    const text = normalizeUrduText(rest.join('|'));
-    if (text.split(/\s+/).filter(Boolean).length > 0) out.push({ start, end, text });
-  }
-  return out;
-}
-
-/** Spreads a phrase's words evenly across its time range (used when Whisper timing is not available). */
-function spreadPhraseWords(phrase: RawPhrase, durationSec: number): Word[] {
-  const tokens = normalizeUrduText(phrase.text).split(/\s+/).filter(Boolean);
-  const segEnd = Math.min(durationSec, phrase.end);
-  const step = (segEnd - phrase.start) / Math.max(1, tokens.length);
-  return tokens.map((tok, idx) => {
-    const wStart = phrase.start + idx * step;
-    return {
-      text: tok,
-      start: Number(wStart.toFixed(2)),
-      end: Number((wStart + Math.max(0.15, step * 0.92)).toFixed(2)),
-      confidence: 0.5, // rough: spread evenly across Gemini's guess, not measured
-    };
-  });
 }
 
 /**
@@ -1690,7 +1599,8 @@ ${transcribed}`;
                 text: w.text,
                 start: Number(clampTime(w.start, opts.durationSec).toFixed(2)),
                 end: Number(clampTime(w.end, opts.durationSec).toFixed(2)),
-                confidence: 0.6,
+                // 0.55, not 0.6-0.7: upgradeLegacyConfidence turns those into "measured" on load.
+                confidence: 0.55,
               })),
               opts.durationSec
             )

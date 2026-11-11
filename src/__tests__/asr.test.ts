@@ -1,7 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { wordsToPhrases } from '../server/asr.ts';
-import { Word } from '../types/studio.ts';
+import {
+  wordsToPhrases,
+  parsePipePhrases,
+  spreadPhraseWords,
+  refineAlignedWords,
+  upgradeLegacyConfidence,
+  transcriptCacheKey,
+} from '../server/asr.ts';
+import { CaptionsProject, Word } from '../types/studio.ts';
 
 const w = (text: string, start: number, end = start + 0.3): Word => ({ text, start, end, confidence: 0.9 });
 
@@ -27,5 +34,81 @@ describe('wordsToPhrases', () => {
 
   it('no words gives no phrases', () => {
     assert.deepEqual(wordsToPhrases([]), []);
+  });
+});
+
+describe('parsePipePhrases', () => {
+  it('reads start|end|text lines and skips everything else', () => {
+    const raw = '```\nHere you go:\n0.6|2.1|تسی شعر سنایا نا ۔\n2.4 | 4.2 | ایڈی وی\nnot a line\n```';
+    assert.deepEqual(parsePipePhrases(raw, 10), [
+      { start: 0.6, end: 2.1, text: 'تسی شعر سنایا نا۔' },
+      { start: 2.4, end: 4.2, text: 'ایڈی وی' },
+    ]);
+  });
+
+  it('keeps times inside the clip and phrases at least 0.3 s long', () => {
+    const [a, b] = parsePipePhrases('5|5|دل\n9|20|گل', 10);
+    assert.equal(a.end, 5.3);
+    assert.equal(b.end, 10);
+  });
+
+  it('drops lines with no words', () => {
+    assert.deepEqual(parsePipePhrases('1|2|   ', 10), []);
+  });
+});
+
+describe('spreadPhraseWords', () => {
+  it('spreads words evenly and marks them rough', () => {
+    const words = spreadPhraseWords({ start: 1, end: 3, text: 'ایک دو تین چار' }, 10);
+    assert.deepEqual(words.map((x) => x.start), [1, 1.5, 2, 2.5]);
+    assert.ok(words.every((x) => x.confidence === 0.5));
+  });
+});
+
+describe('refineAlignedWords', () => {
+  it('starts words a little earlier and closes small gaps', () => {
+    const out = refineAlignedWords([w('ایک', 1.0, 1.1), w('دو', 1.3, 1.4)], 10);
+    assert.equal(out[0].start, 0.96);
+    assert.equal(out[0].end, out[1].start); // the 0.2 s gap is closed
+  });
+
+  it('never makes words overlap', () => {
+    const out = refineAlignedWords([w('ایک', 1.0, 1.5), w('دو', 1.2, 1.6), w('تین', 3, 3.1)], 10);
+    for (let i = 1; i < out.length; i++) assert.ok(out[i].start >= out[i - 1].end - 1e-9);
+  });
+
+  it('stays inside the clip', () => {
+    const out = refineAlignedWords([w('آخر', 9.95, 10)], 10);
+    assert.ok(out[0].end <= 10);
+  });
+});
+
+describe('upgradeLegacyConfidence', () => {
+  const project = (confidences: number[]): CaptionsProject =>
+    ({ words: confidences.map((c, i) => ({ ...w(`w${i}`, i), confidence: c })), captions: [] }) as unknown as CaptionsProject;
+
+  it('maps old values to the current meaning', () => {
+    const p = project([0.88, 0.65, 0.95, 0.5, 0.55, 0.9]);
+    assert.equal(upgradeLegacyConfidence(p), true);
+    assert.deepEqual(p.words.map((x) => x.confidence), [0.5, 0.95, 0.95, 0.5, 0.55, 0.9]);
+  });
+
+  it('changes nothing the second time, or on current values', () => {
+    const p = project([0.88, 0.65]);
+    upgradeLegacyConfidence(p);
+    assert.equal(upgradeLegacyConfidence(p), false);
+    // rescued words (0.55) must stay rough after a restart
+    assert.equal(upgradeLegacyConfidence(project([0.55, 0.5, 0.95, 0.9])), false);
+  });
+});
+
+describe('transcriptCacheKey', () => {
+  it('differs by provider, language, timing and extra', () => {
+    const base = { provider: 'gemini-free' as const, language: 'ur', timing: 'mms' as const };
+    const key = transcriptCacheKey('abc', base);
+    assert.equal(key, 'abc:gemini-free:ur:mms:v3');
+    assert.notEqual(transcriptCacheKey('abc', { ...base, language: 'hi' }), key);
+    assert.notEqual(transcriptCacheKey('abc', { ...base, timing: 'rough' }), key);
+    assert.equal(transcriptCacheKey('abc', { ...base, extra: 'wx' }), 'abc:gemini-free:ur:mms:v3:wx');
   });
 });

@@ -61,7 +61,7 @@ npm run eval
 ├── scripts/mms_align_setup.py       # Downloads/verifies the aligner model
 ├── scripts/eval-accuracy.ts         # npm run eval: transcribes eval/clips/* and scores them (WER, timing error)
 ├── eval/README.md                   # How to add reference clips (clips and results are git-ignored)
-├── docs/accuracy-master-plan.md     # Phased plan for caption accuracy work (phase 1 done)
+├── docs/accuracy-master-plan.md     # Caption accuracy plan (all 9 phases done; kept for the reasoning)
 ├── electron-builder.json            # Electron Builder config targeting the Windows NSIS installer
 ├── Start-Urdu-Caption-Studio.bat    # Windows 1-click desktop launcher
 ├── Build-Windows-Desktop-EXE.bat    # Windows 1-click .exe builder
@@ -70,17 +70,22 @@ npm run eval
     ├── App.tsx                      # Root studio layout, job state, SSE listener, keyboard shortcuts (Space, Arrows)
     ├── types/studio.ts              # Core data contracts: CaptionsProject, Caption, Word, StyleConfig, OverlayConfig, JobRecord
     ├── utils/
-    │   ├── urduSegmenter.ts         # RTL word-to-caption segmenter, silent gap emoji detector, SRT import/export, caption merge
+    │   ├── urduSegmenter.ts         # RTL word-to-caption segmenter (keeps trailing particles like کا/ہے on the line before; never cuts a line while it is heard), silent gap emoji detector, SRT import/export, caption merge
     │   ├── accuracyScore.ts         # Word error rate + timing error against a reference (used by npm run eval)
     │   ├── stylePacks.ts            # One-click styles (caption look + colours + position + effects + grade) and applyStylePack()
     │   ├── stylePreview.ts          # Draws a style preview onto a canvas (shares drawVideoEffects with the stage)
+    │   ├── chunkPlan.ts             # Silence-based parts for Gemini (planChunks) and merging their phrases
+    │   ├── myWords.ts               # "My words" list: sanitize, cache tag, load/save from the browser
     │   └── samplePresets.ts         # Built-in reference clips/captions
+    ├── server/
+    │   └── asr.ts                   # Pure ASR helpers used by server.ts (phrases, word refinement, cache keys, legacy confidence)
     ├── hooks/
     │   └── usePWAInstall.ts         # PWA install prompt & offline status hooks
     └── components/
         ├── BeginnerKit.tsx          # Step bar, export step, first-run tour, help menu
         ├── VideoStageCompositor.tsx # Interactive HTML5 Canvas stage: manual aspect ratios, Fit/Fill/Stretch, blur bars, zoom/pan, 30fps WebM+Audio recorder
-        ├── CaptionEditorPanel.tsx   # RTL Nastaliq line editor, clickable word chips, Roman-to-Urdu/Punjabi converter, character pad, Find & Replace, Split/Merge, Timing Shift
+        ├── CaptionEditorPanel.tsx   # RTL Nastaliq line editor, clickable word chips, Roman-to-Urdu/Punjabi converter, character pad, Find & Replace, My words, Split/Merge, Timing Shift
+        ├── MyWordsPanel.tsx         # Editor for the "My words" list
         ├── StyleAndEmojiPanel.tsx   # Typography presets, font scale (70%–160%), custom .ttf/.otf font upload, Y-position, 5 Hz emojis, VHS sliders
         ├── OverlayPanel.tsx         # Caption look, tint, grain, light leaks, progress bar, title card
         ├── TimelineScrubber.tsx     # Draggable caption/emoji timeline tracks
@@ -109,8 +114,11 @@ npm run eval
 ### A. Zero-Cost ASR Pipeline (`server.ts`)
 1. **Primary (`gemini-free`)**: Uses `@google/genai` with the models in `DEFAULT_GEMINI_MODELS` (newest first) to transcribe the audio into pipe-delimited timestamped phrases (`start|end|phrase`), parsed into word-level timestamps. The prompt follows the language menu (`scriptRulesFor`: Urdu/Shahmukhi, Hindi Devanagari, or Gurmukhi) and adds the clip title as context unless it is just a file name. 2.x models run at temperature 0; Gemini 3 models keep their default (Google warns lower values can make them loop). Gemini is never asked without audio. Clips over 36 s are split by `planChunks` (`src/utils/chunkPlan.ts`) into ~30 s parts cut in the middle of a silence from ffmpeg `silencedetect`; where there is no silence the part gets 1.5 s of extra audio and `mergeChunkPhrases` removes the words both parts heard.
 2. **SHA-256 Transcript Cache**: Results are kept in memory under `transcriptCacheKey(hash, { provider, language, timing })` (`timing` = `mms` | `whisper` | `rough`), so another engine, language or timing source is a fresh result. A result is cached only when it is complete and the expected timing source worked. `POST /api/jobs/:id/transcribe` with `force: true` skips the cache (the app sends it when the clip already has captions). `forgetTranscripts(hash)` clears every key of a file when its job is deleted.
-3. **Exact word timing (MMS forced aligner, optional but recommended)**: `scripts/mms_align.py` takes Gemini's phrases (right words, rough times) and finds when each word is spoken, using the free `MahmoudAshraf/mms-300m-1130-forced-aligner` CTC model (~1.2 GB) with a small pure-Python/numpy CTC Viterbi (no C++ compiler needed, so it installs on any Windows PC). The model reads the whole recording once; the text is then aligned five times with different window sizes and randomly jittered rough times, and a phrase is trusted only when a majority of passes agree on every word (so its result does not depend on Gemini's guess) and phrases stay in spoken order. Phrases that fail fall back to Gemini's times. Text is romanized with `uroman`. It lives in its own venv (`runtime/aligner-venv`) with its model cache in `runtime/aligner-hf`, installed from System Setup (`POST /api/system/setup/install-aligner`). When it is ready, Whisper is not used for timing.
-4. **Offline Fallback (`local-whisper`)**: Runs `scripts/whisper_words.py` with a Python interpreter that can import `faster-whisper`, either the isolated venv installed by System Setup or a system-wide install.
+3. **Exact word timing (MMS forced aligner, optional but recommended)**: `scripts/mms_align.py` takes Gemini's phrases (right words, rough times) and finds when each word is spoken, using the free `MahmoudAshraf/mms-300m-1130-forced-aligner` CTC model (~1.2 GB) with a small pure-Python/numpy CTC Viterbi (no C++ compiler needed, so it installs on any Windows PC). The model reads the whole recording once; the text is then aligned five times with different window sizes and randomly jittered rough times, and a phrase is trusted only when a majority of passes agree on every word (so its result does not depend on Gemini's guess) and phrases stay in spoken order. Phrases that fail get a second chance (`anchor_rejected`): each run of rejected phrases is aligned once inside the gap between the trusted phrases around it and returned as `anchored` (used with confidence `0.55`, still "rough timing"); only phrases that fail that too fall back to Gemini's times. Text is romanized with `uroman`. It lives in its own venv (`runtime/aligner-venv`) with its model cache in `runtime/aligner-hf`, installed from System Setup (`POST /api/system/setup/install-aligner`). When it is ready, Whisper is not used for timing.
+4. **Offline Fallback (`local-whisper`)**: Runs `scripts/whisper_words.py` (beam size 5, pauses under 0.4 s are not silence) with a Python interpreter that can import `faster-whisper`, either the isolated venv installed by System Setup or a system-wide install. Large v3 Turbo is the recommended model. When the MMS aligner is installed, Whisper's words are grouped into phrases (`wordsToPhrases`) and aligned too; phrases it rejects keep Whisper's times.
+5. **Clean audio**: the transcribe route writes `audio.mp3` (48 kbps, for Gemini) and a temporary lossless `audio-16k.wav` from the original in one ffmpeg run. The aligner, Whisper and Gemini's parts read the WAV; it is deleted when the run ends (and on startup if left behind).
+6. **My words**: `appSettings.customWords` (max 60, edited from More editing tools → My words, or "+ My words" on a word chip). Gemini's prompt asks it to spell them exactly; Whisper gets them in its initial prompt and as `hotwords` when supported. The list is part of the cache key.
+7. **Which model wrote it**: `job.asrModel` / `job.asrLanguage` are saved after each run; when a "lite" Gemini model wrote part of a clip, the caption panel shows a dismissible note.
 
 ### A2. Saving & projects
 - Clips, captions and edits persist between sessions under `data/jobs` and `data/uploads` (userData folder in the desktop app). `clearDesktopSessionData()` only erases them when the `clearOnExit` app setting is on.
@@ -118,7 +126,7 @@ npm run eval
 - The client debounces edits (280 ms), shows Saving / Saved / "Can't save — retrying" in the top bar, retries failed saves with backoff (2 s … 30 s), and flushes unsaved edits with `keepalive` fetches on `pagehide`.
 
 ### A3. Word timing confidence
-`Word.confidence` now means *how sure the timing is*: `0.95` = measured against the audio by the aligner (Whisper words get `0.9`), `0.5` = rough (Gemini's own times, or spread evenly across its guess). Projects saved before this are upgraded on load (`upgradeLegacyConfidence` in `server.ts`). A caption with any word below `0.7` is flagged "rough timing" in the list (⚠, "Next to check", "Show only these") and drawn with a dashed amber block on the timeline. Dragging a word boundary on the timeline marks both neighbouring words as checked (`0.95`); editing a line's start/end, or pressing "Timing is fine", marks the whole line checked.
+`Word.confidence` now means *how sure the timing is*: `0.95` = measured against the audio by the aligner (Whisper words get `0.9`), `0.55` = placed between trusted neighbours by the aligner's second pass, `0.5` = rough (Gemini's own times, or spread evenly across its guess). Projects saved before this are upgraded on load (`upgradeLegacyConfidence` in `src/server/asr.ts`), which maps `0.6`–`0.7` to `0.95`, so never write a new value in that range. A caption with any word below `0.7` is flagged "rough timing" in the list (⚠, "Next to check", "Show only these") and drawn with a dashed amber block on the timeline. Dragging a word boundary on the timeline marks both neighbouring words as checked (`0.95`); editing a line's start/end, or pressing "Timing is fine", marks the whole line checked.
 
 ### A4. Karaoke
 `style.overlay.wordHighlight` colours the spoken word with `accentColor`, from the per-word times. The canvas preview and Save Video draw it directly.
@@ -164,7 +172,7 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 | `POST` | `/api/system/setup/cancel-aligner` | Cancel a running aligner install (downloaded files are kept) |
 | `GET` | `/api/jobs/:id/waveform` | Loudness peaks (~100/s, 0-255) for the timeline, cached in the job folder |
 | `GET` | `/api/storage` | Saved-clip count, disk use, and clips whose video file is missing |
-| `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) |
+| `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) / `customWords` (My words) |
 | `POST` | `/api/fonts/upload` | Upload custom `.ttf` / `.otf` / `.woff2` Urdu font |
 | `POST` | `/api/transliterate` | Convert Roman Urdu/Punjabi text into Urdu Nastaliq script |
 | `GET` | `/api/jobs/:id/events` | SSE stream for live job progress updates |
@@ -176,5 +184,7 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 
 When continuing development in Claude Code, common enhancements include:
 1. **Smaller installer**: turn on asar packaging in `electron-builder.json`, keeping `scripts/`, Python and model files unpacked (`asarUnpack`).
-2. **Tests for `upgradeLegacyConfidence` and timeline word dragging**: move the pure parts out of `server.ts` / `TimelineScrubber.tsx` so they can be tested.
-3. **Style previews follow the playhead**: `useVideoFrame` in `StyleGallery.tsx` grabs one frame when the panel opens.
+2. **Tests for timeline word dragging**: move the pure parts out of `TimelineScrubber.tsx` so they can be tested.
+3. **Reference clips for `npm run eval`**: add 10–20 hand-corrected clips to `eval/clips/` (see `eval/README.md`) and record a baseline before changing the pipeline again.
+4. **Cut at the quietest moment**: music clips often have no silence below -42 dB, so every part overlaps. `planChunks` could fall back to the quietest point near 30 s (e.g. from the waveform peaks) before overlapping.
+5. **Style previews follow the playhead**: `useVideoFrame` in `StyleGallery.tsx` grabs one frame when the panel opens.

@@ -4,6 +4,21 @@ Written 2026-11-11 from a read of the code at commit `7cae6d14` (v1.1.5). Nothin
 implemented or measured yet. Line numbers refer to that commit and will drift; search for the quoted
 names instead.
 
+## Status (2026-11-11)
+
+All nine phases are implemented and committed. Where the code differs from this plan:
+
+- **Temperature (phase 2):** only Gemini 2.x models run at temperature 0. Gemini 3 models keep their
+  default, because Google advises against lowering it for them (it can make them loop).
+- **Rescued phrases (phase 6):** confidence is `0.55`, not `0.6`. `upgradeLegacyConfidence` turns
+  any `0.6`–`0.7` value into `0.95` when a project loads, which would have marked them as measured.
+- **Offline Whisper (phase 5):** rescued (anchored) phrases are not used there; Whisper's own times
+  are better than an anchored guess.
+- **Phase 8:** `generateWithFallback` reports the model through an `onModel` callback instead of
+  returning `{ text, model }`, so the other callers did not change.
+- **Not verified:** the offline Whisper path (phases 4–5) could not be run here, because Whisper is
+  not installed in the development folder. No accuracy numbers exist yet: `eval/clips/` is empty.
+
 ## How to use this plan
 
 - Do the phases in order. Each phase is one commit and leaves the app working.
