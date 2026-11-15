@@ -10,11 +10,13 @@ import {
   LayerSettings,
   MediaItem,
   RetroGrading,
+  TransitionType,
   StyleConfig,
   Word,
 } from '../types/studio';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { isFullCrop, sanitizeCrop } from '../utils/frameGeometry';
+import { TRANSITIONS } from '../utils/clipTimeline';
 
 export const OfflineIndicator: React.FC = () => {
   const isOnline = useOnlineStatus();
@@ -86,7 +88,17 @@ function sanitizeTimeline(raw: JsonRecord): Pick<CaptionsProject, 'media' | 'cli
       ...(Number.isFinite(num(c.volume)) ? { volume: Math.min(1, Math.max(0, num(c.volume))) } : {}),
     };
   };
-  if (Array.isArray(raw.clips)) out.clips = raw.clips.flatMap((e) => (clip(e) ? [clip(e)!] : []));
+  if (Array.isArray(raw.clips)) {
+    out.clips = raw.clips.flatMap((e) => {
+      const base = clip(e);
+      if (!base) return [];
+      const tr = asRecord(asRecord(e)?.transition);
+      const type = asString(tr?.type);
+      const duration = num(tr?.duration);
+      const valid = TRANSITIONS.some((x) => x.id === type) && Number.isFinite(duration) && duration > 0;
+      return [{ ...base, ...(valid ? { transition: { type: type as TransitionType, duration: Math.min(2, duration) } } : {}) }];
+    });
+  }
   if (Array.isArray(raw.audioClips)) {
     out.audioClips = raw.audioClips.flatMap((e) => {
       const base = clip(e);

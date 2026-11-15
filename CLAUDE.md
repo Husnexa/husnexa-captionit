@@ -75,6 +75,7 @@ npm run eval
     │   ├── stylePacks.ts            # One-click styles (caption look + colours + position + effects + grade) and applyStylePack()
     │   ├── stylePreview.ts          # Draws a style preview onto a canvas (shares drawVideoEffects with the stage)
     │   ├── clipTimeline.ts          # Footage/picture/voice/music clips: defaults for old projects, add/split/trim, fades, music lowered while speaking, speech-mix plan (tested)
+    │   ├── transitionDraw.ts        # Draws one moment of a clip transition (crossfade, dips, slides, wipe, zoom, blur)
     │   ├── timelineMath.ts          # Pure timeline maths: group drag/trim with snapping, nudge, duplicate, box select, zoom slider (tested)
     │   ├── frameGeometry.ts         # Pure framing maths: crop, where the picture lands, blur areas, caption placement (tested)
     │   ├── chunkPlan.ts             # Silence-based parts for Gemini (planChunks) and merging their phrases
@@ -115,7 +116,7 @@ npm run eval
   - `emojiSegments`: `EmojiSegment[]` (`{ id, emoji, start, end, frequencyHz: 5 }`)
   - `layers?`: `{ captions?, emojis?: { hidden, locked }, audio? (footage sound): { muted, volume }, video?: { locked }, voice?: { muted, volume, locked }, music?: { muted, volume, locked, duck, duckLevel } }`. Hidden layers are not drawn in the preview or Save Video.
   - `media?`: `MediaItem[]` (`{ id, kind: 'video'|'image'|'audio', file, url, name, duration, width?, height?, hasAudio?, source, credit?, pageUrl? }`); the uploaded clip is `id: 'main'`.
-  - `clips?` (Video layer) and `audioClips?` (`role: 'voice'|'music'`, `fadeIn?`, `fadeOut?`): `{ id, mediaId, start, inPoint, outPoint, volume? }`. When both are left out the project behaves as before: the uploaded file plays whole from 0 s (`resolveVideoClips` / `resolveAudioClips`). The first edit writes them out (`materialize`), and `withTimelineLength` keeps `video.duration` = end of the footage/voice-over.
+  - `clips?` (Video layer; a clip may have `transition?: { type, duration }`, the transition *into* it from the clip that ends where it starts) and `audioClips?` (`role: 'voice'|'music'`, `fadeIn?`, `fadeOut?`): `{ id, mediaId, start, inPoint, outPoint, volume? }`. When both are left out the project behaves as before: the uploaded file plays whole from 0 s (`resolveVideoClips` / `resolveAudioClips`). The first edit writes them out (`materialize`), and `withTimelineLength` keeps `video.duration` = end of the footage/voice-over.
 
 ---
 
@@ -162,6 +163,8 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 ### A9. Footage, pictures, voice-over and music
 - **Media tab** (`MediaPanel.tsx`): own files via `POST /api/jobs/:id/media` (ffmpeg reads length/size/sound); Pexels via `GET /api/stock/pexels` and `POST /api/jobs/:id/stock-import` (downloads only from `*.pexels.com`, credit kept). The Pexels key is stored like the Gemini key (`PUT/DELETE /api/app-settings/pexels-api-key`, or `PEXELS_API_KEY` in `.env`).
 - **Playback** (`useMediaEngine.tsx`): one hidden player per file; `sync(t, playing)` seeks/plays/pauses each and sets its gain; while playing, the active footage is the clock. Sound goes through one Web Audio graph (per-file gain → speakers and a `MediaStreamDestination`), so clip/layer volumes, fades and ducking are the same in the preview and in Save Video. Pictures are drawn from `Image` objects. Crop, blur areas and framing apply to whichever picture is showing.
+- **Transitions** (`clipTimeline.ts`: `cutsOf`, `transitionAt`, `transitionLimit`; drawing in `transitionDraw.ts`): stored on the clip that comes in, only active where two clips touch (within 0.05 s), centred on the cut (half before, half after; at most 2 s and twice the shorter clip). Timing never changes. During a transition the clip that is not playing is shown as a still (its last frame before the cut / first frame after it), grabbed ahead of time by a separate hidden player (`stillFrame`), so it works for the two halves of a split clip too. `renderFrame` draws each side with its framing into a layer canvas and blends them. Splitting a clip drops the transition from the new right half. Timeline: a marker on every cut (click to select the incoming clip), a shaded band for the transition, and Transition in / Length / Use on every cut in the clip inspector.
+- **No blank frames**: when play is asked of a player, the clock waits (up to 0.7 s) for it to really start instead of running ahead and forcing a seek; a refused start clears the wait. If a frame is still missing (a seek in progress), the stage draws the last picture again (`lastPicture`).
 - **Ducking**: music is lowered to `layers.music.duckLevel` (default 25%) while `isSpeakingAt` the captions (padded 0.15 s before / 0.3 s after).
 - **Captions from the edit**: when the project is not just its uploaded file, the transcribe route builds `speech-mix.wav` with ffmpeg from the footage's sound and the voice-over at their places (`speechMixPlan`, music left out) and runs the usual pipeline on it. The app saves any waiting edit before it asks for captions.
 - Deleting a project deletes every file it uses unless another project uses it (`jobMediaFiles`). Per-file waveforms are cached in `data/waveforms`.
@@ -222,6 +225,6 @@ When continuing development in Claude Code, common enhancements include:
 3. **Reference clips for `npm run eval`**: add 10–20 hand-corrected clips to `eval/clips/` (see `eval/README.md`) and record a baseline before changing the pipeline again.
 4. **Cut at the quietest moment**: music clips often have no silence below -42 dB, so every part overlaps. `planChunks` could fall back to the quietest point near 30 s (e.g. from the waveform peaks) before overlapping.
 5. **Style previews follow the playhead**: `useVideoFrame` in `StyleGallery.tsx` grabs one frame when the panel opens.
-6. **Transitions between clips**: clips on the Video layer cut straight from one to the next; a crossfade needs two clips drawn at once in `renderFrame`.
+6. **Sound across transitions**: pictures blend at a cut but the footage's sound still cuts; a short audio crossfade would match.
 7. **Start a project from stock footage**: every project begins with an upload today (a voice-over file works as the first upload).
 8. **Blur areas that follow a face**: blur areas stay where they are placed.

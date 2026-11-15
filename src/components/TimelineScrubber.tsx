@@ -22,6 +22,7 @@ import {
   Mic,
   Music,
   AudioLines,
+  Blend,
 } from 'lucide-react';
 import { AudioClip, Caption, EmojiSegment, LayerSettings, MediaItem, VideoClip, Word } from '../types/studio';
 import { captionNeedsCheck } from './CaptionEditorPanel';
@@ -46,7 +47,23 @@ import {
   Tracks,
   zoomToSlider,
 } from '../utils/timelineMath';
-import { clipEnd, DEFAULT_DUCK_LEVEL, retimeClip, splitClip, trimLimits } from '../utils/clipTimeline';
+import {
+  clipEnd,
+  cutsOf,
+  DEFAULT_DUCK_LEVEL,
+  DEFAULT_TRANSITION_SECONDS,
+  effectiveTransitionSeconds,
+  MIN_TRANSITION_SECONDS,
+  previousAtCut,
+  retimeClip,
+  setClipTransition,
+  splitClip,
+  transitionLimit,
+  transitionOnAllCuts,
+  TRANSITIONS,
+  trimLimits,
+} from '../utils/clipTimeline';
+import type { ClipTransition, TransitionType } from '../types/studio';
 
 export interface TimelinePatch {
   captions?: Caption[];
@@ -950,6 +967,13 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   }, [selectedOnly, videoClips, audioClips]);
   const activeCaption = activeCapIdx >= 0 ? (sortedCaps[activeCapIdx] as Caption) : undefined;
 
+  const cuts = useMemo(() => cutsOf(videoClips), [videoClips]);
+
+  /** Sets (or removes) the transition into a video clip. */
+  const updateTransition = (clipId: string, transition: ClipTransition | null) => {
+    onUpdateTimeline(clipPatch(setClipTransition(videoClips, clipId, transition), audioClips));
+  };
+
   const updateClip = (id: string, patch: Partial<AudioClip>) => {
     onUpdateTimeline(
       clipPatch(
@@ -1615,6 +1639,78 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
             <span className="w-8 tabular-nums text-slate-500">{Math.round((clip.volume ?? 1) * 100)}%</span>
           </label>
         )}
+        {track === 'vid' && (() => {
+          const vclip = clip as VideoClip;
+          const prev = previousAtCut(videoClips, vclip.id);
+          if (!prev) {
+            return <span className="text-slate-500">Put it right after another clip to add a transition</span>;
+          }
+          const limit = transitionLimit(prev, vclip);
+          const current = vclip.transition;
+          const length = current ? effectiveTransitionSeconds({ prev, next: vclip, at: vclip.start }) : 0;
+          return (
+            <>
+              <label className="flex items-center gap-1.5">
+                <Blend className="h-3.5 w-3.5 text-amber-300" />
+                Transition in
+                <select
+                  value={current?.type ?? ''}
+                  disabled={locked}
+                  onChange={(e) =>
+                    updateTransition(
+                      vclip.id,
+                      e.target.value
+                        ? { type: e.target.value as TransitionType, duration: current?.duration ?? Math.min(DEFAULT_TRANSITION_SECONDS, limit) }
+                        : null
+                    )
+                  }
+                  className="rounded-md border border-slate-700 bg-[#0B0F17] px-1.5 py-0.5 text-[11px] text-slate-100"
+                >
+                  <option value="">None (cut)</option>
+                  {TRANSITIONS.map((tr) => (
+                    <option key={tr.id} value={tr.id}>
+                      {tr.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {current && (
+                <label className="flex items-center gap-1.5" title="Half plays before the cut, half after">
+                  Length
+                  <input
+                    type="range"
+                    min={MIN_TRANSITION_SECONDS}
+                    max={limit}
+                    step="0.1"
+                    disabled={locked}
+                    value={length}
+                    onChange={(e) => updateTransition(vclip.id, { type: current.type, duration: parseFloat(e.target.value) })}
+                    className="w-20 accent-amber-500"
+                  />
+                  <span className="w-8 tabular-nums text-slate-500">{length.toFixed(1)}s</span>
+                </label>
+              )}
+              {cuts.length > 1 && (
+                <button
+                  type="button"
+                  disabled={locked}
+                  onClick={() =>
+                    onUpdateTimeline(
+                      clipPatch(
+                        transitionOnAllCuts(videoClips, current ?? { type: 'crossfade', duration: DEFAULT_TRANSITION_SECONDS }),
+                        audioClips
+                      )
+                    )
+                  }
+                  className="rounded-md border border-slate-700 px-1.5 py-0.5 text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                  title={`Use ${current ? 'this' : 'a crossfade'} on all ${cuts.length} cuts`}
+                >
+                  Use on every cut
+                </button>
+              )}
+            </>
+          );
+        })()}
         {audio && (
           <>
             <label className="flex items-center gap-1.5">
@@ -1804,7 +1900,43 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               </>
             )}
             {rowTrack('emo', emojiBlocks)}
-            {rowTrack('vid', clipBlocks('vid', videoClips, !!vidLayer.locked, false), true)}
+            {rowTrack(
+              'vid',
+              <>
+                {clipBlocks('vid', videoClips, !!vidLayer.locked, false)}
+                {!draft &&
+                  cuts.map((cut) => {
+                    const d = effectiveTransitionSeconds(cut);
+                    const label = d > 0 ? TRANSITIONS.find((x) => x.id === cut.next.transition?.type)?.label : null;
+                    return (
+                      <React.Fragment key={`cut-${cut.next.id}`}>
+                        {d > 0 && (
+                          <div
+                            aria-hidden="true"
+                            style={{ left: (cut.at - d / 2) * pxPerSec, width: d * pxPerSec }}
+                            className="absolute top-1 bottom-1 z-[11] rounded-md border-x border-amber-300/60 bg-gradient-to-r from-transparent via-amber-300/35 to-transparent pointer-events-none"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={() => setSelection(new Set([itemKey('vid', cut.next.id)]))}
+                          style={{ left: cut.at * pxPerSec }}
+                          className={`absolute top-1/2 z-20 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow ${
+                            d > 0
+                              ? 'border-amber-300 bg-amber-400 text-slate-950'
+                              : 'border-slate-500 bg-slate-900/90 text-slate-300 hover:border-amber-300 hover:text-amber-200'
+                          }`}
+                          title={label ? `${label} (${d.toFixed(1)}s). Click to change it` : 'Add a transition at this cut'}
+                        >
+                          <Blend className="h-3 w-3" />
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
+              </>,
+              true
+            )}
             {rowTrack('aud', null, true)}
             {rowTrack(
               'voc',

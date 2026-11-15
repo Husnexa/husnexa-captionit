@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import type { AudioClip, CaptionsProject, MediaItem, VideoClip } from '../types/studio';
+import type { AudioClip, CaptionsProject, MediaItem, TransitionType, VideoClip } from '../types/studio';
 import {
   audioClipGainAt,
   clipAt,
@@ -10,6 +10,8 @@ import {
   resolveAudioClips,
   resolveMedia,
   resolveVideoClips,
+  transitionAt as findTransition,
+  cutsOf,
   videoClipGainAt,
 } from '../utils/clipTimeline';
 
@@ -32,6 +34,17 @@ export interface Visual {
   height: number;
 }
 
+/** What to draw during a transition: the clip that ends, the clip that starts, and how far along it is. */
+export interface TransitionFrame {
+  type: TransitionType;
+  progress: number;
+  from: Visual | null;
+  to: Visual | null;
+}
+
+/** How many still frames (for transitions) are kept in memory. */
+const MAX_STILLS = 80;
+
 export function useMediaEngine(
   project: CaptionsProject,
   opts: { previewMuted: boolean; onFrameReady: () => void; onMainMetadata?: (el: HTMLVideoElement) => void }
@@ -49,10 +62,105 @@ export function useMediaEngine(
   }, [media, videoClips, audioClips]);
 
   const elements = useRef(new Map<string, HTMLMediaElement>());
+  /** When play() was last asked of each player (it takes a moment to really start). */
+  const playAskedAt = useRef(new WeakMap<HTMLMediaElement, number>());
+  const startingPlayers = useRef(new WeakSet<HTMLMediaElement>());
   const images = useRef(new Map<string, HTMLImageElement>());
   const graph = useRef<AudioGraph | null>(null);
   const latest = useRef({ project, videoClips, audioClips, sortedCaptions, mediaById, opts });
   latest.current = { project, videoClips, audioClips, sortedCaptions, mediaById, opts };
+
+  // ---- Still frames: the last frame before a cut and the first frame after it ----
+  // During a transition only one of the two clips is playing; the other is shown as a still.
+  // A separate hidden player grabs them, so it never disturbs playback.
+  const stills = useRef(new Map<string, HTMLCanvasElement>());
+  const pendingStills = useRef(new Set<string>());
+  const grabbers = useRef(new Map<string, { video: HTMLVideoElement; queue: Promise<void> }>());
+
+  const stillFrame = useCallback((m: MediaItem | undefined, time: number): Visual | null => {
+    if (!m) return null;
+    if (m.kind === 'image') {
+      const img = images.current.get(m.id);
+      return img && img.complete && img.naturalWidth ? { source: img, width: img.naturalWidth, height: img.naturalHeight } : null;
+    }
+    if (m.kind !== 'video') return null;
+    const at = Math.max(0, time);
+    const key = `${m.url}@${at.toFixed(2)}`;
+    const ready = stills.current.get(key);
+    if (ready) return { source: ready, width: ready.width, height: ready.height };
+    if (pendingStills.current.has(key)) return null;
+    pendingStills.current.add(key);
+    let g = grabbers.current.get(m.url);
+    if (!g) {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.preload = 'auto';
+      video.src = m.url;
+      g = { video, queue: Promise.resolve() };
+      grabbers.current.set(m.url, g);
+    }
+    const grabber = g;
+    const waitFor = (event: string, ms: number) =>
+      new Promise<void>((resolve) => {
+        const done = () => {
+          grabber.video.removeEventListener(event, done);
+          window.clearTimeout(timer);
+          resolve();
+        };
+        const timer = window.setTimeout(done, ms);
+        grabber.video.addEventListener(event, done);
+      });
+    grabber.queue = grabber.queue.then(async () => {
+      const v = grabber.video;
+      if (v.readyState < 1) await waitFor('loadedmetadata', 15000);
+      if (!v.videoWidth) {
+        pendingStills.current.delete(key);
+        return;
+      }
+      v.currentTime = Math.min(at, Math.max(0, (v.duration || at) - 0.04));
+      await waitFor('seeked', 5000);
+      const c = document.createElement('canvas');
+      c.width = v.videoWidth;
+      c.height = v.videoHeight;
+      c.getContext('2d')?.drawImage(v, 0, 0);
+      stills.current.set(key, c);
+      pendingStills.current.delete(key);
+      if (stills.current.size > MAX_STILLS) {
+        const oldest = stills.current.keys().next().value as string;
+        stills.current.delete(oldest);
+      }
+      latest.current.opts.onFrameReady();
+    });
+    return null;
+  }, []);
+
+  const cutFrames = useCallback(
+    (prev: VideoClip, next: VideoClip) => {
+      const { mediaById: byId } = latest.current;
+      return {
+        // A hair inside each clip so the frame really belongs to it
+        last: stillFrame(byId.get(prev.mediaId), Math.max(prev.inPoint, prev.outPoint - 0.05)),
+        first: stillFrame(byId.get(next.mediaId), next.inPoint + 0.02),
+      };
+    },
+    [stillFrame]
+  );
+
+  // Grab the frames around every cut that has a transition, before they are needed
+  useEffect(() => {
+    for (const cut of cutsOf(videoClips)) if (cut.next.transition) cutFrames(cut.prev, cut.next);
+  }, [videoClips, cutFrames]);
+
+  useEffect(
+    () => () => {
+      for (const g of grabbers.current.values()) {
+        g.video.removeAttribute('src');
+        g.video.load();
+      }
+      grabbers.current.clear();
+    },
+    []
+  );
 
   // Pictures
   useEffect(() => {
@@ -138,8 +246,16 @@ export function useMediaEngine(
         const drift = Math.abs(el.currentTime - want);
         if (playing) {
           if (el.paused) {
-            if (drift > 0.05) el.currentTime = want;
-            void el.play().catch(() => {});
+            if (!startingPlayers.current.has(el)) {
+              if (drift > 0.05) el.currentTime = want;
+              // Ask once and remember when; a refused start (e.g. autoplay rules) clears it so the
+              // clock does not wait for a player that will not start
+              startingPlayers.current.add(el);
+              playAskedAt.current.set(el, performance.now());
+              el.play()
+                .catch(() => playAskedAt.current.set(el, 0))
+                .finally(() => startingPlayers.current.delete(el));
+            }
           } else if (drift > 0.3) el.currentTime = want;
         } else {
           if (!el.paused) el.pause();
@@ -164,14 +280,24 @@ export function useMediaEngine(
   }, []);
 
   /** While playing, the playing footage is the clock (keeps lips and captions in step). */
-  const clockFrom = useCallback((t: number): number | null => {
-    const clip = clipAt(latest.current.videoClips, t);
+  const clockFrom = useCallback((t: number, previous: number): number | null => {
+    const clip = clipAt(latest.current.videoClips, previous) ?? clipAt(latest.current.videoClips, t);
     if (!clip) return null;
     const el = elements.current.get(clip.mediaId);
-    if (!el || el.paused || el.readyState < 2 || el.seeking) return null;
+    if (!el) return null;
+    // Just asked to play but not running yet: hold the clock instead of running ahead of the
+    // picture (running ahead forces a seek, and a seek shows a blank frame)
+    const asked = playAskedAt.current.get(el) ?? 0;
+    const starting = performance.now() - asked < 700;
+    if ((el.paused || el.readyState < 3) && starting && previous >= clip.start) return previous;
+    if (el.paused || el.readyState < 2 || el.seeking) return null;
     const derived = clip.start + (el.currentTime - clip.inPoint);
-    return Math.abs(derived - t) < 0.3 && derived < clipEnd(clip) ? derived : null;
+    if (derived >= clipEnd(clip)) return null;
+    return Math.abs(derived - t) < (starting ? 1 : 0.3) ? Math.max(previous, derived) : null;
   }, []);
+
+  /** Is a clip on the Video layer at time t (even if its picture is not ready yet)? */
+  const hasClipAt = useCallback((t: number) => !!clipAt(latest.current.videoClips, t), []);
 
   /** What picture to draw at time t (null = nothing on the Video layer there). */
   const visualAt = useCallback((t: number): Visual | null => {
@@ -186,6 +312,21 @@ export function useMediaEngine(
     if (!el || el.readyState < 2 || !el.videoWidth) return null;
     return { source: el, width: el.videoWidth, height: el.videoHeight };
   }, []);
+
+  /** The two pictures of a transition playing at time t, or null when none is. */
+  const transitionAt = useCallback(
+    (t: number): TransitionFrame | null => {
+      const tr = findTransition(latest.current.videoClips, t);
+      if (!tr) return null;
+      const { last, first } = cutFrames(tr.cut.prev, tr.cut.next);
+      const live = visualAt(t);
+      const liveOk = live && !(live.source instanceof HTMLVideoElement && live.source.seeking) ? live : null;
+      return t < tr.cut.at
+        ? { type: tr.type, progress: tr.progress, from: liveOk ?? last, to: first }
+        : { type: tr.type, progress: tr.progress, from: last, to: liveOk ?? first };
+    },
+    [cutFrames, visualAt]
+  );
 
   const pauseAll = useCallback(() => {
     for (const el of elements.current.values()) if (!el.paused) el.pause();
@@ -225,6 +366,8 @@ export function useMediaEngine(
     sync,
     clockFrom,
     visualAt,
+    transitionAt,
+    hasClipAt,
     ensureAudio,
     pauseAll,
     recordingStream,

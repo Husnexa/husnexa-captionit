@@ -1,6 +1,8 @@
 import type {
   AudioClip,
   Caption,
+  ClipTransition,
+  TransitionType,
   CaptionsProject,
   LayerSettings,
   MediaClip,
@@ -147,7 +149,15 @@ export function splitClip<T extends MediaClip>(c: T, t: number, newId: string, m
   const cut = round2(mediaTimeAt(c, t));
   // The fade at the cut is dropped so the two halves join smoothly
   const left: T = { ...c, outPoint: cut, ...('fadeOut' in c ? { fadeOut: undefined } : {}) };
-  const right: T = { ...c, id: newId, start: round2(t), inPoint: cut, ...('fadeIn' in c ? { fadeIn: undefined } : {}) };
+  const right: T = {
+    ...c,
+    id: newId,
+    start: round2(t),
+    inPoint: cut,
+    ...('fadeIn' in c ? { fadeIn: undefined } : {}),
+    // The transition belongs to the left half's cut, not to the new one in the middle
+    ...('transition' in c ? { transition: undefined } : {}),
+  };
   return [left, right];
 }
 
@@ -301,4 +311,107 @@ export function speechMixPlan(p: CaptionsProject): { inputs: SpeechMixInput[]; l
     inputs[0].volume === 1 &&
     Math.abs(inputs[0].duration - main.duration) < 0.05;
   return { inputs, length, isPlainMain };
+}
+
+/* ------------------------------------------------------------------ */
+/* Transitions between clips on the Video layer                          */
+/* ------------------------------------------------------------------ */
+
+export const TRANSITIONS: { id: TransitionType; label: string }[] = [
+  { id: 'crossfade', label: 'Crossfade' },
+  { id: 'dip-black', label: 'Dip to black' },
+  { id: 'dip-white', label: 'Flash white' },
+  { id: 'slide-left', label: 'Slide left' },
+  { id: 'slide-right', label: 'Slide right' },
+  { id: 'slide-up', label: 'Slide up' },
+  { id: 'wipe', label: 'Wipe' },
+  { id: 'zoom', label: 'Zoom' },
+  { id: 'blur', label: 'Blur' },
+];
+export const DEFAULT_TRANSITION_SECONDS = 0.6;
+export const MIN_TRANSITION_SECONDS = 0.2;
+export const MAX_TRANSITION_SECONDS = 2;
+/** Clips this close count as touching (a cut, where a transition can go). */
+const CUT_GAP = 0.05;
+
+export interface Cut {
+  prev: VideoClip;
+  next: VideoClip;
+  /** Time of the cut. */
+  at: number;
+}
+
+/** Every place where one clip ends and the next starts right away. */
+export function cutsOf(clips: VideoClip[]): Cut[] {
+  const sorted = [...clips].sort((a, b) => a.start - b.start);
+  const cuts: Cut[] = [];
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1];
+    const next = sorted[i];
+    if (Math.abs(clipEnd(prev) - next.start) <= CUT_GAP) cuts.push({ prev, next, at: next.start });
+  }
+  return cuts;
+}
+
+/** The clip right before this one, when they touch. */
+export function previousAtCut(clips: VideoClip[], clipId: string): VideoClip | null {
+  return cutsOf(clips).find((c) => c.next.id === clipId)?.prev ?? null;
+}
+
+/** Longest transition that fits: half of it plays in each clip. */
+export function transitionLimit(prev: MediaClip, next: MediaClip): number {
+  return round2(clamp(2 * Math.min(clipLength(prev), clipLength(next)), MIN_TRANSITION_SECONDS, MAX_TRANSITION_SECONDS));
+}
+
+export function effectiveTransitionSeconds(cut: Cut): number {
+  const t = cut.next.transition;
+  if (!t) return 0;
+  return clamp(t.duration, MIN_TRANSITION_SECONDS, transitionLimit(cut.prev, cut.next));
+}
+
+export interface ActiveTransition {
+  cut: Cut;
+  type: TransitionType;
+  /** 0 at the start of the transition, 1 at its end (0.5 at the cut). */
+  progress: number;
+  duration: number;
+}
+
+/** The transition playing at time t, if any. */
+export function transitionAt(clips: VideoClip[], t: number): ActiveTransition | null {
+  for (const cut of cutsOf(clips)) {
+    if (!cut.next.transition) continue;
+    const d = effectiveTransitionSeconds(cut);
+    const from = cut.at - d / 2;
+    if (t >= from && t < cut.at + d / 2) {
+      return { cut, type: cut.next.transition.type, progress: clamp((t - from) / d, 0, 1), duration: d };
+    }
+  }
+  return null;
+}
+
+/** Sets (or removes, with null) the transition into a clip. */
+export function setClipTransition(clips: VideoClip[], clipId: string, transition: ClipTransition | null): VideoClip[] {
+  return clips.map((c) => {
+    if (c.id !== clipId) return c;
+    if (!transition) {
+      const { transition: _gone, ...rest } = c;
+      return rest;
+    }
+    return { ...c, transition: { type: transition.type, duration: round2(transition.duration) } };
+  });
+}
+
+/** Puts the same transition on every cut (each shortened to fit its clips). */
+export function transitionOnAllCuts(clips: VideoClip[], transition: ClipTransition | null): VideoClip[] {
+  const targets = new Map(cutsOf(clips).map((c) => [c.next.id, c]));
+  return clips.map((c) => {
+    const cut = targets.get(c.id);
+    if (!cut) return c;
+    if (!transition) {
+      const { transition: _gone, ...rest } = c;
+      return rest;
+    }
+    return { ...c, transition: { type: transition.type, duration: round2(Math.min(transition.duration, transitionLimit(cut.prev, c))) } };
+  });
 }

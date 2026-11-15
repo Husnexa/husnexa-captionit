@@ -2,6 +2,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addMediaToTimeline,
+  cutsOf,
+  previousAtCut,
+  setClipTransition,
+  transitionAt,
+  transitionLimit,
+  transitionOnAllCuts,
   audioClipGainAt,
   clipAt,
   clipEnd,
@@ -165,5 +171,50 @@ describe('sound', () => {
     assert.equal(p.clips!.length, 1);
     assert.equal(p.media![0].id, 'main');
     assert.equal(materialize(p), p);
+  });
+});
+
+describe('transitions', () => {
+  const a = { id: 'a', mediaId: 'm', start: 0, inPoint: 0, outPoint: 4 };
+  const b = { id: 'b', mediaId: 'n', start: 4, inPoint: 1, outPoint: 3, transition: { type: 'crossfade' as const, duration: 1 } };
+  const c = { id: 'c', mediaId: 'm', start: 7, inPoint: 0, outPoint: 2 };
+
+  it('finds the cuts where clips touch, not across gaps', () => {
+    const cuts = cutsOf([c, b, a]);
+    assert.deepEqual(cuts.map((x) => [x.prev.id, x.next.id, x.at]), [['a', 'b', 4]]);
+    assert.equal(previousAtCut([a, b, c], 'b')?.id, 'a');
+    assert.equal(previousAtCut([a, b, c], 'c'), null);
+  });
+
+  it('plays centred on the cut', () => {
+    assert.equal(transitionAt([a, b], 3.4), null);
+    assert.equal(transitionAt([a, b], 3.5)?.progress, 0);
+    assert.equal(transitionAt([a, b], 4)?.progress, 0.5);
+    assert.equal(transitionAt([a, b], 4.25)?.progress, 0.75);
+    assert.equal(transitionAt([a, b], 4.5), null);
+    assert.equal(transitionAt([a, { ...b, start: 5 }], 5), null, 'no cut when the clips do not touch');
+  });
+
+  it('is shortened to fit short clips', () => {
+    const short = { ...b, outPoint: 1.3 }; // 0.3 s long
+    assert.equal(transitionLimit(a, short), 0.6);
+    assert.equal(transitionAt([a, short], 3.69), null);
+    assert.equal(transitionAt([a, short], 3.71)?.duration, 0.6);
+  });
+
+  it('sets, clears and copies transitions to every cut', () => {
+    const d = { ...c, start: 6 };
+    const set = setClipTransition([a, b, d], 'd' as any, null);
+    assert.equal(set.find((x) => x.id === 'b')?.transition?.type, 'crossfade');
+    const cleared = setClipTransition([a, b], 'b', null);
+    assert.equal('transition' in cleared[1], false);
+    const all = transitionOnAllCuts([a, { ...b, transition: undefined }, { ...c, start: 6 }], { type: 'wipe', duration: 1.5 });
+    assert.deepEqual(all.map((x) => (x as any).transition?.type ?? null), [null, 'wipe', 'wipe']);
+  });
+
+  it('drops the transition from the new right half when splitting', () => {
+    const halves = splitClip(b, 5, 'b2')!;
+    assert.equal(halves[0].transition?.type, 'crossfade');
+    assert.equal(halves[1].transition, undefined);
   });
 });

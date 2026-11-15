@@ -223,7 +223,27 @@ export interface MediaClip {
   volume?: number;
 }
 
-export type VideoClip = MediaClip;
+export type TransitionType =
+  | 'crossfade'
+  | 'dip-black'
+  | 'dip-white'
+  | 'slide-left'
+  | 'slide-right'
+  | 'slide-up'
+  | 'wipe'
+  | 'zoom'
+  | 'blur';
+
+/** How a clip comes in from the clip that ends right where it starts (centred on the cut). */
+export interface ClipTransition {
+  type: TransitionType;
+  /** Seconds, split evenly before and after the cut. */
+  duration: number;
+}
+
+export interface VideoClip extends MediaClip {
+  transition?: ClipTransition;
+}
 
 export interface AudioClip extends MediaClip {
   role: 'voice' | 'music';

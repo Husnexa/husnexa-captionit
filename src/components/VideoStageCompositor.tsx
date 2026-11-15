@@ -33,7 +33,8 @@ import {
   getEmojiBlinkOpacity,
   normalizeUrduText,
 } from '../utils/urduSegmenter';
-import { useMediaEngine } from './useMediaEngine';
+import { useMediaEngine, Visual } from './useMediaEngine';
+import { drawTransition } from '../utils/transitionDraw';
 import {
   clampCaptionPos,
   clampCenter,
@@ -153,6 +154,35 @@ function drawBlurEffects(
     }
     ctx.restore();
   }
+}
+
+/** The last picture drawn, shown again if the next frame is not ready yet (instead of a black flash). */
+let lastPicture: HTMLCanvasElement | null = null;
+function rememberPicture(src: HTMLCanvasElement, w: number, h: number) {
+  if (!lastPicture) lastPicture = document.createElement('canvas');
+  if (lastPicture.width !== w) lastPicture.width = w;
+  if (lastPicture.height !== h) lastPicture.height = h;
+  lastPicture.getContext('2d')?.drawImage(src, 0, 0);
+}
+
+/** Two full-frame layers for the clips on either side of a transition. */
+const transitionLayers: HTMLCanvasElement[] = [];
+function transitionLayer(i: number, w: number, h: number): CanvasRenderingContext2D | null {
+  let c = transitionLayers[i];
+  if (!c) {
+    c = document.createElement('canvas');
+    transitionLayers[i] = c;
+  }
+  if (c.width !== w) c.width = w;
+  if (c.height !== h) c.height = h;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.filter = 'none';
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, w, h);
+  return ctx;
 }
 
 type StageTool = 'move' | 'crop' | 'blur';
@@ -608,7 +638,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
       // The playing footage is the clock when there is one; otherwise real time
       const next = currentLocalTime + Math.min(dt, 0.25);
-      currentLocalTime = engine.clockFrom(next) ?? next;
+      currentLocalTime = engine.clockFrom(next, currentLocalTime) ?? next;
 
       if (currentLocalTime >= duration) {
         currentLocalTime = 0;
@@ -641,8 +671,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, W, H);
 
-        const visual = engine.visualAt(t);
-        if (visual) {
+        /** One picture with its framing, blurred bars and blur areas. */
+        const drawPicture = (target: CanvasRenderingContext2D, visual: Visual) => {
           const vid = visual.source;
           const srcW = visual.width || W;
           const srcH = visual.height || H;
@@ -652,21 +682,45 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
           // Optional blurred background fill when fitting a video with letterbox/pillarbox bars
           if (!cropEditing && fitMode === 'contain' && blurPadding && Math.abs(srcRatio - dstRatio) > 0.03) {
-            ctx.save();
-            ctx.filter = `blur(${Math.round(28 * scale)}px) brightness(0.45)`;
+            target.save();
+            target.filter = `blur(${Math.round(28 * scale)}px) brightness(0.45)`;
             const coverScale = Math.max(W / box.sw, H / box.sh) * 1.08;
             const bgW = box.sw * coverScale;
             const bgH = box.sh * coverScale;
-            ctx.drawImage(vid, box.sx, box.sy, box.sw, box.sh, (W - bgW) / 2, (H - bgH) / 2, bgW, bgH);
-            ctx.restore();
+            target.drawImage(vid, box.sx, box.sy, box.sw, box.sh, (W - bgW) / 2, (H - bgH) / 2, bgW, bgH);
+            target.restore();
           }
 
           // The (cropped) picture, placed by fit mode, zoom and pan
-          ctx.drawImage(vid, box.sx, box.sy, box.sw, box.sh, box.dx, box.dy, box.dw, box.dh);
+          target.drawImage(vid, box.sx, box.sy, box.sw, box.sh, box.dx, box.dy, box.dw, box.dh);
 
           if (blurAll > 0.01 || blurRegions.length > 0) {
-            drawBlurEffects(ctx, W, H, t, scale, cropEditing ? 0 : blurAll, blurRegions, box, srcW, srcH);
+            drawBlurEffects(target, W, H, t, scale, cropEditing ? 0 : blurAll, blurRegions, box, srcW, srcH);
           }
+        };
+
+        // Between two clips with a transition, both pictures are drawn and blended
+        const transition = cropEditing ? null : engine.transitionAt(t);
+        const visual = transition ? null : engine.visualAt(t);
+        if (transition) {
+          const a = transitionLayer(0, W, H);
+          const b = transitionLayer(1, W, H);
+          if (a && b) {
+            if (transition.from) drawPicture(a, transition.from);
+            if (transition.to) drawPicture(b, transition.to);
+            if (transition.from || transition.to) {
+              drawTransition(ctx, a.canvas, b.canvas, transition.type, transition.progress, W, H, scale);
+              rememberPicture(ctx.canvas, W, H);
+            } else if (lastPicture && lastPicture.width === W && lastPicture.height === H) {
+              ctx.drawImage(lastPicture, 0, 0);
+            }
+          }
+        } else if (visual) {
+          drawPicture(ctx, visual);
+          rememberPicture(ctx.canvas, W, H);
+        } else if (engine.hasClipAt(t) && lastPicture && lastPicture.width === W && lastPicture.height === H) {
+          // The clip's picture is still loading or seeking: keep the previous one on screen
+          ctx.drawImage(lastPicture, 0, 0);
         } else if (!engine.hasPicture) {
           const grad = ctx.createLinearGradient(0, 0, 0, H);
           if (sampleType === 'clean-ghazal') {
