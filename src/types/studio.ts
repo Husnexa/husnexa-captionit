@@ -163,6 +163,21 @@ export interface CaptionsProject {
   captions: Caption[];
   emojiSegments: EmojiSegment[];
   words: Word[];
+  /** Timeline layer switches; left out = everything shown, unlocked and at full volume. */
+  layers?: LayerSettings;
+}
+
+/** Per-layer switches set from the timeline. Hidden layers are left out of the preview and Save Video. */
+export interface LayerSettings {
+  captions?: { hidden?: boolean; locked?: boolean };
+  emojis?: { hidden?: boolean; locked?: boolean };
+  audio?: { muted?: boolean; volume?: number /* 0 to 1, default 1 */ };
+}
+
+export function audioVolume(layers: LayerSettings | undefined): number {
+  if (layers?.audio?.muted) return 0;
+  const v = layers?.audio?.volume;
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
 }
 
 export interface EmojiSuggestion {

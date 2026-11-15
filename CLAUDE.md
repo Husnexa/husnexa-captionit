@@ -74,6 +74,7 @@ npm run eval
     │   ├── accuracyScore.ts         # Word error rate + timing error against a reference (used by npm run eval)
     │   ├── stylePacks.ts            # One-click styles (caption look + colours + position + effects + grade) and applyStylePack()
     │   ├── stylePreview.ts          # Draws a style preview onto a canvas (shares drawVideoEffects with the stage)
+    │   ├── timelineMath.ts          # Pure timeline maths: group drag/trim with snapping, nudge, duplicate, box select, zoom slider (tested)
     │   ├── frameGeometry.ts         # Pure framing maths: crop, where the picture lands, blur areas, caption placement (tested)
     │   ├── chunkPlan.ts             # Silence-based parts for Gemini (planChunks) and merging their phrases
     │   ├── myWords.ts               # "My words" list: sanitize, cache tag, load/save from the browser
@@ -89,7 +90,7 @@ npm run eval
         ├── MyWordsPanel.tsx         # Editor for the "My words" list
         ├── StyleAndEmojiPanel.tsx   # Typography presets, font scale (70%–160%), custom .ttf/.otf font upload, Y-position, 5 Hz emojis, VHS sliders
         ├── OverlayPanel.tsx         # Caption look, tint, grain, light leaks, progress bar, title card
-        ├── TimelineScrubber.tsx     # Draggable caption/emoji timeline tracks
+        ├── TimelineScrubber.tsx     # Layered timeline: Captions, Emojis, Video (frame strip), Audio (waveform, mute, volume); multi-select, snapping, zoom slider
         ├── SystemSetupModal.tsx     # Gemini key, Python/Whisper/ffmpeg status and installer
         ├── StyleGallery.tsx         # Styles gallery: previews on a real frame of the clip, categories, My presets
         ├── ShortcutsModal.tsx       # Keyboard shortcut cheat sheet (press ?)
@@ -109,6 +110,7 @@ npm run eval
   - `words`: `Word[]` (`{ text, start, end, confidence }`)
   - `captions`: `Caption[]` (`{ id, index, text, start, end, words[], activeWordHighlight }`)
   - `emojiSegments`: `EmojiSegment[]` (`{ id, emoji, start, end, frequencyHz: 5 }`)
+  - `layers?`: `{ captions?: { hidden, locked }, emojis?: { hidden, locked }, audio?: { muted, volume } }`. Hidden layers are not drawn in the preview or Save Video; `audioVolume()` sets the preview volume and, below 100%, a WebAudio gain on the recorded sound.
 
 ---
 
@@ -142,6 +144,14 @@ A style is a `StylePack` in `src/utils/stylePacks.ts`. `applyStylePack()` (and `
 
 ### A7. No HTML export
 The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd`, `/api/jobs/:id/render`) was removed; nothing in the UI used it. On start, `removeHtmlExportLeftovers()` deletes those generated files from job folders, including the `input.mp4` copy of the video when the uploaded original is still there. Job folders now hold only `job.meta.json`, `captions.json`, `transcript.json`, `captions.srt` and `waveform.json`.
+
+### A8. Timeline (`TimelineScrubber.tsx`)
+- One scroll area with a sticky layer-header column and ruler. Rows: Captions, Emojis, Video, Audio; each row height is draggable (saved in `localStorage`), as is the whole panel.
+- Blocks are memoised (`Block`) and get stable handlers through `apiRef`, so playback (a new `currentTime` every frame) only moves the playhead; the waveform and frame strip are drawn only for the visible part on scroll/zoom.
+- Every drag is captured on the scroll area (`dragRef`: block, word tick, scrub, box select, row resize). Moves take all selected blocks across both tracks; trims change only the grabbed block. All maths is in `timelineMath.ts`.
+- Changes go through `onUpdateTimeline({ captions?, emojiSegments?, layers? })` so a move across tracks is one undo step.
+- Wheel scrolls sideways; Ctrl + wheel / pinch zooms at the pointer (native non-passive listener). Alt + ←/→ nudges (App's arrow seek ignores Alt), Ctrl+D duplicates, Ctrl+A selects all, Esc clears.
+- The frame strip is made in the browser by seeking a hidden `<video>` (`useFilmstrip`, cached for 4 clips).
 
 ### B. Manual Video Aspect Ratio & Framing (`VideoStageCompositor.tsx` & `StyleAndEmojiPanel.tsx`)
 - Uploaded videos default to **`original`** (preserving their exact native width & height without forced 9:16 cropping).

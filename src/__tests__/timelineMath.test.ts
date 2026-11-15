@@ -1,0 +1,135 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  computeDrag,
+  duplicateAfter,
+  findActiveIndex,
+  itemKey,
+  itemsInRange,
+  parseItemKey,
+  retimeCaption,
+  sliderToZoom,
+  zoomToSlider,
+  MAX_ZOOM,
+  TimedItem,
+  TrackId,
+} from '../utils/timelineMath.ts';
+
+const caps: TimedItem[] = [
+  { id: 'a', start: 0, end: 2 },
+  { id: 'b', start: 3, end: 5 },
+  { id: 'c', start: 8, end: 9 },
+];
+const emos: TimedItem[] = [{ id: 'e', start: 5.5, end: 7 }];
+const tracks: Record<TrackId, TimedItem[]> = { cap: caps, emo: emos };
+const base = { tracks, duration: 10, minLen: 0.3 };
+
+describe('item keys', () => {
+  it('round-trips, even with a colon in the id', () => {
+    assert.deepEqual(parseItemKey(itemKey('emo', 'x:1')), { track: 'emo', id: 'x:1' });
+  });
+});
+
+describe('computeDrag: move', () => {
+  it('moves one block but not into its neighbours', () => {
+    const r = computeDrag({ ...base, grabbed: { track: 'cap', id: 'b' }, selected: new Set(), mode: 'move', delta: 5 });
+    assert.deepEqual(r.ranges.get('cap:b'), { start: 6, end: 8 });
+    const back = computeDrag({ ...base, grabbed: { track: 'cap', id: 'b' }, selected: new Set(), mode: 'move', delta: -5 });
+    assert.deepEqual(back.ranges.get('cap:b'), { start: 2, end: 4 });
+  });
+
+  it('moves a selection together, across tracks, limited by the tightest block', () => {
+    const selected = new Set(['cap:b', 'emo:e']);
+    const r = computeDrag({ ...base, grabbed: { track: 'cap', id: 'b' }, selected, mode: 'move', delta: 3 });
+    // b stops at c (start 8), so +3 is allowed; e may go up to the clip end (10), so +3 fits it too
+    assert.deepEqual(r.ranges.get('cap:b'), { start: 6, end: 8 });
+    assert.deepEqual(r.ranges.get('emo:e'), { start: 8.5, end: 10 });
+    const far = computeDrag({ ...base, grabbed: { track: 'cap', id: 'b' }, selected, mode: 'move', delta: 9 });
+    assert.deepEqual(far.ranges.get('emo:e'), { start: 8.5, end: 10 });
+  });
+
+  it('snaps to other blocks and the playhead, on any track', () => {
+    const r = computeDrag({
+      ...base,
+      grabbed: { track: 'cap', id: 'b' },
+      selected: new Set(),
+      mode: 'move',
+      delta: 0.45,
+      snap: { extraTargets: [], tolerance: 0.1 },
+    });
+    // b's end (5.45) snaps to e's start (5.5)
+    assert.deepEqual(r.ranges.get('cap:b'), { start: 3.5, end: 5.5 });
+    assert.equal(r.snapAt, 5.5);
+    const ph = computeDrag({
+      ...base,
+      grabbed: { track: 'cap', id: 'b' },
+      selected: new Set(),
+      mode: 'move',
+      delta: 1.04,
+      snap: { extraTargets: [4], tolerance: 0.1 },
+    });
+    assert.equal(ph.snapAt, 4);
+    assert.deepEqual(ph.ranges.get('cap:b'), { start: 4, end: 6 });
+  });
+
+  it('does not snap without snapping on', () => {
+    const r = computeDrag({ ...base, grabbed: { track: 'cap', id: 'b' }, selected: new Set(), mode: 'move', delta: 0.45, snap: null });
+    assert.deepEqual(r.ranges.get('cap:b'), { start: 3.45, end: 5.45 });
+    assert.equal(r.snapAt, null);
+  });
+});
+
+describe('computeDrag: trim', () => {
+  it('trims only the grabbed block, keeping a minimum length and its neighbours', () => {
+    const left = computeDrag({ ...base, grabbed: { track: 'cap', id: 'b' }, selected: new Set(['cap:b', 'emo:e']), mode: 'left', delta: -2 });
+    assert.deepEqual(left.ranges.get('cap:b'), { start: 2, end: 5 });
+    assert.equal(left.ranges.size, 1);
+    const right = computeDrag({ ...base, grabbed: { track: 'cap', id: 'b' }, selected: new Set(), mode: 'right', delta: -5 });
+    assert.deepEqual(right.ranges.get('cap:b'), { start: 3, end: 3.3 });
+  });
+});
+
+describe('duplicateAfter', () => {
+  let n = 0;
+  const makeId = () => `new${++n}`;
+
+  it('places copies right after the selection', () => {
+    const out = duplicateAfter({ cap: [{ id: 'a', start: 0, end: 2 }], emo: [] }, new Set(['cap:a']), 10, makeId);
+    assert.ok(out);
+    assert.deepEqual(out!.cap.map(({ from, start, end }) => ({ from, start, end })), [{ from: 'a', start: 2, end: 4 }]);
+  });
+
+  it('refuses when a copy would land on another block or past the end', () => {
+    assert.equal(duplicateAfter(tracks, new Set(['cap:a']), 10, makeId), null);
+    assert.equal(duplicateAfter(tracks, new Set(['cap:c']), 9.5, makeId), null);
+  });
+});
+
+describe('selection and playback helpers', () => {
+  it('finds blocks inside a time range', () => {
+    assert.deepEqual(itemsInRange({ cap: caps, emo: emos }, 4, 6).sort(), ['cap:b', 'emo:e']);
+    assert.deepEqual(itemsInRange({ cap: caps }, 2.1, 2.9), []);
+  });
+
+  it('finds the block playing now', () => {
+    assert.equal(findActiveIndex(caps, 1), 0);
+    assert.equal(findActiveIndex(caps, 2.5), -1);
+    assert.equal(findActiveIndex(caps, 8.5), 2);
+    assert.equal(findActiveIndex([], 1), -1);
+  });
+
+  it('maps the zoom slider both ways', () => {
+    assert.equal(sliderToZoom(0), 1);
+    assert.ok(Math.abs(sliderToZoom(100) - MAX_ZOOM) < 1e-9);
+    assert.ok(Math.abs(zoomToSlider(sliderToZoom(37)) - 37) < 1e-9);
+  });
+
+  it('keeps word positions when re-timing a caption', () => {
+    const c = retimeCaption(
+      { id: 'x', start: 0, end: 2, text: 'a b', words: [{ text: 'a', start: 0, end: 1 }, { text: 'b', start: 1, end: 2 }] } as any,
+      10,
+      14
+    );
+    assert.deepEqual(c.words!.map((w) => [w.start, w.end]), [[10, 12], [12, 14]]);
+  });
+});

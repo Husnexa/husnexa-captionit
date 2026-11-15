@@ -58,25 +58,56 @@ interface CaptionEditorPanelProps {
   onImportCaptions?: (captions: Caption[]) => void;
 }
 
-const URDU_PUNJABI_SPECIAL_CHARS = [
-  'ٹ',
-  'ڈ',
-  'ڑ',
-  'ں',
-  'ہ',
-  'ھ',
-  'ے',
-  'ئ',
-  'ؤ',
-  'گ',
-  'چ',
-  'پ',
-  'ژ',
-  'خ',
-  'غ',
-  'ق',
-  'ع',
-  '۔',
+/** Character pad groups: the whole Urdu alphabet, vowel marks, Punjabi/Saraiki letters, punctuation and digits. */
+const CHAR_PAD_GROUPS: { id: string; label: string; chars: { ch: string; name?: string }[] }[] = [
+  {
+    id: 'letters',
+    label: 'Letters',
+    chars: [
+      'ا', 'آ', 'ب', 'پ', 'ت', 'ٹ', 'ث', 'ج', 'چ', 'ح', 'خ', 'د', 'ڈ', 'ذ', 'ر', 'ڑ', 'ز', 'ژ', 'س', 'ش',
+      'ص', 'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ک', 'گ', 'ل', 'م', 'ن', 'ں', 'و', 'ہ', 'ھ', 'ء', 'ی', 'ے',
+      'ئ', 'ؤ', 'أ', 'ۂ', 'ۃ', 'ۓ',
+    ].map((ch) => ({ ch })),
+  },
+  {
+    id: 'marks',
+    label: 'Vowel marks',
+    chars: [
+      { ch: '\u064E', name: 'zabar' },
+      { ch: '\u0650', name: 'zer' },
+      { ch: '\u064F', name: 'pesh' },
+      { ch: '\u0651', name: 'shad (tashdeed)' },
+      { ch: '\u0652', name: 'jazm' },
+      { ch: '\u0670', name: 'khari zabar' },
+      { ch: '\u064B', name: 'do zabar' },
+      { ch: '\u064D', name: 'do zer' },
+      { ch: '\u064C', name: 'do pesh' },
+      { ch: '\u0654', name: 'hamza on top' },
+      { ch: '\u0657', name: 'ulta pesh' },
+      { ch: '\u0656', name: 'khari zer' },
+    ],
+  },
+  {
+    id: 'punjabi',
+    label: 'Punjabi / Saraiki',
+    chars: [
+      { ch: 'ݨ', name: 'nuun with tah (Punjabi ṇ)' },
+      { ch: 'ڻ', name: 'nuun with tah (Saraiki)' },
+      { ch: 'ٻ', name: 'implosive b' },
+      { ch: 'ڄ', name: 'implosive j' },
+      { ch: 'ݙ', name: 'implosive d' },
+      { ch: 'ڳ', name: 'implosive g' },
+      { ch: 'ڵ', name: 'lam with v' },
+      { ch: 'ۏ', name: 'waw with dot' },
+    ],
+  },
+  {
+    id: 'punct',
+    label: 'Punctuation & numbers',
+    chars: [
+      '۔', '،', '؟', '؛', '٪', '٫', '«', '»', 'ﷺ', '۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹',
+    ].map((ch) => ({ ch })),
+  },
 ];
 
 export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
@@ -98,6 +129,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
   const [showMoreTools, setShowMoreTools] = useState<boolean>(false);
   const [showFindReplace, setShowFindReplace] = useState<boolean>(false);
   const [showMyWords, setShowMyWords] = useState<boolean>(false);
+  const [padGroup, setPadGroup] = useState<string>('letters');
   /** Feedback for the word chip's "My words" button: the word last added, or a problem. */
   const [myWordNote, setMyWordNote] = useState<string>('');
   const [followPlayhead, setFollowPlayhead] = useState<boolean>(true);
@@ -706,20 +738,46 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             )}
           </div>
 
-          {/* One-Click Special Urdu & Punjabi Characters */}
+          {/* One-click Urdu & Punjabi characters, in groups */}
           <div className="flex flex-wrap items-center gap-1">
-            <span className="text-[11px] text-slate-400 mr-1">Insert Letter:</span>
-            {URDU_PUNJABI_SPECIAL_CHARS.map((ch) => (
-              <button
-                key={ch}
-                type="button"
-                onClick={() => handleInsertChar(ch)}
-                className="w-6 h-6 flex items-center justify-center text-sm font-urdu bg-[#0B0F17] hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-slate-800 hover:border-amber-500/40 rounded transition-colors"
-                title={`Insert ${ch} at cursor`}
-              >
-                {ch}
-              </button>
-            ))}
+            <span className="text-[11px] text-slate-400 mr-1">Insert:</span>
+            <div role="tablist" aria-label="Character groups" className="flex flex-wrap items-center gap-1 mr-1">
+              {CHAR_PAD_GROUPS.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={padGroup === g.id}
+                  onClick={() => setPadGroup(g.id)}
+                  className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${
+                    padGroup === g.id
+                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                      : 'border-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1" dir="rtl">
+            {(CHAR_PAD_GROUPS.find((g) => g.id === padGroup) ?? CHAR_PAD_GROUPS[0]).chars.map(({ ch, name }) => {
+              // Vowel marks are shown on a dotted circle so they can be seen
+              const isMark = /[\u064B-\u065F\u0670]/.test(ch);
+              return (
+                <button
+                  key={ch}
+                  type="button"
+                  onClick={() => handleInsertChar(ch)}
+                  className="min-w-7 h-7 px-1 flex items-center justify-center text-base font-urdu bg-[#0B0F17] hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-slate-800 hover:border-amber-500/40 rounded transition-colors"
+                  title={name ? `Insert ${name}` : `Insert ${ch} at the cursor`}
+                >
+                  {isMark ? `\u25CC${ch}` : ch}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex">
             <span className="text-[11px] text-slate-500 ml-auto hidden xl:inline">
               Tip: Click any word chip below a line to correct just that word
             </span>

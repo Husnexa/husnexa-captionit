@@ -262,6 +262,9 @@ export default function App() {
       } else if (e.code === 'Space') {
         e.preventDefault();
         setIsPlaying((p) => !p);
+      } else if (e.altKey) {
+        // Alt + arrows nudge the selected timeline blocks (handled by the timeline)
+        return;
       } else if (e.code === 'ArrowLeft') {
         e.preventDefault();
         setCurrentTime((t) => Math.max(0, Number((t - (e.shiftKey ? 0.2 : 1.0)).toFixed(2))));
@@ -1307,15 +1310,12 @@ export default function App() {
           duration={activeJob.project.video.duration}
           currentTime={currentTime}
           isPlaying={isPlaying}
+          videoUrl={activeJob.project.video.videoUrl}
           captions={activeJob.project.captions}
           emojiSegments={activeJob.project.emojiSegments}
+          layers={activeJob.project.layers}
           onSeek={(t) => setCurrentTime(t)}
-          onUpdateCaptions={(nextCaptions) =>
-            handleUpdateProject({ ...activeJob.project, captions: nextCaptions })
-          }
-          onUpdateEmojis={(nextSegments) =>
-            handleUpdateProject({ ...activeJob.project, emojiSegments: nextSegments })
-          }
+          onUpdateTimeline={(patch) => handleUpdateProject({ ...activeJob.project, ...patch })}
         />
       </div>
 

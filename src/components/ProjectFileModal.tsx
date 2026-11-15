@@ -7,6 +7,7 @@ import {
   DEFAULT_RETRO_GRADING,
   EmojiSegment,
   FrameRect,
+  LayerSettings,
   RetroGrading,
   StyleConfig,
   Word,
@@ -38,6 +39,19 @@ type JsonRecord = Record<string, unknown>;
 
 function asRecord(value: unknown): JsonRecord | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as JsonRecord) : null;
+}
+
+function sanitizeLayers(raw: JsonRecord): LayerSettings {
+  const flags = (v: unknown) => {
+    const r = asRecord(v) ?? {};
+    return { hidden: r.hidden === true, locked: r.locked === true };
+  };
+  const audio = asRecord(raw.audio) ?? {};
+  return {
+    captions: flags(raw.captions),
+    emojis: flags(raw.emojis),
+    audio: { muted: audio.muted === true, volume: Math.min(1, Math.max(0, asNumber(audio.volume, 1))) },
+  };
 }
 
 function asNumber(value: unknown, fallback: number): number {
@@ -196,6 +210,7 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
     captions,
     emojiSegments,
     words: words.length > 0 ? words : fallbackWords,
+    ...(asRecord(raw.layers) ? { layers: sanitizeLayers(asRecord(raw.layers)!) } : {}),
   };
 }
 

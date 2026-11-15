@@ -19,6 +19,7 @@ import {
 import {
   ASPECT_DIMENSIONS,
   AspectRatioPreset,
+  audioVolume,
   BlurRegion,
   Caption,
   CaptionsProject,
@@ -482,6 +483,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordStopTimerRef = useRef<number | null>(null);
   const exportUrlsRef = useRef<Set<string>>(new Set());
+  const exportAudioCtxRef = useRef<AudioContext | null>(null);
 
   const [overlayOnlyPreview, setOverlayOnlyPreview] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
@@ -576,6 +578,13 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       vid.pause();
     }
   }, [isPlaying, video.videoUrl]);
+
+  // The preview plays at the Audio layer's volume
+  const layerVolume = audioVolume(project.layers);
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (vid) vid.volume = layerVolume;
+  }, [layerVolume, video.videoUrl]);
 
   // Load custom font into document.fonts if customFontUrl is configured
   useEffect(() => {
@@ -753,8 +762,9 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       let anchorX = clampCenter(wantX, captionFontSize * 3, W, edgeMargin);
       let anchorY = clampCenter(wantY, captionFontSize * 1.6, H, edgeMargin);
 
-      const activeCaption = captions.find((c) => t >= c.start && t <= c.end);
-      const activeEmojiSeg = emojiSegments.find((s) => t >= s.start && t <= s.end);
+      // Layers hidden on the timeline are left out of the preview and the saved video
+      const activeCaption = project.layers?.captions?.hidden ? undefined : captions.find((c) => t >= c.start && t <= c.end);
+      const activeEmojiSeg = project.layers?.emojis?.hidden ? undefined : emojiSegments.find((s) => t >= s.start && t <= s.end);
 
       if (activeCaption) {
         let alpha = 1.0;
@@ -1339,8 +1349,20 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             : typeof vidAny.mozCaptureStream === 'function'
             ? vidAny.mozCaptureStream()
             : undefined;
-        if (vidStream) {
-          vidStream.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
+        const volume = audioVolume(project.layers);
+        if (vidStream && volume > 0) {
+          if (volume > 0.999 || typeof AudioContext === 'undefined') {
+            vidStream.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
+          } else if (vidStream.getAudioTracks().length > 0) {
+            // Turn the sound down to the Audio layer's volume before recording it
+            const actx = new AudioContext();
+            exportAudioCtxRef.current = actx;
+            const gain = actx.createGain();
+            gain.gain.value = volume;
+            const dest = actx.createMediaStreamDestination();
+            actx.createMediaStreamSource(vidStream).connect(gain).connect(dest);
+            dest.stream.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
+          }
         }
       } catch {}
     }
@@ -1369,6 +1391,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
     recorder.onstop = async () => {
       const blob = new Blob(chunks, { type: mimeType });
+      if (exportAudioCtxRef.current) {
+        void exportAudioCtxRef.current.close().catch(() => {});
+        exportAudioCtxRef.current = null;
+      }
       setIsRecordingBrowser(false);
       const save = (href: string, fileName: string) => {
         const a = document.createElement('a');
@@ -1821,7 +1847,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           <video
             ref={videoRef}
             src={video.videoUrl}
-            muted={isMuted}
+            muted={isMuted || audioVolume(project.layers) === 0}
             playsInline
             onLoadedMetadata={handleLoadedMetadata}
             onSeeked={() => setFrameTick((n) => n + 1)}
