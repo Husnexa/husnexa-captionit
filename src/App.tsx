@@ -991,6 +991,15 @@ export default function App() {
                 },
               })
             }
+            onUpdateStyle={(patch) =>
+              handleUpdateProject({
+                ...activeJob.project,
+                style: {
+                  ...activeJob.project.style,
+                  ...patch,
+                },
+              })
+            }
             sampleType={activeJob.sampleType}
             exportRequest={exportRequest}
             onExportStateChange={setExportState}

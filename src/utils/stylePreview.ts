@@ -1,6 +1,7 @@
 import { resolveOverlay, StyleConfig } from '../types/studio';
 import { drawVideoEffects } from '../components/VideoStageCompositor';
 import { normalizeUrduText } from './urduSegmenter';
+import { clampCaptionPos, clampCenter } from './frameGeometry';
 
 export const PREVIEW_WIDTH = 520;
 export const PREVIEW_HEIGHT = 293;
@@ -57,7 +58,8 @@ export function drawStylePreview(
   const text = normalizeUrduText(o.text);
   if (text) {
     const fontSize = Math.round(44 * scale * (style.fontScale ?? 1));
-    const anchorY = H * (style.position ?? 0.6);
+    const wantX = W * clampCaptionPos(style.positionX ?? 0.5);
+    const wantY = H * clampCaptionPos(style.position ?? 0.6);
     ctx.save();
     ctx.direction = 'rtl';
     ctx.textAlign = 'center';
@@ -67,8 +69,12 @@ export function drawStylePreview(
     const maxW = W * 0.88;
     const fit = Math.min(1, maxW / Math.max(1, fullW));
     const tokens = text.split(/\s+/).filter(Boolean);
+    // Same rule as the stage: keep the caption inside the frame
+    const margin = 14 * scale;
+    const anchorX = clampCenter(wantX, fullW * fit + 60 * scale, W, margin);
+    const anchorY = clampCenter(wantY, fontSize * 1.5, H, margin);
 
-    ctx.translate(W / 2, anchorY);
+    ctx.translate(anchorX, anchorY);
     ctx.scale(fit, fit);
 
     if (retro && g && g.chromaticAberration > 0.02) {

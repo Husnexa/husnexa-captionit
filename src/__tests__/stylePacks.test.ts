@@ -66,4 +66,26 @@ describe('style packs', () => {
     assert.equal(next.style.fontFamily, 'Saved Font');
     assert.equal(next.style.credit, '@me');
   });
+
+  it('keeps a caption spot placed by hand, and uses the style spot otherwise', () => {
+    const project = createInitialSampleJobs()[0].project;
+    const pack = byId('chai-cafe');
+    const placed = { ...project, style: { ...project.style, position: 0.2, positionX: 0.3, positionLocked: true } };
+    const kept = applyStylePack(placed, pack);
+    assert.equal(kept.style.position, 0.2);
+    assert.equal(kept.style.positionX, 0.3);
+    assert.equal(kept.style.positionLocked, true);
+
+    const loose = { ...placed, style: { ...placed.style, positionLocked: false } };
+    const moved = applyStylePack(loose, pack);
+    assert.equal(moved.style.position, pack.style.position ?? loose.style.position);
+    assert.equal(moved.style.positionX, 0.5);
+
+    const preset = { ...project.style, position: 0.7, positionX: 0.8, positionLocked: true };
+    assert.equal(applyCustomPreset(placed, preset).style.position, 0.2);
+    const fromPreset = applyCustomPreset(loose, preset);
+    assert.equal(fromPreset.style.position, 0.7);
+    assert.equal(fromPreset.style.positionX, 0.8);
+    assert.equal(fromPreset.style.positionLocked, false);
+  });
 });

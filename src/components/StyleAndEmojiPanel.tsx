@@ -598,12 +598,12 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
           </div>
         </div>
 
-        {/* Vertical Position & Font Size Sliders */}
+        {/* Caption Position & Font Size Sliders */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1">
             <div className="flex items-center justify-between text-xs">
               <span className="text-slate-300 font-medium">
-                Vertical Caption Position
+                Caption Height
               </span>
               <span className="font-mono tabular-nums text-amber-300">
                 {Math.round(project.style.position * 100)}% down frame
@@ -611,13 +611,58 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
             </div>
             <input
               type="range"
-              min="0.20"
-              max="0.78"
+              min="0.05"
+              max="0.95"
               step="0.01"
               value={project.style.position}
-              onChange={(e) => updateStyle({ position: parseFloat(e.target.value) })}
+              onChange={(e) => updateStyle({ position: parseFloat(e.target.value), positionLocked: true })}
               className="w-full accent-amber-500"
             />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-300 font-medium">
+                Caption Across
+              </span>
+              <span className="font-mono tabular-nums text-amber-300">
+                {Math.abs((project.style.positionX ?? 0.5) - 0.5) < 0.005
+                  ? 'centre'
+                  : `${Math.round((project.style.positionX ?? 0.5) * 100)}% from left`}
+              </span>
+            </div>
+            <input
+              type="range"
+              min="0.05"
+              max="0.95"
+              step="0.01"
+              value={project.style.positionX ?? 0.5}
+              onChange={(e) => updateStyle({ positionX: parseFloat(e.target.value), positionLocked: true })}
+              className="w-full accent-amber-500"
+            />
+          </div>
+
+          <div className="sm:col-span-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+            <span>Tip: drag a caption on the video to place all of them.</span>
+            {Math.abs((project.style.positionX ?? 0.5) - 0.5) >= 0.005 && (
+              <button
+                type="button"
+                onClick={() => updateStyle({ positionX: 0.5, positionLocked: true })}
+                className="px-2 py-0.5 rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800"
+              >
+                Centre across
+              </button>
+            )}
+            {project.style.positionLocked && (
+              <button
+                type="button"
+                onClick={() => updateStyle({ positionLocked: false })}
+                className="px-2 py-0.5 rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800"
+                title="Right now picking a style keeps your caption spot. Click to let styles place captions again."
+              >
+                Let styles place captions
+              </button>
+            )}
           </div>
 
           <div className="space-y-1">

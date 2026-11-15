@@ -156,12 +156,20 @@ export const STYLE_CATEGORIES: StyleCategory[] = ['Poetry', 'Social', 'Clean', '
  * Applies one of the person's saved presets. Like a pack, it replaces the effects and grading of the
  * current style instead of stacking on them; the credit line and captions are left alone.
  */
+/** Caption spot to keep: the person's own when they placed captions by hand, else the style's. */
+function placement(project: CaptionsProject, from: Partial<StyleConfig>): Partial<StyleConfig> {
+  const s = project.style;
+  if (s.positionLocked) return { position: s.position, positionX: s.positionX ?? 0.5, positionLocked: true };
+  return { position: from.position ?? s.position, positionX: from.positionX ?? 0.5, positionLocked: false };
+}
+
 export function applyCustomPreset(project: CaptionsProject, preset: StyleConfig): CaptionsProject {
   return {
     ...project,
     style: {
       ...project.style,
       ...preset,
+      ...placement(project, preset),
       credit: project.style.credit,
       grading: preset.grading ?? NO_GRADING,
       overlay: { ...(preset.overlay || {}) },
@@ -179,6 +187,7 @@ export function applyStylePack(project: CaptionsProject, pack: StylePack): Capti
     style: {
       ...project.style,
       ...pack.style,
+      ...placement(project, pack.style),
       preset: pack.id,
       fontScale: pack.style.fontScale ?? 1,
       grading: pack.style.grading ?? NO_GRADING,

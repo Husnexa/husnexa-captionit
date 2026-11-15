@@ -74,6 +74,7 @@ npm run eval
     │   ├── accuracyScore.ts         # Word error rate + timing error against a reference (used by npm run eval)
     │   ├── stylePacks.ts            # One-click styles (caption look + colours + position + effects + grade) and applyStylePack()
     │   ├── stylePreview.ts          # Draws a style preview onto a canvas (shares drawVideoEffects with the stage)
+    │   ├── frameGeometry.ts         # Pure framing maths: crop, where the picture lands, blur areas, caption placement (tested)
     │   ├── chunkPlan.ts             # Silence-based parts for Gemini (planChunks) and merging their phrases
     │   ├── myWords.ts               # "My words" list: sanitize, cache tag, load/save from the browser
     │   └── samplePresets.ts         # Built-in reference clips/captions
@@ -101,8 +102,10 @@ npm run eval
 ## 4. Core Data Models (`src/types/studio.ts`)
 
 - **`CaptionsProject`**:
-  - `video`: `{ file, width, height, nativeWidth, nativeHeight, fps, duration, aspectPreset ('original' | '9:16' | '1:1' | '4:5' | '16:9'), fitMode ('contain' | 'cover' | 'stretch'), blurPadding, zoom (0.5–2.5), panX, panY }`
-  - `style`: `{ preset ('Yellow Pop' | 'White Clean' | 'Cyan Glow' | 'Red Alert'), fontFamily, customFontUrl, customFontName, fontSize, fontScale (0.7–1.6), positionY (50–90%), showEmojis, emojis[], vhs: { scanlines, rgbShift, noise, vignette, warmTint } }`
+  - `video`: `{ file, width, height, nativeWidth, nativeHeight, fps, duration, aspectPreset ('original' | '9:16' | '1:1' | '4:5' | '16:9'), fitMode ('contain' | 'cover' | 'stretch'), blurPadding, zoom (0.5–2.5), panX, panY, crop?, blurAll?, blurRegions? }`
+    - `crop`: `{ x, y, w, h }` fractions of the original picture (left out = whole picture). With `original` the frame is the cropped size.
+    - `blurAll`: 0 (off) to 1. `blurRegions`: `{ id, x, y, w, h, shape ('rect' | 'ellipse'), mode ('blur' | 'pixelate'), strength, start?, end? }`, placed in picture fractions so they stay on the same spot when crop/zoom/pan change.
+  - `style`: `{ preset ('Yellow Pop' | 'White Clean' | 'Cyan Glow' | 'Red Alert'), fontFamily, customFontUrl, customFontName, fontSize, fontScale (0.7–1.6), position (caption height 0.05–0.95), positionX (across, default 0.5), positionLocked, showEmojis, emojis[], vhs: { scanlines, rgbShift, noise, vignette, warmTint } }`
   - `words`: `Word[]` (`{ text, start, end, confidence }`)
   - `captions`: `Caption[]` (`{ id, index, text, start, end, words[], activeWordHighlight }`)
   - `emojiSegments`: `EmojiSegment[]` (`{ id, emoji, start, end, frequencyHz: 5 }`)
@@ -144,6 +147,9 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 - Uploaded videos default to **`original`** (preserving their exact native width & height without forced 9:16 cropping).
 - Users can switch at any time between `Original`, `9:16`, `1:1`, `4:5`, and `16:9`.
 - Framing controls include **Fit (`contain`)**, **Fill (`cover`)**, **Stretch (`stretch`)**, **Blur Background Bars**, **Zoom (`50%–250%`)**, and **Drag-on-Canvas Panning (`panX`, `panY`)**.
+- **Crop** (toolbar): drag a box over the whole picture (Free, 9:16, 4:5, 1:1, 16:9); applied as the `drawImage` source rect before fit/zoom/pan.
+- **Blur** (toolbar): whole-video blur plus blur/pixelate areas (box or oval, optional time range); drawn on the picture before effects and captions. Areas do not follow moving objects.
+- **Caption dragging**: in the default tool, dragging the caption sets `style.positionX`/`position` for every caption (snaps to centre; Shift skips the snap). Each caption is nudged to stay inside the frame (`clampCenter`). Placing captions by hand sets `positionLocked`, so `applyStylePack`/`applyCustomPreset` keep the spot; "Let styles place captions" clears it. Crop/blur boxes and the caption outline are HTML over the canvas, so they never reach the export.
 - All framing settings are shared by the live canvas preview and the Save Video export.
 
 ### C. Urdu & Punjabi Word Correction Suite (`CaptionEditorPanel.tsx`)

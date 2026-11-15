@@ -11,14 +11,21 @@ import {
   Move,
   SlidersHorizontal,
   Expand,
+  Crop,
+  Droplets,
+  Trash2,
+  Plus,
 } from 'lucide-react';
 import {
   ASPECT_DIMENSIONS,
   AspectRatioPreset,
+  BlurRegion,
   Caption,
   CaptionsProject,
+  FrameRect,
   OverlayConfig,
   resolveOverlay,
+  StyleConfig,
   VideoFitMode,
   VideoMetadata,
 } from '../types/studio';
@@ -26,6 +33,151 @@ import {
   getEmojiBlinkOpacity,
   normalizeUrduText,
 } from '../utils/urduSegmenter';
+import {
+  clampCaptionPos,
+  clampCenter,
+  computeVideoBox,
+  cropForAspect,
+  croppedSize,
+  dragRect,
+  frameToPictureScale,
+  FULL_RECT,
+  isBlurRegionActive,
+  isFullCrop,
+  pictureRectToFrame,
+  pointInRect,
+  RectHandle,
+  sanitizeCrop,
+  snapTo,
+  VideoBox,
+} from '../utils/frameGeometry';
+
+/* ------------------------------------------------------------------ */
+/* Blur areas                                                           */
+/* ------------------------------------------------------------------ */
+
+let blurScratch: HTMLCanvasElement | null = null;
+let pixelScratch: HTMLCanvasElement | null = null;
+
+function scratchCanvas(which: 'blur' | 'pixel', w: number, h: number): HTMLCanvasElement {
+  let c = which === 'blur' ? blurScratch : pixelScratch;
+  if (!c) {
+    c = document.createElement('canvas');
+    if (which === 'blur') blurScratch = c;
+    else pixelScratch = c;
+  }
+  if (c.width !== w) c.width = w;
+  if (c.height !== h) c.height = h;
+  return c;
+}
+
+/** Blurs the whole frame and/or the active blur areas, on top of the picture drawn so far. */
+function drawBlurEffects(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  t: number,
+  scale: number,
+  blurAll: number,
+  regions: BlurRegion[],
+  box: VideoBox,
+  srcW: number,
+  srcH: number
+) {
+  if (blurAll > 0.01) {
+    const px = Math.max(1, Math.round(blurAll * 40 * scale));
+    const s = scratchCanvas('blur', W, H);
+    const sctx = s.getContext('2d');
+    if (sctx) {
+      sctx.clearRect(0, 0, W, H);
+      sctx.drawImage(ctx.canvas, 0, 0);
+      ctx.save();
+      ctx.filter = `blur(${px}px)`;
+      // Drawn a little larger so the blurred edges do not fade to the sharp picture underneath
+      const m = px * 2;
+      ctx.drawImage(s, -m, -m, W + m * 2, H + m * 2);
+      ctx.restore();
+    }
+  }
+
+  for (const r of regions) {
+    if (!isBlurRegionActive(r, t)) continue;
+    const fr = pictureRectToFrame(r, box, srcW, srcH);
+    const x0 = Math.max(0, Math.floor(fr.x));
+    const y0 = Math.max(0, Math.floor(fr.y));
+    const x1 = Math.min(W, Math.ceil(fr.x + fr.w));
+    const y1 = Math.min(H, Math.ceil(fr.y + fr.h));
+    if (x1 - x0 < 2 || y1 - y0 < 2) continue;
+
+    ctx.save();
+    ctx.beginPath();
+    if (r.shape === 'ellipse') {
+      ctx.ellipse(fr.x + fr.w / 2, fr.y + fr.h / 2, fr.w / 2, fr.h / 2, 0, 0, Math.PI * 2);
+    } else {
+      ctx.rect(fr.x, fr.y, fr.w, fr.h);
+    }
+    ctx.clip();
+
+    const strength = Math.min(1, Math.max(0.1, r.strength));
+    if (r.mode === 'pixelate') {
+      const cellsAcross = Math.max(4, Math.round(34 - strength * 28));
+      const cell = Math.max(2, Math.max(fr.w, fr.h) / cellsAcross);
+      const tw = Math.max(1, Math.ceil((x1 - x0) / cell));
+      const th = Math.max(1, Math.ceil((y1 - y0) / cell));
+      const s = scratchCanvas('pixel', tw, th);
+      const sctx = s.getContext('2d');
+      if (sctx) {
+        sctx.imageSmoothingEnabled = true;
+        sctx.clearRect(0, 0, tw, th);
+        sctx.drawImage(ctx.canvas, x0, y0, x1 - x0, y1 - y0, 0, 0, tw, th);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(s, 0, 0, tw, th, x0, y0, tw * cell, th * cell);
+      }
+    } else {
+      const px = Math.max(2, Math.round((6 + strength * 44) * scale));
+      const m = px * 2;
+      const cx0 = Math.max(0, x0 - m);
+      const cy0 = Math.max(0, y0 - m);
+      const cw = Math.min(W, x1 + m) - cx0;
+      const ch = Math.min(H, y1 + m) - cy0;
+      const s = scratchCanvas('blur', cw, ch);
+      const sctx = s.getContext('2d');
+      if (sctx) {
+        sctx.clearRect(0, 0, cw, ch);
+        sctx.drawImage(ctx.canvas, cx0, cy0, cw, ch, 0, 0, cw, ch);
+        ctx.filter = `blur(${px}px)`;
+        ctx.drawImage(s, 0, 0, cw, ch, cx0, cy0, cw, ch);
+        ctx.filter = 'none';
+      }
+    }
+    ctx.restore();
+  }
+}
+
+type StageTool = 'move' | 'crop' | 'blur';
+
+const CROP_RATIOS: { id: string; label: string; ratio: number | null }[] = [
+  { id: 'free', label: 'Free', ratio: null },
+  { id: '9:16', label: '9:16', ratio: 9 / 16 },
+  { id: '4:5', label: '4:5', ratio: 4 / 5 },
+  { id: '1:1', label: '1:1', ratio: 1 },
+  { id: '16:9', label: '16:9', ratio: 16 / 9 },
+];
+
+const HANDLES: { id: RectHandle; className: string; cursor: string }[] = [
+  { id: 'nw', className: 'left-0 top-0 -translate-x-1/2 -translate-y-1/2', cursor: 'nwse-resize' },
+  { id: 'n', className: 'left-1/2 top-0 -translate-x-1/2 -translate-y-1/2', cursor: 'ns-resize' },
+  { id: 'ne', className: 'right-0 top-0 translate-x-1/2 -translate-y-1/2', cursor: 'nesw-resize' },
+  { id: 'e', className: 'right-0 top-1/2 translate-x-1/2 -translate-y-1/2', cursor: 'ew-resize' },
+  { id: 'se', className: 'right-0 bottom-0 translate-x-1/2 translate-y-1/2', cursor: 'nwse-resize' },
+  { id: 's', className: 'left-1/2 bottom-0 -translate-x-1/2 translate-y-1/2', cursor: 'ns-resize' },
+  { id: 'sw', className: 'left-0 bottom-0 -translate-x-1/2 translate-y-1/2', cursor: 'nesw-resize' },
+  { id: 'w', className: 'left-0 top-1/2 -translate-x-1/2 -translate-y-1/2', cursor: 'ew-resize' },
+];
+
+function newBlurId(): string {
+  return `blur-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
 
 /* ------------------------------------------------------------------ */
 /* Overlay drawing helpers                                              */
@@ -267,6 +419,8 @@ interface VideoStageCompositorProps {
   onTimeUpdate: (t: number) => void;
   onTogglePlay: () => void;
   onUpdateVideoMeta?: (patch: Partial<VideoMetadata>) => void;
+  /** Used when the captions are dragged on the stage. */
+  onUpdateStyle?: (patch: Partial<StyleConfig>) => void;
   sampleType?: 'reference-punjabi' | 'clean-ghazal' | 'noisy-street';
   onExportBrowserVideo?: (blobUrl: string, mode: 'composite' | 'overlay') => void;
   /** Start an export from outside (e.g. the Export step). A new nonce starts a new export. */
@@ -295,6 +449,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   onTimeUpdate,
   onTogglePlay,
   onUpdateVideoMeta,
+  onUpdateStyle,
   sampleType,
   onExportBrowserVideo,
   exportRequest,
@@ -306,6 +461,24 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const animFrameRef = useRef<number | null>(null);
   const lastTickRef = useRef<number>(performance.now());
   const dragStateRef = useRef<{ startX: number; startY: number; initPanX: number; initPanY: number } | null>(null);
+  const captionDragRef = useRef<{ startX: number; startY: number; initX: number; initY: number } | null>(null);
+  /** Where the caption (or emoji) was last drawn, in frame pixels, for dragging it. */
+  const captionBoxRef = useRef<FrameRect | null>(null);
+  const captionOutlineRef = useRef<HTMLDivElement | null>(null);
+  const captionHoverRef = useRef<boolean>(false);
+  /** Moving or resizing a crop or blur box: what was grabbed and where it started. */
+  const boxDragRef = useRef<
+    | {
+        kind: 'crop' | 'blur' | 'draw';
+        handle: RectHandle;
+        id?: string;
+        startX: number;
+        startY: number;
+        start: FrameRect;
+        moved: boolean;
+      }
+    | null
+  >(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordStopTimerRef = useRef<number | null>(null);
   const exportUrlsRef = useRef<Set<string>>(new Set());
@@ -313,6 +486,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const [overlayOnlyPreview, setOverlayOnlyPreview] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [framingOpen, setFramingOpen] = useState<boolean>(false);
+  const [stageTool, setStageTool] = useState<StageTool>('move');
+  const [cropDraft, setCropDraft] = useState<FrameRect>(FULL_RECT);
+  const [cropRatioId, setCropRatioId] = useState<string>('free');
+  const [selectedBlurId, setSelectedBlurId] = useState<string | null>(null);
+  const [captionHover, setCaptionHover] = useState<boolean>(false);
+  const [captionGuides, setCaptionGuides] = useState<{ v: boolean; h: boolean } | null>(null);
   // Bumped when the hidden video has a new picture ready, so a paused stage redraws after a seek.
   const [frameTick, setFrameTick] = useState<number>(0);
   const stageRootRef = useRef<HTMLDivElement | null>(null);
@@ -347,15 +526,36 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const panX = video.panX ?? 0;
   const panY = video.panY ?? 0;
   const blurPadding = video.blurPadding ?? true;
+  const cropEditing = stageTool === 'crop';
+  const savedCrop = isFullCrop(video.crop) ? FULL_RECT : sanitizeCrop(video.crop);
+  const blurRegions = video.blurRegions ?? [];
+  const blurAll = video.blurAll ?? 0;
+  const nativeW = video.nativeWidth || video.width || 1280;
+  const nativeH = video.nativeHeight || video.height || 720;
 
-  // Determine active canvas dimensions: if "original", use native video resolution
+  // Determine active canvas dimensions: "original" uses the video's own size (only the cropped part,
+  // except while the crop box is being edited so the whole picture can be seen)
   const dims =
     video.aspect === 'original'
-      ? {
-          width: video.nativeWidth || video.width || 1280,
-          height: video.nativeHeight || video.height || 720,
-        }
+      ? cropEditing
+        ? { width: nativeW, height: nativeH }
+        : croppedSize(nativeW, nativeH, savedCrop)
       : ASPECT_DIMENSIONS[video.aspect] || ASPECT_DIMENSIONS['9:16'];
+
+  /** Size of the picture itself (the hidden video once it has loaded). */
+  const pictureSize = () => {
+    const vid = videoRef.current;
+    return {
+      srcW: (vid && vid.videoWidth) || nativeW,
+      srcH: (vid && vid.videoHeight) || nativeH,
+    };
+  };
+
+  /** Where the picture lands on the frame right now. While cropping, the whole picture is fitted. */
+  const currentVideoBox = (srcW: number, srcH: number): VideoBox =>
+    cropEditing
+      ? computeVideoBox({ frameW: dims.width, frameH: dims.height, srcW, srcH, crop: FULL_RECT, fitMode: 'contain', zoom: 1, panX: 0, panY: 0 })
+      : computeVideoBox({ frameW: dims.width, frameH: dims.height, srcW, srcH, crop: savedCrop, fitMode, zoom, panX, panY });
 
   const duration = video.duration || 42.0;
 
@@ -398,7 +598,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         nativeWidth: vid.videoWidth,
         nativeHeight: vid.videoHeight,
         ...(video.aspect === 'original'
-          ? { width: vid.videoWidth, height: vid.videoHeight }
+          ? croppedSize(vid.videoWidth, vid.videoHeight, savedCrop)
           : {}),
       });
     }
@@ -458,41 +658,27 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           const vid = videoRef.current;
           const srcW = vid.videoWidth || video.nativeWidth || W;
           const srcH = vid.videoHeight || video.nativeHeight || H;
-          const srcRatio = srcW / srcH;
+          const box = currentVideoBox(srcW, srcH);
+          const srcRatio = box.sw / box.sh;
           const dstRatio = W / H;
 
           // Optional blurred background fill when fitting a video with letterbox/pillarbox bars
-          if (fitMode === 'contain' && blurPadding && Math.abs(srcRatio - dstRatio) > 0.03) {
+          if (!cropEditing && fitMode === 'contain' && blurPadding && Math.abs(srcRatio - dstRatio) > 0.03) {
             ctx.save();
             ctx.filter = `blur(${Math.round(28 * scale)}px) brightness(0.45)`;
-            const coverScale = Math.max(W / srcW, H / srcH) * 1.08;
-            const bgW = srcW * coverScale;
-            const bgH = srcH * coverScale;
-            ctx.drawImage(vid, (W - bgW) / 2, (H - bgH) / 2, bgW, bgH);
+            const coverScale = Math.max(W / box.sw, H / box.sh) * 1.08;
+            const bgW = box.sw * coverScale;
+            const bgH = box.sh * coverScale;
+            ctx.drawImage(vid, box.sx, box.sy, box.sw, box.sh, (W - bgW) / 2, (H - bgH) / 2, bgW, bgH);
             ctx.restore();
           }
 
-          // Compute destination box based on user's chosen fitMode, zoom, and panX/panY
-          let drawW = W;
-          let drawH = H;
-          if (fitMode === 'contain') {
-            const fitScale = Math.min(W / srcW, H / srcH);
-            drawW = srcW * fitScale;
-            drawH = srcH * fitScale;
-          } else if (fitMode === 'cover') {
-            const coverScale = Math.max(W / srcW, H / srcH);
-            drawW = srcW * coverScale;
-            drawH = srcH * coverScale;
+          // The (cropped) picture, placed by fit mode, zoom and pan
+          ctx.drawImage(vid, box.sx, box.sy, box.sw, box.sh, box.dx, box.dy, box.dw, box.dh);
+
+          if (blurAll > 0.01 || blurRegions.length > 0) {
+            drawBlurEffects(ctx, W, H, t, scale, cropEditing ? 0 : blurAll, blurRegions, box, srcW, srcH);
           }
-
-          drawW *= zoom;
-          drawH *= zoom;
-          const offsetX = (W - drawW) / 2 + (panX / 100) * W;
-          const offsetY = (H - drawH) / 2 + (panY / 100) * H;
-
-          ctx.save();
-          ctx.drawImage(vid, offsetX, offsetY, drawW, drawH);
-          ctx.restore();
         } else {
           const grad = ctx.createLinearGradient(0, 0, 0, H);
           if (sampleType === 'clean-ghazal') {
@@ -542,6 +728,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         }
       }
 
+      captionBoxRef.current = null;
+      if (cropEditing && !transparentMode) {
+        if (captionOutlineRef.current) captionOutlineRef.current.style.display = 'none';
+        return;
+      }
+
       // 1b. Overlay effects that sit on the picture (under the captions)
       const ov = resolveOverlay(style);
       if (!transparentMode) {
@@ -549,12 +741,17 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       }
 
       // 2. Active Urdu Caption OR 5Hz Blinking Emoji Cluster
-      const anchorY = H * style.position;
       const fontScale = style.fontScale ?? 1.0;
       const captionFontSize = Math.round(44 * scale * fontScale);
       const emojiFontSize = Math.round(46 * scale * fontScale);
       const creditFontSize = Math.round(22 * scale);
       const maxTextWidth = Math.round(W * 0.88);
+      const edgeMargin = 14 * scale;
+      // The spot the person chose; each caption is then nudged so it stays fully inside the frame
+      const wantX = W * clampCaptionPos(style.positionX ?? 0.5);
+      const wantY = H * clampCaptionPos(style.position);
+      let anchorX = clampCenter(wantX, captionFontSize * 3, W, edgeMargin);
+      let anchorY = clampCenter(wantY, captionFontSize * 1.6, H, edgeMargin);
 
       const activeCaption = captions.find((c) => t >= c.start && t <= c.end);
       const activeEmojiSeg = emojiSegments.find((s) => t >= s.start && t <= s.end);
@@ -617,6 +814,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         const totalHeight = lines.length === 1 ? captionFontSize : lineHeight + captionFontSize * 0.4;
         const maxLineWidth = Math.max(...lines.map((l) => l.width));
         const overallFit = Math.min(1, maxTextWidth / Math.max(1, maxLineWidth));
+        const hitW = maxLineWidth * overallFit + 30 * scale * 2;
+        const hitH = totalHeight * 1.5;
+        anchorX = clampCenter(wantX, hitW, W, edgeMargin);
+        anchorY = clampCenter(wantY, hitH, H, edgeMargin);
+        captionBoxRef.current = { x: anchorX - hitW / 2, y: anchorY - hitH / 2, w: hitW, h: hitH };
 
         // Chromatic aberration for retro look
         if (style.retro && style.grading.chromaticAberration > 0.02) {
@@ -624,9 +826,9 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           lines.forEach((line, lineIdx) => {
             const yOff = lines.length === 1 ? anchorY : anchorY - lineHeight * 0.45 + lineIdx * lineHeight;
             ctx.fillStyle = 'rgba(255, 50, 80, 0.42)';
-            ctx.fillText(line.text, W / 2 - shift, yOff, maxTextWidth);
+            ctx.fillText(line.text, anchorX - shift, yOff, maxTextWidth);
             ctx.fillStyle = 'rgba(0, 230, 255, 0.42)';
-            ctx.fillText(line.text, W / 2 + shift, yOff, maxTextWidth);
+            ctx.fillText(line.text, anchorX + shift, yOff, maxTextWidth);
           });
         }
 
@@ -638,7 +840,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           ctx.save();
           ctx.fillStyle = 'rgba(0, 0, 0, 0.64)';
           ctx.beginPath();
-          ctx.roundRect(W / 2 - boxW / 2, anchorY - boxH / 2, boxW, boxH, 18 * scale);
+          ctx.roundRect(anchorX - boxW / 2, anchorY - boxH / 2, boxW, boxH, 18 * scale);
           ctx.fill();
           ctx.restore();
         }
@@ -671,7 +873,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           const lineY = lines.length === 1 ? anchorY : anchorY - lineHeight * 0.45 + lineIdx * lineHeight;
           const lineFit = Math.min(1, maxTextWidth / Math.max(1, line.width));
 
-          ctx.translate(W / 2, lineY);
+          ctx.translate(anchorX, lineY);
           ctx.scale(lineFit, lineFit);
 
           if (spokenIdx >= 0 && line.tokens.length > 0) {
@@ -699,8 +901,34 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           ctx.font = `${emojiFontSize}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
           ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
           ctx.shadowBlur = 12 * scale;
-          ctx.fillText(activeEmojiSeg.emojis || style.emojis, W / 2, anchorY);
+          const emojiText = activeEmojiSeg.emojis || style.emojis;
+          const emojiW = ctx.measureText(emojiText).width + 20 * scale;
+          const emojiH = emojiFontSize * 1.5;
+          anchorX = clampCenter(wantX, emojiW, W, edgeMargin);
+          anchorY = clampCenter(wantY, emojiH, H, edgeMargin);
+          ctx.fillText(emojiText, anchorX, anchorY);
           ctx.restore();
+        }
+        // Grabbable even while the emoji blinks off
+        const emojiBoxW = emojiFontSize * 4;
+        const emojiBoxH = emojiFontSize * 1.5;
+        const ex = clampCenter(wantX, emojiBoxW, W, edgeMargin);
+        const ey = clampCenter(wantY, emojiBoxH, H, edgeMargin);
+        captionBoxRef.current = { x: ex - emojiBoxW / 2, y: ey - emojiBoxH / 2, w: emojiBoxW, h: emojiBoxH };
+      }
+
+      // Dashed outline on the stage while the caption is pointed at or dragged (never part of the video)
+      const outline = captionOutlineRef.current;
+      if (outline) {
+        const cap = captionBoxRef.current;
+        if (cap && !transparentMode && (captionHoverRef.current || captionDragRef.current)) {
+          outline.style.display = 'block';
+          outline.style.left = `${(cap.x / W) * 100}%`;
+          outline.style.top = `${(cap.y / H) * 100}%`;
+          outline.style.width = `${(cap.w / W) * 100}%`;
+          outline.style.height = `${(cap.h / H) * 100}%`;
+        } else {
+          outline.style.display = 'none';
         }
       }
 
@@ -713,7 +941,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
         ctx.shadowBlur = 8 * scale;
         ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-        ctx.fillText(style.credit, W / 2, anchorY + captionFontSize * 1.55);
+        const creditW = ctx.measureText(style.credit).width;
+        const creditX = clampCenter(anchorX, creditW, W, edgeMargin);
+        const creditY = Math.min(H - edgeMargin - creditFontSize / 2, anchorY + captionFontSize * 1.55);
+        ctx.fillText(style.credit, creditX, creditY);
         ctx.restore();
       }
 
@@ -806,7 +1037,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         drawTitleCard(ctx, W, H, t, scale, ov, style.fontFamily, transparentMode);
       }
     },
-    [dims, project, sampleType, isRecordingBrowser, fitMode, zoom, panX, panY, blurPadding, video, duration]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dims.width, dims.height, project, sampleType, isRecordingBrowser, fitMode, zoom, panX, panY, blurPadding, video, duration, cropEditing]
   );
 
   useEffect(() => {
@@ -815,32 +1047,232 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     renderFrame(ctx, currentTime, overlayOnlyPreview);
-  }, [currentTime, project, overlayOnlyPreview, renderFrame, frameTick]);
+  }, [currentTime, project, overlayOnlyPreview, renderFrame, frameTick, captionHover, captionGuides]);
 
-  // Mouse drag on canvas to pan the video manually
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    dragStateRef.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      initPanX: panX,
-      initPanY: panY,
+  /** Pointer position in frame pixels. */
+  const toFramePoint = (e: React.PointerEvent<HTMLElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * dims.width,
+      y: ((e.clientY - rect.top) / Math.max(1, rect.height)) * dims.height,
+      rect,
     };
   };
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!dragStateRef.current || !canvasRef.current) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    const dxPercent = ((e.clientX - dragStateRef.current.startX) / Math.max(1, rect.width)) * 100;
-    const dyPercent = ((e.clientY - dragStateRef.current.startY) / Math.max(1, rect.height)) * 100;
-
-    onUpdateVideoMeta?.({
-      panX: Math.round(Math.max(-80, Math.min(80, dragStateRef.current.initPanX + dxPercent))),
-      panY: Math.round(Math.max(-80, Math.min(80, dragStateRef.current.initPanY + dyPercent))),
-    });
+  const isOverCaption = (x: number, y: number, rectWidth: number) => {
+    const cap = captionBoxRef.current;
+    if (!cap) return false;
+    // ~8 screen pixels of slack around the text
+    return pointInRect(x, y, cap, (8 * dims.width) / Math.max(1, rectWidth));
   };
 
-  const handleMouseUp = () => {
+  const setHover = (over: boolean) => {
+    if (captionHoverRef.current === over) return;
+    captionHoverRef.current = over;
+    setCaptionHover(over);
+  };
+
+  // Move tool: drag the caption to place every caption, or drag anywhere else to move the picture
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0 || isRecordingBrowser) return;
+    const p = toFramePoint(e);
+    const cap = captionBoxRef.current;
+    if (onUpdateStyle && cap && isOverCaption(p.x, p.y, p.rect.width)) {
+      captionDragRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        // Start from where it is drawn (it may have been nudged in from an edge)
+        initX: (cap.x + cap.w / 2) / dims.width,
+        initY: (cap.y + cap.h / 2) / dims.height,
+      };
+    } else {
+      dragStateRef.current = { startX: e.clientX, startY: e.clientY, initPanX: panX, initPanY: panY };
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const capDrag = captionDragRef.current;
+    if (capDrag) {
+      let nx = clampCaptionPos(capDrag.initX + (e.clientX - capDrag.startX) / Math.max(1, rect.width));
+      let ny = clampCaptionPos(capDrag.initY + (e.clientY - capDrag.startY) / Math.max(1, rect.height));
+      let v = false;
+      let h = false;
+      if (!e.shiftKey) {
+        const sx = snapTo(nx, 0.5, 0.02);
+        const sy = snapTo(ny, 0.5, 0.02);
+        nx = sx.value;
+        ny = sy.value;
+        v = sx.snapped;
+        h = sy.snapped;
+      }
+      if (!captionGuides || captionGuides.v !== v || captionGuides.h !== h) setCaptionGuides({ v, h });
+      onUpdateStyle?.({
+        positionX: Math.round(nx * 1000) / 1000,
+        position: Math.round(ny * 1000) / 1000,
+        positionLocked: true,
+      });
+      return;
+    }
+    if (dragStateRef.current) {
+      const dxPercent = ((e.clientX - dragStateRef.current.startX) / Math.max(1, rect.width)) * 100;
+      const dyPercent = ((e.clientY - dragStateRef.current.startY) / Math.max(1, rect.height)) * 100;
+      onUpdateVideoMeta?.({
+        panX: Math.round(Math.max(-80, Math.min(80, dragStateRef.current.initPanX + dxPercent))),
+        panY: Math.round(Math.max(-80, Math.min(80, dragStateRef.current.initPanY + dyPercent))),
+      });
+      return;
+    }
+    const p = toFramePoint(e);
+    setHover(!!onUpdateStyle && isOverCaption(p.x, p.y, rect.width));
+  };
+
+  const handleStagePointerUp = () => {
     dragStateRef.current = null;
+    if (captionDragRef.current) {
+      captionDragRef.current = null;
+      setCaptionGuides(null);
+    }
+  };
+
+  /* ---------------- Crop and blur boxes (drawn as HTML over the canvas) ---------------- */
+
+  const { srcW: pictureW, srcH: pictureH } = pictureSize();
+  const stageBox = currentVideoBox(pictureW, pictureH);
+  const toFramePct = (r: FrameRect) => {
+    const f = pictureRectToFrame(r, stageBox, pictureW, pictureH);
+    return {
+      left: `${(f.x / dims.width) * 100}%`,
+      top: `${(f.y / dims.height) * 100}%`,
+      width: `${(f.w / dims.width) * 100}%`,
+      height: `${(f.h / dims.height) * 100}%`,
+    };
+  };
+  /** Frame pixel -> picture fraction. */
+  const frameToPicture = (fx: number, fy: number) => {
+    const k = frameToPictureScale(stageBox, pictureW, pictureH);
+    return {
+      x: stageBox.sx / pictureW + (fx - stageBox.dx) * k.x,
+      y: stageBox.sy / pictureH + (fy - stageBox.dy) * k.y,
+    };
+  };
+  const cropRatio = CROP_RATIOS.find((r) => r.id === cropRatioId)?.ratio ?? null;
+  /** Crop shape in picture fractions (width / height). */
+  const cropAspect = cropRatio ? (cropRatio * pictureH) / pictureW : undefined;
+  const selectedBlur = blurRegions.find((r) => r.id === selectedBlurId) ?? null;
+
+  const updateBlurRegion = (id: string, patch: Partial<BlurRegion>) => {
+    onUpdateVideoMeta?.({ blurRegions: blurRegions.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
+  };
+
+  const openTool = (tool: StageTool) => {
+    setFramingOpen(false);
+    setHover(false);
+    if (tool === 'crop') {
+      setCropDraft(savedCrop);
+      setCropRatioId('free');
+    }
+    setStageTool(tool);
+  };
+
+  const finishCrop = (apply: boolean) => {
+    if (apply) {
+      const crop = isFullCrop(cropDraft) ? undefined : sanitizeCrop(cropDraft);
+      onUpdateVideoMeta?.({
+        crop,
+        ...(video.aspect === 'original' ? croppedSize(nativeW, nativeH, crop) : {}),
+      });
+    }
+    setStageTool('move');
+  };
+
+  const chooseCropRatio = (id: string) => {
+    setCropRatioId(id);
+    const ratio = CROP_RATIOS.find((r) => r.id === id)?.ratio;
+    if (ratio) setCropDraft(cropForAspect(pictureW, pictureH, ratio));
+  };
+
+  const makeBlurRegion = (rect: FrameRect): BlurRegion => ({
+    id: newBlurId(),
+    ...sanitizeCrop(rect),
+    shape: 'rect',
+    mode: 'blur',
+    strength: 0.6,
+  });
+
+  const addBlurRegion = () => {
+    // A box in the middle of what is visible on the frame
+    const c = frameToPicture(dims.width / 2, dims.height / 2);
+    const k = frameToPictureScale(stageBox, pictureW, pictureH);
+    const w = Math.min(0.9, dims.width * 0.3 * k.x);
+    const h = Math.min(0.9, dims.height * 0.18 * k.y);
+    const region = makeBlurRegion({ x: c.x - w / 2, y: c.y - h / 2, w, h });
+    onUpdateVideoMeta?.({ blurRegions: [...blurRegions, region] });
+    setSelectedBlurId(region.id);
+  };
+
+  const removeBlurRegion = (id: string) => {
+    onUpdateVideoMeta?.({ blurRegions: blurRegions.filter((r) => r.id !== id) });
+    if (selectedBlurId === id) setSelectedBlurId(null);
+  };
+
+  const handleBoxPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const target = (e.target as HTMLElement).closest<HTMLElement>('[data-box]');
+    const handle = (target?.dataset.handle as RectHandle | undefined) ?? 'move';
+    const base = { startX: e.clientX, startY: e.clientY, handle, moved: false };
+    if (stageTool === 'crop') {
+      if (!target) return;
+      boxDragRef.current = { ...base, kind: 'crop', start: cropDraft };
+    } else if (target) {
+      const region = blurRegions.find((r) => r.id === target.dataset.box);
+      if (!region) return;
+      setSelectedBlurId(region.id);
+      boxDragRef.current = { ...base, kind: 'blur', id: region.id, start: region };
+    } else {
+      // Drag on empty space draws a new blur area
+      const p = toFramePoint(e);
+      const start = frameToPicture(p.x, p.y);
+      boxDragRef.current = { ...base, kind: 'draw', handle: 'se', start: { x: start.x, y: start.y, w: 0, h: 0 } };
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  };
+
+  const handleBoxPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = boxDragRef.current;
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 4) return;
+    drag.moved = true;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const k = frameToPictureScale(stageBox, pictureW, pictureH);
+    const dx = ((e.clientX - drag.startX) / Math.max(1, rect.width)) * dims.width * k.x;
+    const dy = ((e.clientY - drag.startY) / Math.max(1, rect.height)) * dims.height * k.y;
+
+    if (drag.kind === 'crop') {
+      setCropDraft(dragRect(drag.start, drag.handle, dx, dy, { aspect: cropAspect }));
+    } else if (drag.kind === 'blur' && drag.id) {
+      updateBlurRegion(drag.id, dragRect(drag.start, drag.handle, dx, dy));
+    } else if (drag.kind === 'draw') {
+      const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+      const x0 = clamp01(drag.start.x);
+      const y0 = clamp01(drag.start.y);
+      const x1 = clamp01(drag.start.x + dx);
+      const y1 = clamp01(drag.start.y + dy);
+      const region = makeBlurRegion({ x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) });
+      onUpdateVideoMeta?.({ blurRegions: [...blurRegions, region] });
+      setSelectedBlurId(region.id);
+      // Keep resizing the new box from the corner under the pointer
+      const corner = `${y1 < y0 ? 'n' : 's'}${x1 < x0 ? 'w' : 'e'}` as RectHandle;
+      boxDragRef.current = { kind: 'blur', id: region.id, handle: corner, startX: e.clientX, startY: e.clientY, start: region, moved: true };
+    }
+  };
+
+  const handleBoxPointerUp = () => {
+    const drag = boxDragRef.current;
+    boxDragRef.current = null;
+    if (drag && !drag.moved && drag.kind === 'draw') setSelectedBlurId(null);
   };
 
   const handleSnapshot = () => {
@@ -885,6 +1317,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       return;
     }
 
+    setStageTool('move');
     setRecordingMode(mode);
     setOverlayOnlyPreview(mode === 'overlay');
     setIsRecordingBrowser(true);
@@ -998,7 +1431,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const applyAspect = (aspect: AspectRatioPreset) => {
     const targetDims =
       aspect === 'original'
-        ? { width: video.nativeWidth || 1280, height: video.nativeHeight || 720 }
+        ? croppedSize(video.nativeWidth || 1280, video.nativeHeight || 720, savedCrop)
         : ASPECT_DIMENSIONS[aspect];
     onUpdateVideoMeta?.({ aspect, width: targetDims.width, height: targetDims.height });
   };
@@ -1046,6 +1479,38 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             Framing
+          </button>
+
+          <button
+            type="button"
+            onClick={() => (cropEditing ? finishCrop(true) : openTool('crop'))}
+            aria-pressed={cropEditing}
+            disabled={!video.videoUrl || isRecordingBrowser}
+            className={`px-2 py-1 text-xs font-medium rounded-md border flex items-center gap-1 whitespace-nowrap transition-colors disabled:opacity-40 ${
+              cropEditing || !isFullCrop(video.crop)
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+            }`}
+            title={video.videoUrl ? 'Cut away part of the picture' : 'Upload a video to crop it'}
+          >
+            <Crop className="w-3.5 h-3.5" />
+            Crop
+          </button>
+
+          <button
+            type="button"
+            onClick={() => (stageTool === 'blur' ? setStageTool('move') : openTool('blur'))}
+            aria-pressed={stageTool === 'blur'}
+            disabled={!video.videoUrl || isRecordingBrowser}
+            className={`px-2 py-1 text-xs font-medium rounded-md border flex items-center gap-1 whitespace-nowrap transition-colors disabled:opacity-40 ${
+              stageTool === 'blur' || blurAll > 0.01 || blurRegions.length > 0
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+            }`}
+            title={video.videoUrl ? 'Blur the whole video or parts of it' : 'Upload a video to blur it'}
+          >
+            <Droplets className="w-3.5 h-3.5" />
+            Blur
           </button>
 
           <button
@@ -1130,6 +1595,9 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               <p className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500">
                 <Move className="w-3 h-3 shrink-0" /> Drag the picture to move it ({panX}%, {panY}%)
               </p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Drag a caption to move all captions there. Hold Shift to skip the centre snap.
+              </p>
 
               {(zoom !== 1 || panX !== 0 || panY !== 0) && (
                 <button
@@ -1144,6 +1612,208 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           </>
         )}
       </div>
+
+      {cropEditing && (
+        <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 border-b border-slate-800 bg-amber-500/5 text-[11px] text-slate-300">
+          <span className="font-semibold text-amber-200">Crop</span>
+          <span className="text-slate-500">Drag the box or its handles.</span>
+          <div role="radiogroup" aria-label="Crop shape" className="flex items-center rounded-lg border border-slate-700 bg-[#111827] p-0.5">
+            {CROP_RATIOS.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                role="radio"
+                aria-checked={cropRatioId === r.id}
+                onClick={() => chooseCropRatio(r.id)}
+                className={`rounded-md px-2 py-0.5 font-semibold ${
+                  cropRatioId === r.id ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+          <span className="font-mono tabular-nums text-slate-500">
+            {Math.round(cropDraft.w * pictureW)}×{Math.round(cropDraft.h * pictureH)}
+          </span>
+          <div className="ml-auto flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setCropRatioId('free');
+                setCropDraft(FULL_RECT);
+              }}
+              className="px-2 py-1 rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800"
+            >
+              Reset
+            </button>
+            <button
+              type="button"
+              onClick={() => finishCrop(false)}
+              className="px-2 py-1 rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => finishCrop(true)}
+              className="px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold"
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+
+      {stageTool === 'blur' && (
+        <div className="shrink-0 flex flex-col gap-2 px-3 py-2 border-b border-slate-800 bg-amber-500/5 text-[11px] text-slate-300">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className="font-semibold text-amber-200">Blur</span>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={blurAll > 0.01}
+                onChange={(e) => onUpdateVideoMeta?.({ blurAll: e.target.checked ? 0.4 : 0 })}
+                className="rounded border-slate-600 bg-slate-900 text-amber-500"
+              />
+              Whole video
+            </label>
+            {blurAll > 0.01 && (
+              <label className="flex items-center gap-1.5">
+                Strength
+                <input
+                  type="range"
+                  min="0.05"
+                  max="1"
+                  step="0.05"
+                  value={blurAll}
+                  onChange={(e) => onUpdateVideoMeta?.({ blurAll: parseFloat(e.target.value) })}
+                  className="w-24 accent-amber-500"
+                />
+              </label>
+            )}
+            <button
+              type="button"
+              onClick={addBlurRegion}
+              className="px-2 py-1 rounded-md border border-slate-700 text-slate-200 hover:bg-slate-800 flex items-center gap-1"
+            >
+              <Plus className="w-3 h-3" /> Add area
+            </button>
+            <span className="text-slate-500">or drag on the video to draw one.</span>
+            <button
+              type="button"
+              onClick={() => setStageTool('move')}
+              className="ml-auto px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold"
+            >
+              Done
+            </button>
+          </div>
+
+          {blurRegions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {blurRegions.map((r, i) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => setSelectedBlurId(r.id)}
+                  aria-pressed={r.id === selectedBlurId}
+                  className={`px-2 py-0.5 rounded-md border ${
+                    r.id === selectedBlurId
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-100'
+                      : 'border-slate-700 text-slate-400 hover:bg-slate-800'
+                  }`}
+                >
+                  Area {i + 1}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {selectedBlur && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <div className="flex items-center rounded-lg border border-slate-700 bg-[#111827] p-0.5" role="radiogroup" aria-label="Area shape">
+                {(['rect', 'ellipse'] as const).map((shape) => (
+                  <button
+                    key={shape}
+                    type="button"
+                    role="radio"
+                    aria-checked={selectedBlur.shape === shape}
+                    onClick={() => updateBlurRegion(selectedBlur.id, { shape })}
+                    className={`rounded-md px-2 py-0.5 font-semibold ${
+                      selectedBlur.shape === shape ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {shape === 'rect' ? 'Box' : 'Oval'}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center rounded-lg border border-slate-700 bg-[#111827] p-0.5" role="radiogroup" aria-label="Area effect">
+                {(['blur', 'pixelate'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={selectedBlur.mode === mode}
+                    onClick={() => updateBlurRegion(selectedBlur.id, { mode })}
+                    className={`rounded-md px-2 py-0.5 font-semibold ${
+                      selectedBlur.mode === mode ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {mode === 'blur' ? 'Blur' : 'Pixelate'}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-1.5">
+                Strength
+                <input
+                  type="range"
+                  min="0.1"
+                  max="1"
+                  step="0.05"
+                  value={selectedBlur.strength}
+                  onChange={(e) => updateBlurRegion(selectedBlur.id, { strength: parseFloat(e.target.value) })}
+                  className="w-24 accent-amber-500"
+                />
+              </label>
+              <span className="flex items-center gap-1">
+                <span className="text-slate-500">Shows</span>
+                <button
+                  type="button"
+                  onClick={() => updateBlurRegion(selectedBlur.id, { start: Math.min(currentTime, selectedBlur.end ?? Infinity) })}
+                  className="px-1.5 py-0.5 rounded border border-slate-700 hover:bg-slate-800"
+                  title="Start showing this area at the playhead"
+                >
+                  from {typeof selectedBlur.start === 'number' ? formatStageClock(selectedBlur.start) : 'start'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateBlurRegion(selectedBlur.id, { end: Math.max(currentTime, selectedBlur.start ?? 0) })}
+                  className="px-1.5 py-0.5 rounded border border-slate-700 hover:bg-slate-800"
+                  title="Stop showing this area at the playhead"
+                >
+                  to {typeof selectedBlur.end === 'number' ? formatStageClock(selectedBlur.end) : 'end'}
+                </button>
+                {(typeof selectedBlur.start === 'number' || typeof selectedBlur.end === 'number') && (
+                  <button
+                    type="button"
+                    onClick={() => updateBlurRegion(selectedBlur.id, { start: undefined, end: undefined })}
+                    className="px-1.5 py-0.5 rounded text-amber-300 hover:text-amber-200"
+                  >
+                    Whole clip
+                  </button>
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => removeBlurRegion(selectedBlur.id)}
+                className="ml-auto px-2 py-1 rounded-md border border-red-500/30 text-red-300 hover:bg-red-500/10 flex items-center gap-1"
+              >
+                <Trash2 className="w-3 h-3" /> Delete area
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Video Canvas Area — fills available stage cleanly & supports drag-to-pan */}
       <div className="relative flex-1 min-h-0 flex items-center justify-center p-3 bg-[#070A0F] overflow-hidden">
@@ -1174,13 +1844,101 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             ref={canvasRef}
             width={dims.width}
             height={dims.height}
-            onMouseDown={handleMouseDown}
-            onMouseMove={handleMouseMove}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
-            className="w-full h-full object-contain block cursor-grab active:cursor-grabbing"
-            title="Drag to adjust video position"
+            onPointerDown={handleStagePointerDown}
+            onPointerMove={handleStagePointerMove}
+            onPointerUp={handleStagePointerUp}
+            onPointerCancel={handleStagePointerUp}
+            onPointerLeave={() => setHover(false)}
+            className={`w-full h-full object-contain block touch-none ${
+              captionGuides || captionHover ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'
+            }`}
+            title={captionHover ? 'Drag to move the captions' : 'Drag to move the picture'}
           />
+
+          {/* Caption outline and centre guides while placing captions (not part of the video) */}
+          <div
+            ref={captionOutlineRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute rounded-md border border-dashed border-amber-300/80"
+            style={{ display: 'none' }}
+          />
+          {captionGuides?.v && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-amber-400/80" />
+          )}
+          {captionGuides?.h && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-amber-400/80" />
+          )}
+
+          {cropEditing && (
+            <div
+              className="absolute inset-0 overflow-hidden touch-none"
+              onPointerDown={handleBoxPointerDown}
+              onPointerMove={handleBoxPointerMove}
+              onPointerUp={handleBoxPointerUp}
+              onPointerCancel={handleBoxPointerUp}
+            >
+              <div
+                data-box="crop"
+                className="absolute cursor-move border-2 border-amber-400"
+                style={{ ...toFramePct(cropDraft), boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.6)' }}
+              >
+                <div aria-hidden="true" className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
+                  {Array.from({ length: 9 }).map((_, i) => (
+                    <div key={i} className="border border-white/15" />
+                  ))}
+                </div>
+                {HANDLES.map((h) => (
+                  <div
+                    key={h.id}
+                    data-box="crop"
+                    data-handle={h.id}
+                    className={`absolute h-3.5 w-3.5 rounded-sm border-2 border-slate-950 bg-amber-400 ${h.className}`}
+                    style={{ cursor: h.cursor }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {stageTool === 'blur' && (
+            <div
+              className="absolute inset-0 overflow-hidden touch-none cursor-crosshair"
+              onPointerDown={handleBoxPointerDown}
+              onPointerMove={handleBoxPointerMove}
+              onPointerUp={handleBoxPointerUp}
+              onPointerCancel={handleBoxPointerUp}
+            >
+              {blurRegions.map((r, i) => {
+                const selected = r.id === selectedBlurId;
+                const active = isBlurRegionActive(r, currentTime);
+                return (
+                  <div
+                    key={r.id}
+                    data-box={r.id}
+                    className={`absolute cursor-move border-2 ${r.shape === 'ellipse' ? 'rounded-[50%]' : 'rounded-sm'} ${
+                      selected ? 'border-amber-400' : 'border-dashed border-white/70'
+                    } ${active ? '' : 'opacity-40'}`}
+                    style={toFramePct(r)}
+                    title={active ? `Area ${i + 1}` : `Area ${i + 1} (not shown at this moment)`}
+                  >
+                    <span className="pointer-events-none absolute left-1 top-0.5 rounded bg-slate-950/70 px-1 text-[10px] font-semibold text-amber-100">
+                      {i + 1}
+                    </span>
+                    {selected &&
+                      HANDLES.map((h) => (
+                        <div
+                          key={h.id}
+                          data-box={r.id}
+                          data-handle={h.id}
+                          className={`absolute h-3 w-3 rounded-sm border-2 border-slate-950 bg-amber-400 ${h.className}`}
+                          style={{ cursor: h.cursor }}
+                        />
+                      ))}
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {isRecordingBrowser && (
             <div className="absolute top-3 left-3 px-2.5 py-1.5 rounded-lg bg-red-600/95 text-white text-xs font-mono flex items-center gap-2 shadow-lg">

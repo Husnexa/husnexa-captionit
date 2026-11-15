@@ -104,7 +104,11 @@ export interface StyleConfig {
   credit: string;
   playLabel: boolean;
   roundedFrame: boolean;
-  position: number; // 0.15 to 0.80, default 0.58
+  position: number; // caption height: 0.05 to 0.95 of the frame (styles use 0.15 to 0.80), default 0.58
+  /** Caption centre across the frame: 0.05 (left) to 0.95 (right), default 0.5. */
+  positionX?: number;
+  /** True once the person placed the captions by hand; picking a style then keeps their spot. */
+  positionLocked?: boolean;
   fontScale?: number; // 0.7 to 1.6, default 1.0
   fontFamily: string;
   customFontUrl?: string;
@@ -126,7 +130,31 @@ export interface VideoMetadata {
   zoom?: number;
   panX?: number;
   panY?: number;
+  /** Part of the original picture to use, as fractions (0-1) of its width and height. */
+  crop?: FrameRect;
+  /** Blur over the whole picture: 0 = off, up to 1 = strongest. */
+  blurAll?: number;
+  /** Blurred or pixelated areas, placed on the original picture so they stay put when reframing. */
+  blurRegions?: BlurRegion[];
   videoUrl?: string;
+}
+
+/** A rectangle as fractions (0-1) of something's width and height. */
+export interface FrameRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface BlurRegion extends FrameRect {
+  id: string;
+  shape: 'rect' | 'ellipse';
+  mode: 'blur' | 'pixelate';
+  strength: number; // 0.1 to 1
+  /** Seconds; leave out for the whole clip. */
+  start?: number;
+  end?: number;
 }
 
 export interface CaptionsProject {

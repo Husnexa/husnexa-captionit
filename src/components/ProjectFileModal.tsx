@@ -6,11 +6,13 @@ import {
   DEFAULT_OVERLAY,
   DEFAULT_RETRO_GRADING,
   EmojiSegment,
+  FrameRect,
   RetroGrading,
   StyleConfig,
   Word,
 } from '../types/studio';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
+import { isFullCrop, sanitizeCrop } from '../utils/frameGeometry';
 
 export const OfflineIndicator: React.FC = () => {
   const isOnline = useOnlineStatus();
@@ -121,7 +123,9 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
     credit: asString(rawStyle.credit),
     playLabel: rawStyle.playLabel !== false,
     roundedFrame: rawStyle.roundedFrame !== false,
-    position: Math.min(0.8, Math.max(0.12, asNumber(rawStyle.position, 0.58))),
+    position: Math.min(0.95, Math.max(0.05, asNumber(rawStyle.position, 0.58))),
+    positionX: Math.min(0.95, Math.max(0.05, asNumber(rawStyle.positionX, 0.5))),
+    positionLocked: rawStyle.positionLocked === true,
     fontScale: Math.min(1.6, Math.max(0.7, asNumber(rawStyle.fontScale, 1))),
     fontFamily: asString(rawStyle.fontFamily, 'Noto Nastaliq Urdu'),
     overlay: { ...DEFAULT_OVERLAY, ...rawOverlay },
@@ -166,6 +170,26 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
       zoom: Math.min(2.5, Math.max(0.5, asNumber(rawVideo.zoom, 1))),
       panX: Math.min(80, Math.max(-80, asNumber(rawVideo.panX, 0))),
       panY: Math.min(80, Math.max(-80, asNumber(rawVideo.panY, 0))),
+      ...(asRecord(rawVideo.crop) && !isFullCrop(sanitizeCrop(asRecord(rawVideo.crop) as Partial<FrameRect>))
+        ? { crop: sanitizeCrop(asRecord(rawVideo.crop) as Partial<FrameRect>) }
+        : {}),
+      blurAll: Math.min(1, Math.max(0, asNumber(rawVideo.blurAll, 0))),
+      blurRegions: (Array.isArray(rawVideo.blurRegions) ? rawVideo.blurRegions : []).flatMap((entry, index) => {
+        const r = asRecord(entry);
+        if (!r) return [];
+        const rect = sanitizeCrop(r as Partial<FrameRect>);
+        const start = Number(r.start);
+        const end = Number(r.end);
+        return [{
+          id: asString(r.id) || `blur-import-${index + 1}`,
+          ...rect,
+          shape: r.shape === 'ellipse' ? ('ellipse' as const) : ('rect' as const),
+          mode: r.mode === 'pixelate' ? ('pixelate' as const) : ('blur' as const),
+          strength: Math.min(1, Math.max(0.1, asNumber(r.strength, 0.6))),
+          ...(Number.isFinite(start) && r.start !== null && r.start !== undefined ? { start: Math.max(0, start) } : {}),
+          ...(Number.isFinite(end) && r.end !== null && r.end !== undefined ? { end: Math.max(0, end) } : {}),
+        }];
+      }),
       ...(asString(rawVideo.videoUrl) ? { videoUrl: asString(rawVideo.videoUrl) } : {}),
     },
     style,
