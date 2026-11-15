@@ -142,6 +142,8 @@ export default function App() {
     new URLSearchParams(window.location.search).has('welcome')
   );
   const [forceWelcome, setForceWelcome] = useState<boolean>(false);
+  // The built-in sample clips can be hidden from the clip menu (remembered in the app's settings)
+  const [hideSamples, setHideSamples] = useState<boolean>(false);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [flowStage, setFlowStage] = useState<'edit' | 'export'>('edit');
   const [tourOpen, setTourOpen] = useState<boolean>(false);
@@ -195,7 +197,7 @@ export default function App() {
     jobsLoaded &&
     (forceWelcome ||
       welcomePreview ||
-      (!welcomeDismissed &&
+      ((!welcomeDismissed || hideSamples) &&
         jobs.every((j) => j.sampleType)));
   const activeProjectRef = useRef<CaptionsProject>(activeJob.project);
   activeProjectRef.current = activeJob.project;
@@ -220,11 +222,16 @@ export default function App() {
             }
             return [...loadedById.values()];
           });
-          const uploadedWithCaptions = data.jobs.find(
-            (j: JobRecord) => !j.sampleType && j.project?.captions?.length > 0
-          );
+          // Reopen the project that was open last time; otherwise the one edited most recently
+          const remembered =
+            typeof settings?.lastJobId === 'string' && data.jobs.some((j: JobRecord) => j.id === settings.lastJobId)
+              ? (settings.lastJobId as string)
+              : null;
+          const lastEdited = [...data.jobs]
+            .filter((j: JobRecord) => !j.sampleType)
+            .sort((a: JobRecord, b: JobRecord) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
           setActiveJobId((currentId) => currentId === 'job-ref-42s'
-            ? uploadedWithCaptions?.id || data.jobs[0].id
+            ? remembered || lastEdited?.id || data.jobs[0].id
             : currentId);
         }
         const tourSeen =
@@ -238,6 +245,7 @@ export default function App() {
         setGeminiUsage(readGeminiUsage(settings));
         setCanSecurelyStoreApiKey(Boolean(settings?.canSecurelyStoreApiKey));
         setPexelsKeyConfigured(Boolean(settings?.pexelsApiKeyConfigured));
+        setHideSamples(settings?.hideSamples === true);
         if (tourSeen) writeFlag(TOUR_KEY, '1');
       })
       .finally(() => setJobsLoaded(true));
@@ -257,6 +265,21 @@ export default function App() {
       evSource.close();
     };
   }, [activeJobId]);
+
+  // Remember which project is open, so the app reopens it next time (kept in the app's settings file,
+  // which survives restarts and updates)
+  useEffect(() => {
+    if (!jobsLoaded || !jobs.some((j) => j.id === activeJobId)) return;
+    const timer = window.setTimeout(() => {
+      void fetch('/api/app-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lastJobId: activeJobId }),
+      }).catch(() => {});
+    }, 500);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeJobId, jobsLoaded]);
 
   // Global keyboard shortcuts (Space = Play/Pause, Left/Right = Seek ±1s) when not typing
   useEffect(() => {
@@ -316,6 +339,30 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
+
+  /** Shows or hides the built-in sample clips. Hiding them while one is open moves to your newest clip. */
+  const changeHideSamples = (hide: boolean) => {
+    setHideSamples(hide);
+    void fetch('/api/app-settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hideSamples: hide }),
+    }).catch(() => {});
+    if (hide) showMessage('Sample videos hidden. Turn them back on from More → Show sample videos.');
+  };
+
+  // With samples hidden, never leave a sample open when there is a clip of your own to show
+  useEffect(() => {
+    if (!hideSamples || !activeJob?.sampleType) return;
+    const newest = jobs
+      .filter((j) => !j.sampleType)
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+    if (newest) {
+      setActiveJobId(newest.id);
+      setCurrentTime(0);
+      setIsPlaying(false);
+    }
+  }, [hideSamples, activeJob?.id, activeJob?.sampleType, jobs]);
 
   /** Removes a saved clip from disk and from the list. Throws if the server refuses. */
   const deleteJob = async (job: JobRecord): Promise<void> => {
@@ -767,9 +814,13 @@ export default function App() {
                 {jobs.filter((job) => !job.sampleType).map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
               </optgroup>
             )}
-            <optgroup label="Samples">
-              {jobs.filter((job) => job.sampleType).map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
-            </optgroup>
+            {(!hideSamples || activeJob.sampleType) && (
+              <optgroup label="Samples">
+                {jobs
+                  .filter((job) => job.sampleType && (!hideSamples || job.id === activeJob.id))
+                  .map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
+              </optgroup>
+            )}
           </select>
           <button
             type="button"
@@ -882,6 +933,10 @@ export default function App() {
                   Remove this video
                 </button>
               )}
+              <label className="mt-1 flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-slate-300 hover:bg-slate-800" title="The built-in example clips. Hiding them only takes them out of the clip menu; your own clips are not touched.">
+                <input type="checkbox" checked={!hideSamples} onChange={(e) => changeHideSamples(!e.target.checked)} className="rounded border-slate-700 bg-slate-900 text-amber-500" />
+                Show sample videos
+              </label>
               <div className="mt-3 border-t border-slate-800 pt-3">
                 <p className="mb-2 text-xs font-medium text-slate-300">Appearance</p>
                 <label className="mt-3 flex items-center gap-2 text-xs text-slate-300">
@@ -979,6 +1034,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                if (!forceWelcome && hideSamples) changeHideSamples(false);
                 setWelcomeDismissed(true);
                 setWelcomePreview(false);
                 setForceWelcome(false);

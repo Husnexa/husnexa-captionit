@@ -27,7 +27,11 @@ if (!gotSingleInstanceLock) {
     }
 
     process.env.NODE_ENV = 'production';
-    process.env.PORT = '0';
+    // The same address every time, so the app's saved preferences (timeline layout, etc.) are kept;
+    // the server falls back to any free port if this one is busy
+    process.env.PORT = '47321';
+    process.env.UCS_PORT_FALLBACK = '1';
+    process.env.UCS_DESKTOP = '1';
     process.env.HOST = '127.0.0.1';
     process.env.UCS_USER_DATA_DIR = app.getPath('userData');
     process.env.UCS_ENV_PATH = path.join(app.getPath('userData'), '.env');

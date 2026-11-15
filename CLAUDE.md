@@ -42,7 +42,7 @@ npm run eval
 - **Frontend**: React 19 + TypeScript + Tailwind CSS v4 (`@tailwindcss/vite`) + Lucide Icons + Vite PWA (`vite-plugin-pwa`).
 - **Backend (`server.ts`)**: Express 4 + Multer (video/picture/sound/font uploads) + Pexels API (free stock footage, optional key) + `@google/genai` (Gemini 2.5 Flash free-tier audio/video transcription & Roman-to-Urdu/Punjabi transliteration) + local `whisper` CLI fallback (`whisper-ctranslate2` or `whisper`) + `ffmpeg` (MP4 conversion, waveform).
 - **Desktop Packaging**:
-  1. **Electron (`electron-main.cjs` + `electron-builder.json`)**: Starts the bundled `dist-server/server.cjs` on a private loopback port, stores writable user data under Electron's user-data directory (`UCS_USER_DATA_DIR`), and opens a native desktop `BrowserWindow`. The installer ships only `dist/`, `dist-server/` (a self-contained esbuild bundle), `public/`, the Python scripts and `electron-main.cjs`: `node_modules` is excluded in `electron-builder.json` (the server bundle needs only Node built-ins; `vite` is used only by `npm run dev`), and only the `en-US` Electron locale is kept. If the server ever needs a package that esbuild cannot bundle, mark it external and add it back to `files`.
+  1. **Electron (`electron-main.cjs` + `electron-builder.json`)**: Starts the bundled `dist-server/server.cjs` on loopback port 47321 every time (`UCS_PORT_FALLBACK=1`: any free port if it is busy), so the page's origin, and with it `localStorage` (timeline layout, snapping), stays the same between launches. With `UCS_DESKTOP=1` the server switches the PWA service worker off (`/registerSW.js` unregisters any old one, `/sw.js` is 404), so an update can never be hidden behind a cached old version. It stores writable user data under Electron's user-data directory (`UCS_USER_DATA_DIR`), and opens a native desktop `BrowserWindow`. The installer ships only `dist/`, `dist-server/` (a self-contained esbuild bundle), `public/`, the Python scripts and `electron-main.cjs`: `node_modules` is excluded in `electron-builder.json` (the server bundle needs only Node built-ins; `vite` is used only by `npm run dev`), and only the `en-US` Electron locale is kept. If the server ever needs a package that esbuild cannot bundle, mark it external and add it back to `files`.
   2. **Project files**: Save or reopen caption projects as `.ucs.json` backups.
   3. **PWA (`vite.config.ts`)**: Browser version supports offline service worker caching and browser installation.
 
@@ -132,7 +132,8 @@ npm run eval
 7. **Which model wrote it**: `job.asrModel` / `job.asrLanguage` are saved after each run; when a "lite" Gemini model wrote part of a clip, the caption panel shows a dismissible note.
 
 ### A2. Saving & projects
-- Clips, captions and edits persist between sessions under `data/jobs` and `data/uploads` (userData folder in the desktop app). `clearDesktopSessionData()` only erases them when the `clearOnExit` app setting is on.
+- Clips, captions and edits persist between sessions under `data/jobs` and `data/uploads` (userData folder in the desktop app, so installing a new version keeps them). `clearDesktopSessionData()` only erases them when the `clearOnExit` app setting is on.
+- The open project is saved as `appSettings.lastJobId` (`PUT /api/app-settings`, only ids that exist) and reopened on start; otherwise the most recently edited uploaded project opens.
 - Project files (`job.meta.json`, `captions.json`) are written atomically (temp file + rename).
 - The client debounces edits (280 ms), shows Saving / Saved / "Can't save — retrying" in the top bar, retries failed saves with backoff (2 s … 30 s), and flushes unsaved edits with `keepalive` fetches on `pagehide`.
 
@@ -209,7 +210,7 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 | `GET` | `/api/jobs/:id/waveform` | Loudness peaks (~100/s, 0-255) of the uploaded clip, cached in the job folder (the timeline now uses `/api/media-waveform/:file`) |
 | `PUT` / `DELETE` | `/api/app-settings/pexels-api-key` | Save (encrypted, desktop app only) or remove the Pexels key |
 | `GET` | `/api/storage` | Saved-clip count, disk use, and clips whose video file is missing |
-| `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) / `customWords` (My words) |
+| `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) / `hideSamples` (takes the built-in sample clips out of the clip menu; More → Show sample videos) / `customWords` (My words) |
 | `POST` | `/api/fonts/upload` | Upload custom `.ttf` / `.otf` / `.woff2` Urdu font |
 | `POST` | `/api/transliterate` | Convert Roman Urdu/Punjabi text into Urdu Nastaliq script |
 | `GET` | `/api/jobs/:id/events` | SSE stream for live job progress updates |

@@ -75,7 +75,7 @@ try {
   }
 } catch {}
 
-type AppSettings = { tourSeen: boolean; geminiApiKeyEncrypted?: string; pexelsApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string; clearOnExit?: boolean; customWords?: string[]; geminiUsage?: { date: string; calls: number; limitHitModels?: string[] } };
+type AppSettings = { tourSeen: boolean; lastJobId?: string; geminiApiKeyEncrypted?: string; pexelsApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string; clearOnExit?: boolean; hideSamples?: boolean; customWords?: string[]; geminiUsage?: { date: string; calls: number; limitHitModels?: string[] } };
 const defaultAppSettings: AppSettings = { tourSeen: process.env.UCS_TOUR_DEFAULT_SEEN === '1' };
 let appSettings: AppSettings = { ...defaultAppSettings };
 try {
@@ -574,6 +574,9 @@ function publicAppSettings() {
     pexelsApiKeyConfigured: Boolean(process.env.PEXELS_API_KEY?.trim()),
     canSecurelyStoreApiKey: secureStorageAvailable(),
     clearOnExit: appSettings.clearOnExit === true,
+    hideSamples: appSettings.hideSamples === true,
+    // The project that was open last time (reopened on start; kept on disk so it survives restarts)
+    lastJobId: appSettings.lastJobId && jobsMap.has(appSettings.lastJobId) ? appSettings.lastJobId : null,
     customWords: myWords(),
     geminiCallsToday: geminiCallsToday(),
     geminiUsage: geminiUsageSummary(),
@@ -1742,7 +1745,9 @@ app.get('/api/app-settings', (_req, res) => {
 app.put('/api/app-settings', (req, res) => {
   if (typeof req.body?.tourSeen === 'boolean') appSettings.tourSeen = req.body.tourSeen;
   if (typeof req.body?.clearOnExit === 'boolean') appSettings.clearOnExit = req.body.clearOnExit;
+  if (typeof req.body?.hideSamples === 'boolean') appSettings.hideSamples = req.body.hideSamples;
   if (Array.isArray(req.body?.customWords)) appSettings.customWords = sanitizeMyWords(req.body.customWords);
+  if (typeof req.body?.lastJobId === 'string' && jobsMap.has(req.body.lastJobId)) appSettings.lastJobId = req.body.lastJobId;
   try {
     persistAppSettings();
     res.json(publicAppSettings());
@@ -3287,7 +3292,23 @@ app.get('/api/jobs/:id/download/:file', (req, res) => {
   res.status(404).json({ error: `Artifact ${requested} not found` });
 });
 
+/** In the desktop app the offline page cache is switched off and any old one removed. */
+function disableServiceWorkerForDesktop() {
+  if (process.env.UCS_DESKTOP !== '1') return;
+  app.get('/registerSW.js', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res
+      .type('application/javascript')
+      .send("if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(function(r){r.forEach(function(x){x.unregister()})})}");
+  });
+  app.get('/sw.js', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(404).end();
+  });
+}
+
 async function startServer() {
+  disableServiceWorkerForDesktop();
   const PORT = Number(process.env.PORT || 3000);
   const HOST = process.env.HOST || '127.0.0.1';
   const distPath = process.env.UCS_DIST_DIR || path.resolve(process.cwd(), 'dist');
@@ -3366,15 +3387,27 @@ async function startServer() {
     res.status(status).json({ error: cleanErrorMessage(err) });
   });
 
-  return await new Promise((resolve, reject) => {
-    const server = app.listen(PORT, HOST, () => {
-      const address = server.address();
-      const actualPort = address && typeof address === 'object' ? address.port : PORT;
-      console.log(`Urdu Caption Studio server listening on http://${HOST}:${actualPort}`);
-      resolve(server);
+  const listenOn = (port: number) =>
+    new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {
+      const server = app.listen(port, HOST, () => {
+        const address = server.address();
+        const actualPort = address && typeof address === 'object' ? address.port : port;
+        console.log(`Urdu Caption Studio server listening on http://${HOST}:${actualPort}`);
+        resolve(server);
+      });
+      server.once('error', reject);
     });
-    server.once('error', reject);
-  });
+  try {
+    return await listenOn(PORT);
+  } catch (err: any) {
+    // The desktop app asks for the same port every time (so its saved preferences stay); if something
+    // else is using it, any free port still works
+    if (err?.code === 'EADDRINUSE' && process.env.UCS_PORT_FALLBACK === '1' && PORT !== 0) {
+      console.warn(`Port ${PORT} is busy; using another one.`);
+      return await listenOn(0);
+    }
+    throw err;
+  }
 }
 
 export const serverReady = startServer();

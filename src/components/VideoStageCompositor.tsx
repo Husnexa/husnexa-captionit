@@ -623,6 +623,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     } catch {}
   }, [project.style.customFontUrl, project.style.fontFamily]);
 
+  // Latest playhead time from the props, read by the play loop to notice seeks while playing
+  const playheadRef = useRef(currentTime);
+  playheadRef.current = Number(currentTime.toFixed(3));
+
   useEffect(() => {
     if (!isPlaying) {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
@@ -631,10 +635,23 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
     lastTickRef.current = performance.now();
     let currentLocalTime = currentTime;
+    // Times this loop reported recently. A playhead time that is not one of them was set from
+    // outside (a click on the timeline, the slider, the arrow keys), so playback jumps there.
+    const recent: number[] = [Number(currentTime.toFixed(3))];
 
     const step = (now: number) => {
       const dt = (now - lastTickRef.current) / 1000;
       lastTickRef.current = now;
+
+      const outside = playheadRef.current;
+      if (!recent.includes(outside)) {
+        currentLocalTime = Math.max(0, Math.min(outside, duration));
+        recent.length = 0;
+        recent.push(outside);
+        engine.sync(currentLocalTime, true);
+        animFrameRef.current = requestAnimationFrame(step);
+        return;
+      }
 
       // The playing footage is the clock when there is one; otherwise real time
       const next = currentLocalTime + Math.min(dt, 0.25);
@@ -645,7 +662,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       }
       engine.sync(currentLocalTime, true);
 
-      onTimeUpdate(Number(currentLocalTime.toFixed(3)));
+      const reported = Number(currentLocalTime.toFixed(3));
+      recent.push(reported);
+      if (recent.length > 30) recent.shift();
+      onTimeUpdate(reported);
       animFrameRef.current = requestAnimationFrame(step);
     };
 
