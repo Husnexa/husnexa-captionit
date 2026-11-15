@@ -8,6 +8,7 @@ import {
   EmojiSegment,
   FrameRect,
   LayerSettings,
+  MediaItem,
   RetroGrading,
   StyleConfig,
   Word,
@@ -39,6 +40,67 @@ type JsonRecord = Record<string, unknown>;
 
 function asRecord(value: unknown): JsonRecord | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as JsonRecord) : null;
+}
+
+/** Media files and clips of a project made of several pieces (kept only when they look right). */
+function sanitizeTimeline(raw: JsonRecord): Pick<CaptionsProject, 'media' | 'clips' | 'audioClips'> {
+  const out: Pick<CaptionsProject, 'media' | 'clips' | 'audioClips'> = {};
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+  if (Array.isArray(raw.media)) {
+    out.media = raw.media.flatMap((entry) => {
+      const m = asRecord(entry);
+      const kind = asString(m?.kind);
+      if (!m || !asString(m.id) || !asString(m.file) || !['video', 'image', 'audio'].includes(kind)) return [];
+      // File name only (no folders), whichever slash the path used
+      const file = asString(m.file).split(/[\\/]/).pop() || '';
+      if (!file) return [];
+      return [{
+        id: asString(m.id),
+        kind: kind as MediaItem['kind'],
+        file,
+        url: `/media/${file}`,
+        name: asString(m.name, file),
+        duration: Math.max(0, asNumber(m.duration, 0)),
+        ...(Number.isFinite(num(m.width)) ? { width: num(m.width) } : {}),
+        ...(Number.isFinite(num(m.height)) ? { height: num(m.height) } : {}),
+        hasAudio: m.hasAudio !== false,
+        ...(m.source === 'pexels' ? { source: 'pexels' as const } : { source: 'upload' as const }),
+        ...(asString(m.credit) ? { credit: asString(m.credit) } : {}),
+        ...(/^https:\/\/(www\.)?pexels\.com\//.test(asString(m.pageUrl)) ? { pageUrl: asString(m.pageUrl) } : {}),
+      }];
+    });
+  }
+  const clip = (entry: unknown) => {
+    const c = asRecord(entry);
+    if (!c || !asString(c.id) || !asString(c.mediaId)) return null;
+    const start = num(c.start);
+    const inPoint = num(c.inPoint);
+    const outPoint = num(c.outPoint);
+    if (![start, inPoint, outPoint].every(Number.isFinite) || outPoint <= inPoint || start < 0 || inPoint < 0) return null;
+    return {
+      id: asString(c.id),
+      mediaId: asString(c.mediaId),
+      start,
+      inPoint,
+      outPoint,
+      ...(Number.isFinite(num(c.volume)) ? { volume: Math.min(1, Math.max(0, num(c.volume))) } : {}),
+    };
+  };
+  if (Array.isArray(raw.clips)) out.clips = raw.clips.flatMap((e) => (clip(e) ? [clip(e)!] : []));
+  if (Array.isArray(raw.audioClips)) {
+    out.audioClips = raw.audioClips.flatMap((e) => {
+      const base = clip(e);
+      const c = asRecord(e)!;
+      if (!base) return [];
+      return [{
+        ...base,
+        role: c.role === 'music' ? ('music' as const) : ('voice' as const),
+        ...(Number.isFinite(num(c.fadeIn)) ? { fadeIn: Math.max(0, num(c.fadeIn)) } : {}),
+        ...(Number.isFinite(num(c.fadeOut)) ? { fadeOut: Math.max(0, num(c.fadeOut)) } : {}),
+      }];
+    });
+  }
+  return out;
 }
 
 function sanitizeLayers(raw: JsonRecord): LayerSettings {
@@ -211,6 +273,7 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
     emojiSegments,
     words: words.length > 0 ? words : fallbackWords,
     ...(asRecord(raw.layers) ? { layers: sanitizeLayers(asRecord(raw.layers)!) } : {}),
+    ...sanitizeTimeline(raw),
   };
 }
 

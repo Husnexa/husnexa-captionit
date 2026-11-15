@@ -19,7 +19,6 @@ import {
 import {
   ASPECT_DIMENSIONS,
   AspectRatioPreset,
-  audioVolume,
   BlurRegion,
   Caption,
   CaptionsProject,
@@ -34,6 +33,7 @@ import {
   getEmojiBlinkOpacity,
   normalizeUrduText,
 } from '../utils/urduSegmenter';
+import { useMediaEngine } from './useMediaEngine';
 import {
   clampCaptionPos,
   clampCenter,
@@ -458,7 +458,6 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 }) => {
   const exportFormatRef = useRef<'mp4' | 'webm'>('webm');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const lastTickRef = useRef<number>(performance.now());
   const dragStateRef = useRef<{ startX: number; startY: number; initPanX: number; initPanY: number } | null>(null);
@@ -483,7 +482,6 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordStopTimerRef = useRef<number | null>(null);
   const exportUrlsRef = useRef<Set<string>>(new Set());
-  const exportAudioCtxRef = useRef<AudioContext | null>(null);
 
   const [overlayOnlyPreview, setOverlayOnlyPreview] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
@@ -544,13 +542,29 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         : croppedSize(nativeW, nativeH, savedCrop)
       : ASPECT_DIMENSIONS[video.aspect] || ASPECT_DIMENSIONS['9:16'];
 
-  /** Size of the picture itself (the hidden video once it has loaded). */
+  // Detect the uploaded video's real size when it loads
+  const handleMainMetadata = (vid: HTMLVideoElement) => {
+    if (!vid.videoWidth || !vid.videoHeight) return;
+    if (vid.videoWidth !== video.nativeWidth || vid.videoHeight !== video.nativeHeight) {
+      onUpdateVideoMeta?.({
+        nativeWidth: vid.videoWidth,
+        nativeHeight: vid.videoHeight,
+        ...(video.aspect === 'original' ? croppedSize(vid.videoWidth, vid.videoHeight, savedCrop) : {}),
+      });
+    }
+  };
+
+  // Plays every clip, picture, voice-over and music piece, and mixes their sound
+  const engine = useMediaEngine(project, {
+    previewMuted: isMuted,
+    onFrameReady: () => setFrameTick((n) => n + 1),
+    onMainMetadata: handleMainMetadata,
+  });
+
+  /** Size of the picture showing at the playhead. */
   const pictureSize = () => {
-    const vid = videoRef.current;
-    return {
-      srcW: (vid && vid.videoWidth) || nativeW,
-      srcH: (vid && vid.videoHeight) || nativeH,
-    };
+    const v = engine.visualAt(currentTime);
+    return { srcW: v?.width || nativeW, srcH: v?.height || nativeH };
   };
 
   /** Where the picture lands on the frame right now. While cropping, the whole picture is fitted. */
@@ -561,30 +575,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
   const duration = video.duration || 42.0;
 
+  // While paused, show the right frame of the right clip; when playing starts, start the sound mix
   useEffect(() => {
-    const vid = videoRef.current;
-    if (!vid || !video.videoUrl) return;
-    if (Math.abs(vid.currentTime - currentTime) > 0.25) {
-      vid.currentTime = currentTime;
-    }
-  }, [currentTime, video.videoUrl]);
-
-  useEffect(() => {
-    const vid = videoRef.current;
-    if (!vid || !video.videoUrl) return;
-    if (isPlaying) {
-      vid.play().catch(() => {});
-    } else {
-      vid.pause();
-    }
-  }, [isPlaying, video.videoUrl]);
-
-  // The preview plays at the Audio layer's volume
-  const layerVolume = audioVolume(project.layers);
-  useEffect(() => {
-    const vid = videoRef.current;
-    if (vid) vid.volume = layerVolume;
-  }, [layerVolume, video.videoUrl]);
+    if (isPlaying) engine.ensureAudio();
+    else engine.sync(currentTime, false);
+  }, [currentTime, isPlaying, project, isMuted, engine.sync, engine.ensureAudio]);
 
   // Load custom font into document.fonts if customFontUrl is configured
   useEffect(() => {
@@ -597,21 +592,6 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       }).catch(() => {});
     } catch {}
   }, [project.style.customFontUrl, project.style.fontFamily]);
-
-  // Detect real video dimensions when metadata loads
-  const handleLoadedMetadata = () => {
-    const vid = videoRef.current;
-    if (!vid || !vid.videoWidth || !vid.videoHeight) return;
-    if (vid.videoWidth !== video.nativeWidth || vid.videoHeight !== video.nativeHeight) {
-      onUpdateVideoMeta?.({
-        nativeWidth: vid.videoWidth,
-        nativeHeight: vid.videoHeight,
-        ...(video.aspect === 'original'
-          ? croppedSize(vid.videoWidth, vid.videoHeight, savedCrop)
-          : {}),
-      });
-    }
-  };
 
   useEffect(() => {
     if (!isPlaying) {
@@ -626,16 +606,14 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       const dt = (now - lastTickRef.current) / 1000;
       lastTickRef.current = now;
 
-      if (video.videoUrl && videoRef.current && !videoRef.current.paused) {
-        currentLocalTime = videoRef.current.currentTime;
-      } else {
-        currentLocalTime += dt;
-      }
+      // The playing footage is the clock when there is one; otherwise real time
+      const next = currentLocalTime + Math.min(dt, 0.25);
+      currentLocalTime = engine.clockFrom(next) ?? next;
 
       if (currentLocalTime >= duration) {
         currentLocalTime = 0;
-        if (videoRef.current) videoRef.current.currentTime = 0;
       }
+      engine.sync(currentLocalTime, true);
 
       onTimeUpdate(Number(currentLocalTime.toFixed(3)));
       animFrameRef.current = requestAnimationFrame(step);
@@ -645,7 +623,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     };
-  }, [isPlaying, duration, video.videoUrl, onTimeUpdate]);
+  }, [isPlaying, duration, onTimeUpdate, engine.clockFrom, engine.sync]);
 
   const renderFrame = useCallback(
     (ctx: CanvasRenderingContext2D, t: number, transparentMode: boolean) => {
@@ -663,10 +641,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, W, H);
 
-        if (video.videoUrl && videoRef.current && videoRef.current.readyState >= 2) {
-          const vid = videoRef.current;
-          const srcW = vid.videoWidth || video.nativeWidth || W;
-          const srcH = vid.videoHeight || video.nativeHeight || H;
+        const visual = engine.visualAt(t);
+        if (visual) {
+          const vid = visual.source;
+          const srcW = visual.width || W;
+          const srcH = visual.height || H;
           const box = currentVideoBox(srcW, srcH);
           const srcRatio = box.sw / box.sh;
           const dstRatio = W / H;
@@ -688,7 +667,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           if (blurAll > 0.01 || blurRegions.length > 0) {
             drawBlurEffects(ctx, W, H, t, scale, cropEditing ? 0 : blurAll, blurRegions, box, srcW, srcH);
           }
-        } else {
+        } else if (!engine.hasPicture) {
           const grad = ctx.createLinearGradient(0, 0, 0, H);
           if (sampleType === 'clean-ghazal') {
             grad.addColorStop(0, '#0f172a');
@@ -1334,36 +1313,13 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
     // Restart from 0s so full clip is captured cleanly
     onTimeUpdate(0);
-    if (videoRef.current) {
-      videoRef.current.currentTime = 0;
-    }
+    engine.sync(0, false);
 
     const canvasStream = canvas.captureStream(30);
-    // Attach audio track from video element when exporting composite video
-    if (mode === 'composite' && videoRef.current) {
+    // Record the same sound mix you hear: footage, voice-over and music with their volumes and fades
+    if (mode === 'composite' && engine.videoClips.length + engine.audioClips.length > 0) {
       try {
-        const vidAny = videoRef.current as any;
-        const vidStream: MediaStream | undefined =
-          typeof vidAny.captureStream === 'function'
-            ? vidAny.captureStream()
-            : typeof vidAny.mozCaptureStream === 'function'
-            ? vidAny.mozCaptureStream()
-            : undefined;
-        const volume = audioVolume(project.layers);
-        if (vidStream && volume > 0) {
-          if (volume > 0.999 || typeof AudioContext === 'undefined') {
-            vidStream.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
-          } else if (vidStream.getAudioTracks().length > 0) {
-            // Turn the sound down to the Audio layer's volume before recording it
-            const actx = new AudioContext();
-            exportAudioCtxRef.current = actx;
-            const gain = actx.createGain();
-            gain.gain.value = volume;
-            const dest = actx.createMediaStreamDestination();
-            actx.createMediaStreamSource(vidStream).connect(gain).connect(dest);
-            dest.stream.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
-          }
-        }
+        engine.recordingStream()?.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
       } catch {}
     }
 
@@ -1391,10 +1347,6 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
     recorder.onstop = async () => {
       const blob = new Blob(chunks, { type: mimeType });
-      if (exportAudioCtxRef.current) {
-        void exportAudioCtxRef.current.close().catch(() => {});
-        exportAudioCtxRef.current = null;
-      }
       setIsRecordingBrowser(false);
       const save = (href: string, fileName: string) => {
         const a = document.createElement('a');
@@ -1511,13 +1463,13 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             type="button"
             onClick={() => (cropEditing ? finishCrop(true) : openTool('crop'))}
             aria-pressed={cropEditing}
-            disabled={!video.videoUrl || isRecordingBrowser}
+            disabled={!engine.hasPicture || isRecordingBrowser}
             className={`px-2 py-1 text-xs font-medium rounded-md border flex items-center gap-1 whitespace-nowrap transition-colors disabled:opacity-40 ${
               cropEditing || !isFullCrop(video.crop)
                 ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
                 : 'border-slate-700 text-slate-300 hover:bg-slate-800'
             }`}
-            title={video.videoUrl ? 'Cut away part of the picture' : 'Upload a video to crop it'}
+            title={engine.hasPicture ? 'Cut away part of the picture' : 'Add footage to crop it'}
           >
             <Crop className="w-3.5 h-3.5" />
             Crop
@@ -1527,13 +1479,13 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             type="button"
             onClick={() => (stageTool === 'blur' ? setStageTool('move') : openTool('blur'))}
             aria-pressed={stageTool === 'blur'}
-            disabled={!video.videoUrl || isRecordingBrowser}
+            disabled={!engine.hasPicture || isRecordingBrowser}
             className={`px-2 py-1 text-xs font-medium rounded-md border flex items-center gap-1 whitespace-nowrap transition-colors disabled:opacity-40 ${
               stageTool === 'blur' || blurAll > 0.01 || blurRegions.length > 0
                 ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
                 : 'border-slate-700 text-slate-300 hover:bg-slate-800'
             }`}
-            title={video.videoUrl ? 'Blur the whole video or parts of it' : 'Upload a video to blur it'}
+            title={engine.hasPicture ? 'Blur the whole video or parts of it' : 'Add footage to blur it'}
           >
             <Droplets className="w-3.5 h-3.5" />
             Blur
@@ -1843,18 +1795,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
       {/* Video Canvas Area — fills available stage cleanly & supports drag-to-pan */}
       <div className="relative flex-1 min-h-0 flex items-center justify-center p-3 bg-[#070A0F] overflow-hidden">
-        {video.videoUrl && (
-          <video
-            ref={videoRef}
-            src={video.videoUrl}
-            muted={isMuted || audioVolume(project.layers) === 0}
-            playsInline
-            onLoadedMetadata={handleLoadedMetadata}
-            onSeeked={() => setFrameTick((n) => n + 1)}
-            onLoadedData={() => setFrameTick((n) => n + 1)}
-            className="hidden"
-          />
-        )}
+        {engine.players}
 
         <div
           className="relative flex items-center justify-center shadow-2xl border border-slate-800/80 rounded-lg overflow-hidden bg-black"
@@ -2003,7 +1944,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           <RotateCcw className="w-3.5 h-3.5" />
         </button>
 
-        {video.videoUrl && (
+        {engine.videoClips.length + engine.audioClips.length > 0 && (
           <button
             type="button"
             onClick={() => setIsMuted((m) => !m)}

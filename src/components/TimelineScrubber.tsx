@@ -19,8 +19,11 @@ import {
   Film,
   Volume2,
   VolumeX,
+  Mic,
+  Music,
+  AudioLines,
 } from 'lucide-react';
-import { Caption, EmojiSegment, LayerSettings, Word } from '../types/studio';
+import { AudioClip, Caption, EmojiSegment, LayerSettings, MediaItem, VideoClip, Word } from '../types/studio';
 import { captionNeedsCheck } from './CaptionEditorPanel';
 import { mergeCaptionWithNext } from '../utils/urduSegmenter';
 import {
@@ -40,46 +43,58 @@ import {
   sliderToZoom,
   TimedItem,
   TrackId,
+  Tracks,
   zoomToSlider,
 } from '../utils/timelineMath';
+import { clipEnd, DEFAULT_DUCK_LEVEL, retimeClip, splitClip, trimLimits } from '../utils/clipTimeline';
+
+export interface TimelinePatch {
+  captions?: Caption[];
+  emojiSegments?: EmojiSegment[];
+  layers?: LayerSettings;
+  clips?: VideoClip[];
+  audioClips?: AudioClip[];
+  media?: MediaItem[];
+}
 
 interface TimelineScrubberProps {
-  /** Used to load the audio waveform for this clip. */
   jobId?: string;
-  /** Used to draw the strip of frame pictures on the Video layer. */
-  videoUrl?: string;
   duration: number;
   currentTime: number;
   isPlaying?: boolean;
   captions: Caption[];
   emojiSegments: EmojiSegment[];
   layers?: LayerSettings;
+  /** Every file in the project (with the uploaded clip as "main"). */
+  media: MediaItem[];
+  videoClips: VideoClip[];
+  audioClips: AudioClip[];
   onSeek: (timeSec: number) => void;
-  /** One change to the timeline (captions, emojis and/or layer switches together, as one undo step). */
-  onUpdateTimeline: (patch: { captions?: Caption[]; emojiSegments?: EmojiSegment[]; layers?: LayerSettings }) => void;
+  /** One change to the timeline (as one undo step). */
+  onUpdateTimeline: (patch: TimelinePatch) => void;
 }
 
-type RowId = 'cap' | 'emo' | 'video' | 'audio';
-const ROWS: RowId[] = ['cap', 'emo', 'video', 'audio'];
-const DEFAULT_ROW_H: Record<RowId, number> = { cap: 52, emo: 30, video: 40, audio: 38 };
-const MIN_ROW_H = 24;
+type RowId = 'cap' | 'emo' | 'vid' | 'aud' | 'voc' | 'mus';
+const ROWS: RowId[] = ['cap', 'emo', 'vid', 'aud', 'voc', 'mus'];
+const DEFAULT_ROW_H: Record<RowId, number> = { cap: 50, emo: 28, vid: 44, aud: 30, voc: 34, mus: 34 };
+const CLIP_TRACKS: TrackId[] = ['vid', 'voc', 'mus'];
+const MIN_ROW_H = 22;
 const MAX_ROW_H = 160;
 const RULER_H = 24;
 
 const MIN_LEN = 0.3;
 const MIN_BODY_H = 96;
-const MAX_BODY_H = 480;
-/** Shorter default on short windows so the caption list keeps enough room. */
+const MAX_BODY_H = 520;
 function defaultBodyHeight(): number {
   try {
-    return window.innerHeight < 820 ? 140 : RULER_H + Object.values(DEFAULT_ROW_H).reduce((a, b) => a + b, 0) + 4;
+    return window.innerHeight < 820 ? 150 : 240;
   } catch {
-    return 180;
+    return 200;
   }
 }
 const HEIGHT_KEY = 'ucs.timeline.height';
 const COLLAPSED_KEY = 'ucs.timeline.collapsed';
-const ROWS_KEY = 'ucs.timeline.rows';
+const ROWS_KEY = 'ucs.timeline.rows.v2';
 const SNAP_KEY = 'ucs.timeline.snap';
 
 function readStored(key: string): string | null {
@@ -105,21 +120,20 @@ function readRowHeights(): Record<RowId, number> {
   }
 }
 
-/** A caption block this wide shows a few Urdu words. */
 const READABLE_BLOCK_PX = 110;
-/** The automatic zoom always keeps at least this much of the clip in view. */
 const MIN_VISIBLE_SEC = 20;
 
 const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 /* ------------------------------------------------------------------ */
-/* Frame strip for the Video layer (made once per video, in the browser) */
+/* Frame strips (one per video file, made in the browser)               */
 /* ------------------------------------------------------------------ */
 
 interface Filmstrip {
   sprite: HTMLCanvasElement;
   count: number;
   done: number;
+  duration: number;
   tileW: number;
   tileH: number;
   listeners: Set<() => void>;
@@ -139,7 +153,7 @@ function waitFor(el: HTMLMediaElement, event: string, ms: number): Promise<void>
   });
 }
 
-async function buildFilmstrip(url: string, duration: number, film: Filmstrip) {
+async function buildFilmstrip(url: string, film: Filmstrip) {
   const video = document.createElement('video');
   video.muted = true;
   video.preload = 'auto';
@@ -154,7 +168,7 @@ async function buildFilmstrip(url: string, duration: number, film: Filmstrip) {
   if (!ctx) return;
   for (let i = 0; i < film.count; i++) {
     if (film.cancelled) break;
-    video.currentTime = Math.min(duration - 0.05, ((i + 0.5) * duration) / film.count);
+    video.currentTime = Math.min(film.duration - 0.05, ((i + 0.5) * film.duration) / film.count);
     await waitFor(video, 'seeked', 4000);
     ctx.drawImage(video, i * film.tileW, 0, film.tileW, film.tileH);
     film.done = i + 1;
@@ -164,42 +178,84 @@ async function buildFilmstrip(url: string, duration: number, film: Filmstrip) {
   video.load();
 }
 
-function useFilmstrip(url: string | undefined, duration: number): { film: Filmstrip | null; version: number } {
+function getFilmstrip(url: string, duration: number): Filmstrip {
+  let f = filmCache.get(url);
+  if (f) return f;
+  f = {
+    sprite: document.createElement('canvas'),
+    count: Math.round(clamp(duration / 2, 6, 100)),
+    done: 0,
+    duration,
+    tileW: 96,
+    tileH: 54,
+    listeners: new Set(),
+    cancelled: false,
+  };
+  filmCache.set(url, f);
+  if (filmCache.size > 12) {
+    const oldest = filmCache.keys().next().value as string;
+    const old = filmCache.get(oldest);
+    if (old && old !== f) old.cancelled = true;
+    filmCache.delete(oldest);
+  }
+  void buildFilmstrip(url, f).catch(() => {});
+  return f;
+}
+
+/** Frame strips for the given video files; `version` changes as they fill in. */
+function useFilmstrips(videos: MediaItem[]): { strips: Map<string, Filmstrip>; version: number } {
   const [version, setVersion] = useState(0);
-  const film = useMemo(() => {
-    if (!url || !(duration > 0) || typeof document === 'undefined') return null;
-    let f = filmCache.get(url);
-    if (!f) {
-      f = {
-        sprite: document.createElement('canvas'),
-        count: Math.round(clamp(duration / 2, 8, 100)),
-        done: 0,
-        tileW: 96,
-        tileH: 54,
-        listeners: new Set(),
-        cancelled: false,
-      };
-      filmCache.set(url, f);
-      // Keep only a few clips' strips in memory
-      if (filmCache.size > 4) {
-        const oldest = filmCache.keys().next().value as string;
-        const old = filmCache.get(oldest);
-        if (old && old !== f) old.cancelled = true;
-        filmCache.delete(oldest);
-      }
-      void buildFilmstrip(url, duration, f).catch(() => {});
-    }
-    return f;
-  }, [url, duration]);
+  const key = videos.map((m) => m.url).join('|');
+  const strips = useMemo(() => {
+    const map = new Map<string, Filmstrip>();
+    if (typeof document === 'undefined') return map;
+    for (const m of videos) if (m.duration > 0) map.set(m.id, getFilmstrip(m.url, m.duration));
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
   useEffect(() => {
-    if (!film) return;
     const fn = () => setVersion((v) => v + 1);
-    film.listeners.add(fn);
+    for (const s of strips.values()) s.listeners.add(fn);
     return () => {
-      film.listeners.delete(fn);
+      for (const s of strips.values()) s.listeners.delete(fn);
     };
-  }, [film]);
-  return { film, version };
+  }, [strips]);
+  return { strips, version };
+}
+
+/* ---------------- Loudness of each sound file ---------------- */
+
+const peaksCache = new Map<string, Promise<Uint8Array | null>>();
+function loadPeaks(file: string): Promise<Uint8Array | null> {
+  let p = peaksCache.get(file);
+  if (!p) {
+    p = fetch(`/api/media-waveform/${encodeURIComponent(file)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => (Array.isArray(data?.peaks) && data.peaks.length > 0 ? Uint8Array.from(data.peaks) : null))
+      .catch(() => null);
+    peaksCache.set(file, p);
+  }
+  return p;
+}
+const PEAKS_PER_SECOND = 100;
+
+function usePeaks(media: MediaItem[]): Map<string, Uint8Array> {
+  const [peaks, setPeaks] = useState<Map<string, Uint8Array>>(() => new Map());
+  const key = media.map((m) => m.file).join('|');
+  useEffect(() => {
+    let cancelled = false;
+    for (const m of media) {
+      if (peaks.has(m.id)) continue;
+      void loadPeaks(m.file).then((p) => {
+        if (!cancelled && p) setPeaks((prev) => new Map(prev).set(m.id, p));
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return peaks;
 }
 
 /* ------------------------------------------------------------------ */
@@ -224,7 +280,6 @@ interface BlockProps {
   rough: boolean;
   label: string;
   title: string;
-  /** Caption words, for the draggable word boundaries. */
   words?: Word[];
   origStart: number;
   origEnd: number;
@@ -233,22 +288,42 @@ interface BlockProps {
   api: BlockApi;
 }
 
+const TONES: Record<TrackId, { base: string; active: string; selected: string }> = {
+  cap: {
+    base: 'bg-sky-500/20 border-sky-500/50 text-sky-100 hover:bg-sky-500/30',
+    active: 'bg-amber-500/25 border-amber-400 text-amber-100',
+    selected: 'bg-amber-500/35 border-amber-300 text-amber-50 ring-1 ring-amber-300 z-10',
+  },
+  emo: {
+    base: 'bg-emerald-500/10 border-emerald-500/40 hover:bg-emerald-500/20',
+    active: 'bg-emerald-500/30 border-emerald-400',
+    selected: 'bg-emerald-500/35 border-emerald-300 ring-1 ring-emerald-300 z-10',
+  },
+  vid: {
+    base: 'bg-transparent border-violet-400/60 text-white hover:border-violet-300',
+    active: 'bg-transparent border-violet-300 text-white',
+    selected: 'bg-violet-500/10 border-amber-300 text-white ring-2 ring-amber-300 z-10',
+  },
+  voc: {
+    base: 'bg-rose-500/10 border-rose-400/50 text-rose-100 hover:bg-rose-500/20',
+    active: 'bg-rose-500/20 border-rose-300 text-rose-50',
+    selected: 'bg-rose-500/25 border-amber-300 text-rose-50 ring-2 ring-amber-300 z-10',
+  },
+  mus: {
+    base: 'bg-fuchsia-500/10 border-fuchsia-400/50 text-fuchsia-100 hover:bg-fuchsia-500/20',
+    active: 'bg-fuchsia-500/20 border-fuchsia-300 text-fuchsia-50',
+    selected: 'bg-fuchsia-500/25 border-amber-300 text-fuchsia-50 ring-2 ring-amber-300 z-10',
+  },
+};
+
 const Block = memo(function Block(p: BlockProps) {
   const width = Math.max(8, (p.end - p.start) * p.pxPerSec);
   const isCap = p.track === 'cap';
-  const tone = isCap
-    ? p.selected
-      ? 'bg-amber-500/35 border-amber-300 text-amber-50 ring-1 ring-amber-300 z-10'
-      : p.active
-      ? 'bg-amber-500/25 border-amber-400 text-amber-100'
-      : p.rough
-      ? 'bg-amber-500/10 border-amber-400/70 border-dashed text-amber-100 hover:bg-amber-500/20'
-      : 'bg-sky-500/20 border-sky-500/50 text-sky-100 hover:bg-sky-500/30'
-    : p.selected
-    ? 'bg-emerald-500/35 border-emerald-300 ring-1 ring-emerald-300 z-10'
-    : p.active
-    ? 'bg-emerald-500/30 border-emerald-400'
-    : 'bg-emerald-500/10 border-emerald-500/40 hover:bg-emerald-500/20';
+  const isClip = p.track === 'vid' || p.track === 'voc' || p.track === 'mus';
+  const tones = TONES[p.track];
+  const tone = p.selected ? tones.selected : p.active ? tones.active : isCap && p.rough
+    ? 'bg-amber-500/10 border-amber-400/70 border-dashed text-amber-100 hover:bg-amber-500/20'
+    : tones.base;
   const edge = 'absolute top-0 bottom-0 w-2 cursor-ew-resize bg-white/10 hover:bg-white/30 z-10';
   return (
     <div
@@ -257,7 +332,7 @@ const Block = memo(function Block(p: BlockProps) {
       onPointerDown={(e) => p.api.down(e, p.track, p.id, 'move')}
       className={`absolute top-1 bottom-1 rounded-md border touch-none overflow-hidden flex items-center ${tone} ${
         p.locked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
-      } ${p.hidden ? 'opacity-40' : ''} ${isCap ? '' : 'justify-center'}`}
+      } ${p.hidden ? 'opacity-40' : ''} ${isCap || isClip ? '' : 'justify-center'}`}
     >
       {!p.locked && <div onPointerDown={(e) => p.api.down(e, p.track, p.id, 'left')} className={`${edge} left-0`} />}
       {isCap &&
@@ -288,6 +363,12 @@ const Block = memo(function Block(p: BlockProps) {
         ) : (
           <span className="w-full text-center text-[10px] text-sky-200/70 pointer-events-none">…</span>
         )
+      ) : isClip ? (
+        width >= 40 && (
+          <span className="absolute left-2.5 top-0.5 max-w-[calc(100%-1.25rem)] truncate rounded bg-slate-950/65 px-1 text-[10px] font-medium pointer-events-none">
+            {p.label}
+          </span>
+        )
       ) : (
         <span className="text-xs truncate pointer-events-none">{p.label}</span>
       )}
@@ -309,30 +390,26 @@ type Drag =
       startX: number;
       startScroll: number;
       moved: boolean;
-      /** Click on an already-selected block of a multi-selection: select just it if it was not dragged. */
       collapseOnClick: boolean;
     }
   | { type: 'tick'; capId: string; idx: number }
   | { type: 'scrub' }
-  | {
-      type: 'marquee';
-      startT: number;
-      startY: number;
-      startX: number;
-      moved: boolean;
-      base: Set<string>;
-    }
+  | { type: 'marquee'; startT: number; startY: number; startX: number; moved: boolean; base: Set<string> }
   | { type: 'row'; row: RowId; startY: number; startH: number };
+
+const TRACK_ROW: Record<TrackId, RowId> = { cap: 'cap', emo: 'emo', vid: 'vid', voc: 'voc', mus: 'mus' };
 
 export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   jobId,
-  videoUrl,
   duration,
   currentTime,
   isPlaying = false,
   captions,
   emojiSegments,
   layers,
+  media,
+  videoClips,
+  audioClips,
   onSeek,
   onUpdateTimeline,
 }) => {
@@ -342,7 +419,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   const safeDuration = Math.max(1, duration);
   const [containerWidth, setContainerWidth] = useState(1000);
   const compact = containerWidth < 640;
-  const HEADER_W = compact ? 44 : 132;
+  const HEADER_W = compact ? 44 : 156;
   const viewWidth = Math.max(160, containerWidth - HEADER_W);
 
   const [zoom, setZoom] = useState(1);
@@ -358,55 +435,60 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     const stored = Number(readStored(HEIGHT_KEY));
     return Number.isFinite(stored) && stored >= MIN_BODY_H ? Math.min(MAX_BODY_H, stored) : defaultBodyHeight();
   });
-  const [collapsed, setCollapsed] = useState<boolean>(() => captions.length === 0 && readStored(COLLAPSED_KEY) === '1');
+  const [collapsed, setCollapsed] = useState<boolean>(
+    () => captions.length === 0 && videoClips.length === 0 && readStored(COLLAPSED_KEY) === '1'
+  );
   const resizeRef = useRef<{ startY: number; startH: number } | null>(null);
   const [wordDrag, setWordDrag] = useState<{ capId: string; idx: number; t: number } | null>(null);
 
   const capLayer = layers?.captions ?? {};
   const emoLayer = layers?.emojis ?? {};
   const audioLayer = layers?.audio ?? {};
-  const audioVol = audioLayer.muted ? 0 : clamp(audioLayer.volume ?? 1, 0, 1);
+  const vidLayer = layers?.video ?? {};
+  const vocLayer = layers?.voice ?? {};
+  const musLayer = layers?.music ?? {};
   const isLocked = useCallback(
-    (track: TrackId) => (track === 'cap' ? !!layers?.captions?.locked : !!layers?.emojis?.locked),
+    (track: TrackId) =>
+      track === 'cap'
+        ? !!layers?.captions?.locked
+        : track === 'emo'
+        ? !!layers?.emojis?.locked
+        : track === 'vid'
+        ? !!layers?.video?.locked
+        : track === 'voc'
+        ? !!layers?.voice?.locked
+        : !!layers?.music?.locked,
     [layers]
   );
 
   const setLayer = (patch: LayerSettings) => {
-    onUpdateTimeline({
-      layers: {
-        captions: { ...capLayer, ...(patch.captions || {}) },
-        emojis: { ...emoLayer, ...(patch.emojis || {}) },
-        audio: { ...audioLayer, ...(patch.audio || {}) },
-      },
-    });
+    const next: LayerSettings = { ...(layers || {}) };
+    for (const key of Object.keys(patch) as (keyof LayerSettings)[]) {
+      (next as any)[key] = { ...((layers as any)?.[key] || {}), ...(patch as any)[key] };
+    }
+    onUpdateTimeline({ layers: next });
   };
 
-  // ---- Audio loudness, on its own layer ---------------------------------
-  const [peaks, setPeaks] = useState<Uint8Array | null>(null);
-  const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const filmCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const { film, version: filmVersion } = useFilmstrip(videoUrl, duration);
-
-  useEffect(() => {
-    setPeaks(null);
-    if (!jobId) return;
-    let cancelled = false;
-    fetch(`/api/jobs/${jobId}/waveform`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!cancelled && Array.isArray(data?.peaks) && data.peaks.length > 0) setPeaks(Uint8Array.from(data.peaks));
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [jobId]);
+  // ---- Media lookups, waveforms and frame strips ------------------------
+  const mediaById = useMemo(() => new Map(media.map((m) => [m.id, m])), [media]);
+  const usedVideoMedia = useMemo(() => {
+    const ids = new Set(videoClips.map((c) => c.mediaId));
+    return media.filter((m) => ids.has(m.id) && m.kind === 'video');
+  }, [media, videoClips]);
+  const soundMedia = useMemo(() => {
+    const ids = new Set([...videoClips, ...audioClips].map((c) => c.mediaId));
+    return media.filter((m) => ids.has(m.id) && m.kind !== 'image' && m.hasAudio !== false);
+  }, [media, videoClips, audioClips]);
+  const { strips, version: filmVersion } = useFilmstrips(usedVideoMedia);
+  const peaks = usePeaks(soundMedia);
+  const canvasRefs = useRef<Partial<Record<RowId, HTMLCanvasElement | null>>>({});
+  const [picTick, setPicTick] = useState(0);
 
   useEffect(() => writeStored(COLLAPSED_KEY, collapsed ? '1' : '0'), [collapsed]);
   useEffect(() => writeStored(SNAP_KEY, snapOn ? '1' : '0'), [snapOn]);
   useEffect(() => {
-    if (captions.length > 0) setCollapsed(false);
-  }, [captions.length]);
+    if (captions.length > 0 || videoClips.length > 0) setCollapsed(false);
+  }, [captions.length, videoClips.length]);
 
   const onResizeDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -436,14 +518,34 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   const pxPerSec = (viewWidth / safeDuration) * zoom;
   const contentWidth = Math.max(viewWidth, safeDuration * pxPerSec);
 
-  // ---- Sorted lists and what is playing ---------------------------------
+  // ---- Tracks -------------------------------------------------------------
   const sortedCaps = useMemo(() => [...captions].sort((a, b) => a.start - b.start), [captions]);
   const sortedEmos = useMemo(() => [...emojiSegments].sort((a, b) => a.start - b.start), [emojiSegments]);
-  const tracks = useMemo<Record<TrackId, TimedItem[]>>(() => ({ cap: sortedCaps, emo: sortedEmos }), [sortedCaps, sortedEmos]);
+  const clipItems = useCallback(
+    (list: (VideoClip | AudioClip)[]): TimedItem[] =>
+      [...list]
+        .sort((a, b) => a.start - b.start)
+        .map((c) => ({ id: c.id, start: c.start, end: round2(clipEnd(c)), ...trimLimits(c, mediaById.get(c.mediaId)) })),
+    [mediaById]
+  );
+  const voiceClips = useMemo(() => audioClips.filter((c) => c.role === 'voice'), [audioClips]);
+  const musicClips = useMemo(() => audioClips.filter((c) => c.role === 'music'), [audioClips]);
+  const tracks = useMemo<Tracks>(
+    () => ({
+      cap: sortedCaps,
+      emo: sortedEmos,
+      vid: clipItems(videoClips),
+      voc: clipItems(voiceClips),
+      mus: clipItems(musicClips),
+    }),
+    [sortedCaps, sortedEmos, clipItems, videoClips, voiceClips, musicClips]
+  );
+  const activeId = (track: TrackId) => {
+    const list = tracks[track] ?? [];
+    const i = findActiveIndex(list, currentTime);
+    return i >= 0 ? list[i].id : null;
+  };
   const activeCapIdx = findActiveIndex(sortedCaps, currentTime);
-  const activeEmoIdx = findActiveIndex(sortedEmos, currentTime);
-  const activeCapId = activeCapIdx >= 0 ? sortedCaps[activeCapIdx].id : null;
-  const activeEmoId = activeEmoIdx >= 0 ? sortedEmos[activeEmoIdx].id : null;
   const roughIds = useMemo(() => new Set(captions.filter((c) => captionNeedsCheck(c)).map((c) => c.id)), [captions]);
 
   // Drop selected blocks that no longer exist
@@ -453,7 +555,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       const next = new Set(
         [...prev].filter((k) => {
           const { track, id } = parseItemKey(k);
-          return tracks[track]?.some((x) => x.id === id);
+          return (tracks[track] ?? []).some((x) => x.id === id);
         })
       );
       return next.size === prev.size ? prev : next;
@@ -465,8 +567,13 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     const el = scrollRef.current;
     if (el && el.scrollLeft !== scrollX) setScrollX(el.scrollLeft);
   };
+  // Zooming out can pull the scroll back without a scroll event; re-read it so the
+  // frame strip and waveforms are drawn for what is really on screen.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && el.scrollLeft !== scrollX) setScrollX(el.scrollLeft);
+  });
 
-  // Keep the playhead in view while playing / zoomed in
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || zoom <= 1 || dragRef.current) return;
@@ -497,12 +604,12 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         if (!el) return;
         const newPps = (Math.max(160, el.clientWidth - HEADER_W) / safeDuration) * z;
         el.scrollLeft = Math.max(0, anchorTime * newPps - anchorOffsetPx);
+        setScrollX(el.scrollLeft);
       });
     },
     [safeDuration, HEADER_W]
   );
 
-  // Open each clip zoomed in far enough that a typical caption block is wide enough to read
   const autoZoomedForRef = useRef<string | null>(null);
   useEffect(() => {
     const key = jobId ?? '';
@@ -528,8 +635,6 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     zoomAround(z, anchor, offset);
   };
 
-  // Wheel: scroll the timeline sideways; Ctrl + wheel (or a trackpad pinch) zooms at the pointer.
-  // Attached natively so the page itself does not scroll or zoom.
   const wheelRef = useRef<(e: WheelEvent) => void>(() => {});
   wheelRef.current = (e: WheelEvent) => {
     const el = scrollRef.current;
@@ -543,7 +648,6 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       zoomAround(zoom * Math.exp(-e.deltaY * 0.0025), anchor, offset);
       return;
     }
-    // Trackpads already scroll sideways; the layer names scroll up and down
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || overHeader || e.shiftKey) return;
     e.preventDefault();
     el.scrollLeft += e.deltaY;
@@ -557,32 +661,47 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   }, [collapsed]);
 
   // ---- Applying changes ---------------------------------------------------
+  const clipPatch = (nextVideo: VideoClip[], nextAudio: AudioClip[]): TimelinePatch => ({
+    clips: nextVideo,
+    audioClips: nextAudio,
+    media,
+  });
+
   const applyRanges = useCallback(
     (ranges: Map<string, { start: number; end: number }>) => {
+      const patch: TimelinePatch = {};
       let capChanged = false;
-      let emoChanged = false;
       const nextCaps = captions.map((c) => {
         const r = ranges.get(itemKey('cap', c.id));
         if (!r || (r.start === c.start && r.end === c.end)) return c;
         capChanged = true;
         return retimeCaption(c, r.start, r.end);
       });
+      if (capChanged) patch.captions = nextCaps;
+      let emoChanged = false;
       const nextEmos = emojiSegments.map((s) => {
         const r = ranges.get(itemKey('emo', s.id));
         if (!r || (r.start === s.start && r.end === s.end)) return s;
         emoChanged = true;
         return { ...s, start: r.start, end: r.end };
       });
-      if (!capChanged && !emoChanged) return;
-      onUpdateTimeline({
-        ...(capChanged ? { captions: nextCaps } : {}),
-        ...(emoChanged ? { emojiSegments: nextEmos } : {}),
-      });
+      if (emoChanged) patch.emojiSegments = nextEmos;
+      let clipsChanged = false;
+      const retime = <T extends VideoClip | AudioClip>(c: T, track: TrackId): T => {
+        const r = ranges.get(itemKey(track, c.id));
+        if (!r || (r.start === c.start && r.end === round2(clipEnd(c)))) return c;
+        clipsChanged = true;
+        return retimeClip(c, r.start, r.end, mediaById.get(c.mediaId)?.kind);
+      };
+      const nextVideo = videoClips.map((c) => retime(c, 'vid'));
+      const nextAudio = audioClips.map((c) => retime(c, c.role === 'music' ? 'mus' : 'voc'));
+      if (clipsChanged) Object.assign(patch, clipPatch(nextVideo, nextAudio));
+      if (Object.keys(patch).length) onUpdateTimeline(patch);
     },
-    [captions, emojiSegments, onUpdateTimeline]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [captions, emojiSegments, videoClips, audioClips, mediaById, media, onUpdateTimeline]
   );
 
-  /** Selected blocks on layers that are not locked. */
   const editableSelection = useMemo(
     () => new Set([...selection].filter((k) => !isLocked(parseItemKey(k).track))),
     [selection, isLocked]
@@ -602,7 +721,6 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       e.stopPropagation();
       const key = itemKey(track, id);
       if (isLocked(track)) {
-        // Locked layers cannot be changed; a click just moves the playhead.
         onSeek(timeFromClientX(e.clientX));
         return;
       }
@@ -645,7 +763,6 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       setWordDrag({ capId, idx, t: c.words[idx].start });
     },
   };
-  // Stable object for the memoised blocks; it always calls the latest handlers.
   const blockApi = useMemo<BlockApi>(
     () => ({
       down: (...args) => apiRef.current.down(...args),
@@ -659,7 +776,6 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     if (!el) return 0;
     return clientY - el.getBoundingClientRect().top + el.scrollTop;
   };
-  /** Top and bottom (content pixels) of each layer row. */
   const rowSpans = useMemo(() => {
     let y = RULER_H;
     const out = {} as Record<RowId, { top: number; bottom: number }>;
@@ -697,7 +813,6 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     dragRef.current = { type: 'row', row, startY: e.clientY, startH: rowH[row] };
   };
 
-  /** While dragging near the left/right edge, scroll the timeline along. */
   const edgeScroll = (clientX: number) => {
     const el = scrollRef.current;
     if (!el) return;
@@ -744,10 +859,11 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         grabbed: { track: drag.track, id: drag.id },
         selected,
         mode: drag.mode,
+        // Clips can run past the current end (the video gets longer); captions cannot
+        duration: CLIP_TRACKS.includes(drag.track) ? safeDuration + 600 : safeDuration,
         delta,
-        duration: safeDuration,
         minLen: MIN_LEN,
-        snap: snapOn !== e.altKey ? { extraTargets: [currentTime], tolerance: 8 / pxPerSec } : null,
+        snap: snapOn !== e.altKey ? { extraTargets: [currentTime, 0], tolerance: 8 / pxPerSec } : null,
       });
       setDraft(result.ranges);
       setSnapAt(result.snapAt);
@@ -759,9 +875,9 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       const y1 = contentY(e.clientY);
       const lo = Math.min(drag.startY, y1);
       const hi = Math.max(drag.startY, y1);
-      const touched: Partial<Record<TrackId, TimedItem[]>> = {};
-      for (const track of ['cap', 'emo'] as TrackId[]) {
-        const span = rowSpans[track];
+      const touched: Tracks = {};
+      for (const track of Object.keys(TRACK_ROW) as TrackId[]) {
+        const span = rowSpans[TRACK_ROW[track]];
         if (span.bottom > lo && span.top < hi && !isLocked(track)) touched[track] = tracks[track];
       }
       const next = new Set(drag.base);
@@ -787,7 +903,6 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
             ? x
             : {
                 ...x,
-                // Timing is now hand-checked, so these words are no longer "rough".
                 words: x.words.map((w, i) =>
                   i === d.idx - 1
                     ? { ...w, end: d.t, confidence: Math.max(w.confidence ?? 0, 0.95) }
@@ -803,9 +918,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       setDraft(null);
       setSnapAt(null);
       if (!drag.moved) {
-        // Plain click: jump to the block's start
-        const item = tracks[drag.track].find((x) => x.id === drag.id);
-        if (item) onSeek(item.start);
+        const item = (tracks[drag.track] ?? []).find((x) => x.id === drag.id);
+        if (item) onSeek(drag.track === 'cap' || drag.track === 'emo' ? item.start : timeFromClientX(e.clientX));
         if (drag.collapseOnClick) setSelection(new Set([itemKey(drag.track, drag.id)]));
         return;
       }
@@ -813,31 +927,59 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     } else if (drag.type === 'marquee') {
       setMarquee(null);
       if (!drag.moved) {
-        // Plain click on an empty spot: move the playhead there
         onSeek(timeFromClientX(e.clientX));
         if (drag.base.size === 0) setSelection(new Set());
       }
     }
   };
 
-  // ---- Toolbar actions ---------------------------------------------------
-  const selectedCaption = useMemo(() => {
-    const keys = [...selection].filter((k) => k.startsWith('cap:'));
-    if (keys.length !== 1) return undefined;
-    return captions.find((c) => c.id === parseItemKey(keys[0]).id);
-  }, [selection, captions]);
+  // ---- Selection helpers ---------------------------------------------------
+  const selectedOnly = useMemo(() => {
+    if (selection.size !== 1) return null;
+    return parseItemKey([...selection][0]);
+  }, [selection]);
+  const selectedCaption =
+    selectedOnly?.track === 'cap' ? captions.find((c) => c.id === selectedOnly.id) : undefined;
+  const selectedClip: { track: TrackId; clip: VideoClip | AudioClip } | null = useMemo(() => {
+    if (!selectedOnly || !CLIP_TRACKS.includes(selectedOnly.track)) return null;
+    const clip =
+      selectedOnly.track === 'vid'
+        ? videoClips.find((c) => c.id === selectedOnly.id)
+        : audioClips.find((c) => c.id === selectedOnly.id);
+    return clip ? { track: selectedOnly.track, clip } : null;
+  }, [selectedOnly, videoClips, audioClips]);
   const activeCaption = activeCapIdx >= 0 ? (sortedCaps[activeCapIdx] as Caption) : undefined;
 
-  const splitTarget =
+  const updateClip = (id: string, patch: Partial<AudioClip>) => {
+    onUpdateTimeline(
+      clipPatch(
+        videoClips.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+        audioClips.map((c) => (c.id === id ? { ...c, ...patch } : c))
+      )
+    );
+  };
+
+  // ---- Toolbar actions ---------------------------------------------------
+  const captionSplitTarget =
     selectedCaption && currentTime > selectedCaption.start + MIN_LEN / 2 && currentTime < selectedCaption.end - MIN_LEN / 2
       ? selectedCaption
-      : activeCaption && currentTime > activeCaption.start + MIN_LEN / 2 && currentTime < activeCaption.end - MIN_LEN / 2
+      : !selectedClip && activeCaption && currentTime > activeCaption.start + MIN_LEN / 2 && currentTime < activeCaption.end - MIN_LEN / 2
       ? activeCaption
       : undefined;
-  const canSplit = !!splitTarget && !capLayer.locked;
+  const clipSplit = selectedClip && !isLocked(selectedClip.track) ? splitClip(selectedClip.clip, currentTime, 'x') : null;
+  const canSplit = (!!captionSplitTarget && !capLayer.locked) || !!clipSplit;
 
   const splitAtPlayhead = useCallback(() => {
-    const target = splitTarget;
+    if (selectedClip && !isLocked(selectedClip.track)) {
+      const halves = splitClip(selectedClip.clip, round2(currentTime), newId('clip'));
+      if (!halves) return;
+      const swap = <T extends VideoClip | AudioClip>(list: T[]) =>
+        list.flatMap((c) => (c.id === selectedClip.clip.id ? (halves as unknown as T[]) : [c]));
+      onUpdateTimeline(clipPatch(swap(videoClips), swap(audioClips)));
+      setSelection(new Set([itemKey(selectedClip.track, halves[1].id)]));
+      return;
+    }
+    const target = captionSplitTarget;
     if (!target || capLayer.locked) return;
     const t = round2(currentTime);
     const tokens = target.text.split(/\s+/).filter(Boolean);
@@ -856,16 +998,11 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       text: leftTokens.join(' '),
       words: target.words?.filter((w) => (w.start + w.end) / 2 < t).slice(0, leftTokens.length),
     };
-    const right: Caption = {
-      ...target,
-      id: newId('cap'),
-      start: t,
-      text: rightTokens.join(' '),
-      words: target.words?.slice(leftTokens.length),
-    };
+    const right: Caption = { ...target, id: newId('cap'), start: t, text: rightTokens.join(' '), words: target.words?.slice(leftTokens.length) };
     onUpdateTimeline({ captions: captions.flatMap((c) => (c.id === target.id ? [left, right] : [c])) });
     setSelection(new Set([itemKey('cap', right.id)]));
-  }, [splitTarget, capLayer.locked, currentTime, captions, onUpdateTimeline]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedClip, captionSplitTarget, capLayer.locked, currentTime, captions, videoClips, audioClips, isLocked, onUpdateTimeline]);
 
   const addCaptionAtPlayhead = useCallback(() => {
     if (capLayer.locked) return;
@@ -883,50 +1020,72 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
 
   const deleteSelected = useCallback(() => {
     if (editableSelection.size === 0) return;
-    onUpdateTimeline({
-      captions: captions.filter((c) => !editableSelection.has(itemKey('cap', c.id))),
-      emojiSegments: emojiSegments.filter((s) => !editableSelection.has(itemKey('emo', s.id))),
-    });
+    const gone = (track: TrackId, id: string) => editableSelection.has(itemKey(track, id));
+    const patch: TimelinePatch = {};
+    if (captions.some((c) => gone('cap', c.id))) patch.captions = captions.filter((c) => !gone('cap', c.id));
+    if (emojiSegments.some((s) => gone('emo', s.id))) patch.emojiSegments = emojiSegments.filter((s) => !gone('emo', s.id));
+    const nextVideo = videoClips.filter((c) => !gone('vid', c.id));
+    const nextAudio = audioClips.filter((c) => !gone(c.role === 'music' ? 'mus' : 'voc', c.id));
+    if (nextVideo.length !== videoClips.length || nextAudio.length !== audioClips.length) {
+      Object.assign(patch, clipPatch(nextVideo, nextAudio));
+    }
+    onUpdateTimeline(patch);
     setSelection(new Set());
-  }, [editableSelection, captions, emojiSegments, onUpdateTimeline]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editableSelection, captions, emojiSegments, videoClips, audioClips, onUpdateTimeline]);
 
   const duplicateSelected = useCallback(() => {
     if (editableSelection.size === 0) return false;
-    const out = duplicateAfter(tracks, editableSelection, safeDuration, () => newId('dup'));
+    const out = duplicateAfter(tracks, editableSelection, CLIP_TRACKS.some((t) => [...editableSelection].some((k) => k.startsWith(`${t}:`))) ? safeDuration + 600 : safeDuration, () => newId('dup'));
     if (!out) return false;
-    const newCaps = out.cap.map((d) => {
-      const src = captions.find((c) => c.id === d.from)!;
-      return retimeCaption({ ...src, id: newId('cap') }, d.start, d.end);
-    });
-    const newEmos = out.emo.map((d) => {
-      const src = emojiSegments.find((s) => s.id === d.from)!;
-      return { ...src, id: newId('em'), start: d.start, end: d.end };
-    });
-    onUpdateTimeline({
-      ...(newCaps.length ? { captions: [...captions, ...newCaps].sort((a, b) => a.start - b.start) } : {}),
-      ...(newEmos.length ? { emojiSegments: [...emojiSegments, ...newEmos].sort((a, b) => a.start - b.start) } : {}),
-    });
-    setSelection(new Set([...newCaps.map((c) => itemKey('cap', c.id)), ...newEmos.map((s) => itemKey('emo', s.id))]));
+    const patch: TimelinePatch = {};
+    const newKeys: string[] = [];
+    if (out.cap.length) {
+      const added = out.cap.map((d) => retimeCaption({ ...captions.find((c) => c.id === d.from)!, id: newId('cap') }, d.start, d.end));
+      patch.captions = [...captions, ...added].sort((a, b) => a.start - b.start);
+      newKeys.push(...added.map((c) => itemKey('cap', c.id)));
+    }
+    if (out.emo.length) {
+      const added = out.emo.map((d) => ({ ...emojiSegments.find((s) => s.id === d.from)!, id: newId('em'), start: d.start, end: d.end }));
+      patch.emojiSegments = [...emojiSegments, ...added].sort((a, b) => a.start - b.start);
+      newKeys.push(...added.map((s) => itemKey('emo', s.id)));
+    }
+    const copyClips = <T extends VideoClip | AudioClip>(list: T[], dups: { from: string; start: number; id: string }[], track: TrackId) => {
+      const added = dups.map((d) => ({ ...list.find((c) => c.id === d.from)!, id: newId('clip'), start: d.start }));
+      newKeys.push(...added.map((c) => itemKey(track, c.id)));
+      return added;
+    };
+    if (out.vid.length || out.voc.length || out.mus.length) {
+      Object.assign(
+        patch,
+        clipPatch(
+          [...videoClips, ...copyClips(videoClips, out.vid, 'vid')],
+          [...audioClips, ...copyClips(audioClips, out.voc, 'voc'), ...copyClips(audioClips, out.mus, 'mus')]
+        )
+      );
+    }
+    onUpdateTimeline(patch);
+    setSelection(new Set(newKeys));
     return true;
-  }, [editableSelection, tracks, safeDuration, captions, emojiSegments, onUpdateTimeline]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editableSelection, tracks, safeDuration, captions, emojiSegments, videoClips, audioClips, onUpdateTimeline]);
   const canDuplicate = useMemo(
-    () => editableSelection.size > 0 && !!duplicateAfter(tracks, editableSelection, safeDuration, () => 'x'),
+    () => editableSelection.size > 0 && !!duplicateAfter(tracks, editableSelection, safeDuration + 600, () => 'x'),
     [editableSelection, tracks, safeDuration]
   );
 
-  /** Alt + arrows: move the selected blocks a little. */
   const nudgeSelected = useCallback(
     (seconds: number) => {
       const keys = [...editableSelection];
       if (keys.length === 0) return;
-      const first = parseItemKey(keys[0]);
+      const hasClip = keys.some((k) => CLIP_TRACKS.includes(parseItemKey(k).track));
       const result = computeDrag({
         tracks,
-        grabbed: first,
+        grabbed: parseItemKey(keys[0]),
         selected: editableSelection,
         mode: 'move',
         delta: seconds,
-        duration: safeDuration,
+        duration: hasClip ? safeDuration + 600 : safeDuration,
         minLen: MIN_LEN,
         snap: null,
       });
@@ -935,7 +1094,6 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     [editableSelection, tracks, safeDuration, applyRanges]
   );
 
-  /** [ and ]: pull the selected caption's start or end to the playhead. */
   const setEdgeToPlayhead = useCallback(
     (edge: 'start' | 'end') => {
       if (!selectedCaption || capLayer.locked) return;
@@ -950,7 +1108,6 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     [selectedCaption, capLayer.locked, sortedCaps, safeDuration, currentTime, captions, onUpdateTimeline]
   );
 
-  /** M: join the selected caption with the one after it. */
   const mergeSelectedWithNext = useCallback(() => {
     if (!selectedCaption || capLayer.locked) return;
     const list = sortedCaps as Caption[];
@@ -987,8 +1144,10 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       } else if (mod && (e.key === 'a' || e.key === 'A') && !collapsed) {
         e.preventDefault();
         const all = new Set<string>();
-        if (!capLayer.locked) captions.forEach((c) => all.add(itemKey('cap', c.id)));
-        if (!emoLayer.locked) emojiSegments.forEach((s) => all.add(itemKey('emo', s.id)));
+        for (const track of Object.keys(tracks) as TrackId[]) {
+          if (isLocked(track)) continue;
+          for (const x of tracks[track] ?? []) all.add(itemKey(track, x.id));
+        }
         setSelection(all);
       } else if (e.key === 'Escape') {
         if (selection.size > 0) setSelection(new Set());
@@ -1014,10 +1173,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     selection,
     editableSelection,
     collapsed,
-    captions,
-    emojiSegments,
-    capLayer.locked,
-    emoLayer.locked,
+    tracks,
+    isLocked,
     deleteSelected,
     nudgeSelected,
     duplicateSelected,
@@ -1026,61 +1183,124 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     mergeSelectedWithNext,
   ]);
 
-  // ---- Waveform and frame strip: drawn only for the visible part ----------
-  useEffect(() => {
-    const canvas = waveCanvasRef.current;
-    if (!canvas) return;
+  // ---- Frame strips and waveforms: drawn only for the visible part ----------
+  const rangeOfClip = useCallback(
+    (track: TrackId, c: VideoClip | AudioClip) => {
+      const r = draft?.get(itemKey(track, c.id));
+      if (!r) return { start: c.start, end: clipEnd(c), inPoint: c.inPoint };
+      // While trimming from the left the file's in point moves with the edge
+      const moved = Math.abs(r.end - r.start - (clipEnd(c) - c.start)) < 0.005;
+      return { start: r.start, end: r.end, inPoint: moved ? c.inPoint : Math.max(0, c.inPoint + (r.start - c.start)) };
+    },
+    [draft]
+  );
+
+  const prepCanvas = (row: RowId) => {
+    const canvas = canvasRefs.current[row];
+    if (!canvas) return null;
     const w = Math.max(1, Math.round(viewWidth));
-    const h = Math.max(8, rowH.audio - 2);
+    const h = Math.max(8, rowH[row] - 2);
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (!ctx) return null;
     ctx.clearRect(0, 0, w, h);
-    if (!peaks) return;
-    const perSec = peaks.length / safeDuration;
+    return { ctx, w, h };
+  };
+
+  const drawWave = (
+    ctx: CanvasRenderingContext2D,
+    h: number,
+    w: number,
+    p: Uint8Array,
+    r: { start: number; end: number; inPoint: number },
+    gain: number,
+    color: string
+  ) => {
+    const x0 = Math.max(0, Math.floor(r.start * pxPerSec - scrollX));
+    const x1 = Math.min(w, Math.ceil(r.end * pxPerSec - scrollX));
+    ctx.fillStyle = color;
     const mid = h / 2;
-    const gain = audioLayer.muted ? 0.25 : 0.35 + 0.65 * audioVol;
-    ctx.fillStyle = audioLayer.muted ? 'rgba(148, 163, 184, 0.25)' : 'rgba(56, 189, 248, 0.55)';
-    for (let x = 0; x < w; x++) {
-      const from = Math.floor(((scrollX + x) / pxPerSec) * perSec);
-      const to = Math.max(from + 1, Math.floor(((scrollX + x + 1) / pxPerSec) * perSec));
-      if (from >= peaks.length) break;
+    for (let x = x0; x < x1; x++) {
+      const t0 = (scrollX + x) / pxPerSec - r.start + r.inPoint;
+      const t1 = (scrollX + x + 1) / pxPerSec - r.start + r.inPoint;
+      const from = Math.floor(t0 * PEAKS_PER_SECOND);
+      const to = Math.max(from + 1, Math.floor(t1 * PEAKS_PER_SECOND));
+      if (from >= p.length) break;
       let top = 0;
-      for (let i = from; i < to && i < peaks.length; i++) if (peaks[i] > top) top = peaks[i];
-      const bar = Math.max(1, (top / 255) * h * 0.92 * gain);
+      for (let i = Math.max(0, from); i < to && i < p.length; i++) if (p[i] > top) top = p[i];
+      const bar = Math.max(1, (top / 255) * h * 0.9 * gain);
       ctx.fillRect(x, mid - bar / 2, 1, bar);
     }
-  }, [peaks, scrollX, pxPerSec, viewWidth, rowH.audio, safeDuration, audioLayer.muted, audioVol, collapsed]);
+  };
 
   useEffect(() => {
-    const canvas = filmCanvasRef.current;
-    if (!canvas) return;
-    const w = Math.max(1, Math.round(viewWidth));
-    const h = Math.max(8, rowH.video - 2);
-    if (canvas.width !== w) canvas.width = w;
-    if (canvas.height !== h) canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, w, h);
-    if (!film) return;
-    const tileH = h - 4;
-    const tileW = Math.max(16, (tileH * film.tileW) / film.tileH);
-    const endX = safeDuration * pxPerSec;
-    for (let x = Math.floor(scrollX / tileW) * tileW; x < scrollX + w && x < endX; x += tileW) {
-      const t = Math.min(safeDuration, (x + tileW / 2) / pxPerSec);
-      const i = Math.min(film.count - 1, Math.floor((t / safeDuration) * film.count));
-      const dx = x - scrollX;
-      const dw = Math.min(tileW, endX - x) - 1;
-      if (i < film.done) {
-        const sw = (dw / tileW) * film.tileW;
-        ctx.drawImage(film.sprite, i * film.tileW, 0, sw, film.tileH, dx, 2, dw, tileH);
-      } else {
-        ctx.fillStyle = 'rgba(51, 65, 85, 0.5)';
-        ctx.fillRect(dx, 2, dw, tileH);
+    if (collapsed) return;
+    // Video: frame pictures of each clip
+    const v = prepCanvas('vid');
+    if (v) {
+      const { ctx, w, h } = v;
+      for (const c of videoClips) {
+        const r = rangeOfClip('vid', c);
+        const m = mediaById.get(c.mediaId);
+        const cx0 = r.start * pxPerSec - scrollX;
+        const cx1 = r.end * pxPerSec - scrollX;
+        if (cx1 < 0 || cx0 > w) continue;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(cx0 + 1, 1, cx1 - cx0 - 2, h - 2);
+        ctx.clip();
+        if (m?.kind === 'image') {
+          ctx.fillStyle = 'rgba(139, 92, 246, 0.25)';
+          ctx.fillRect(cx0, 0, cx1 - cx0, h);
+          const img = pictureCache.get(m.url);
+          if (img?.complete && img.naturalWidth) {
+            const tileW = Math.max(16, ((h - 4) * img.naturalWidth) / img.naturalHeight);
+            for (let x = cx0; x < cx1; x += tileW) ctx.drawImage(img, x, 2, tileW - 1, h - 4);
+          } else if (m) loadPicture(m.url, () => setPicTick((n) => n + 1));
+        } else {
+          const strip = strips.get(c.mediaId);
+          const tileH = h - 4;
+          const tileW = strip ? Math.max(16, (tileH * strip.tileW) / strip.tileH) : 64;
+          for (let x = Math.max(cx0, cx0 + Math.floor((0 - cx0) / tileW) * tileW); x < Math.min(cx1, w); x += tileW) {
+            const tFile = r.inPoint + (x + tileW / 2 - cx0) / pxPerSec;
+            if (strip && strip.done > 0) {
+              const i = Math.min(strip.count - 1, Math.max(0, Math.floor((tFile / strip.duration) * strip.count)));
+              if (i < strip.done) {
+                ctx.drawImage(strip.sprite, i * strip.tileW, 0, strip.tileW, strip.tileH, x, 2, tileW - 1, tileH);
+                continue;
+              }
+            }
+            ctx.fillStyle = 'rgba(51, 65, 85, 0.55)';
+            ctx.fillRect(x, 2, tileW - 1, tileH);
+          }
+        }
+        ctx.restore();
       }
     }
-  }, [film, filmVersion, scrollX, pxPerSec, viewWidth, rowH.video, safeDuration, collapsed]);
+    // Clip sound, voice-over and music waveforms
+    const footageGain = audioLayer.muted ? 0.25 : 0.35 + 0.65 * clamp(audioLayer.volume ?? 1, 0, 1);
+    const a = prepCanvas('aud');
+    if (a) {
+      for (const c of videoClips) {
+        const p = peaks.get(c.mediaId);
+        if (p) drawWave(a.ctx, a.h, a.w, p, rangeOfClip('vid', c), footageGain * (c.volume ?? 1), audioLayer.muted ? 'rgba(148,163,184,0.3)' : 'rgba(56, 189, 248, 0.6)');
+      }
+    }
+    for (const [row, list, layer, color] of [
+      ['voc', voiceClips, vocLayer, 'rgba(251, 113, 133, 0.7)'],
+      ['mus', musicClips, musLayer, 'rgba(232, 121, 249, 0.7)'],
+    ] as const) {
+      const cv = prepCanvas(row);
+      if (!cv) continue;
+      const gain = layer.muted ? 0.25 : 0.35 + 0.65 * clamp(layer.volume ?? 1, 0, 1);
+      for (const c of list) {
+        const p = peaks.get(c.mediaId);
+        if (p) drawWave(cv.ctx, cv.h, cv.w, p, rangeOfClip(row as TrackId, c), gain * (c.volume ?? 1), layer.muted ? 'rgba(148,163,184,0.3)' : color);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collapsed, videoClips, voiceClips, musicClips, rangeOfClip, scrollX, pxPerSec, viewWidth, rowH, strips, filmVersion, peaks, mediaById, layers, picTick]);
 
   // ---- Render ------------------------------------------------------------
   const tickStep = pickTickStep(pxPerSec);
@@ -1098,6 +1318,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     ));
   }, [safeDuration, tickStep, pxPerSec]);
 
+  const activeCapId = activeCapIdx >= 0 ? sortedCaps[activeCapIdx].id : null;
   const captionBlocks = useMemo(
     () =>
       sortedCaps.map((item) => {
@@ -1132,6 +1353,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     [sortedCaps, draft, wordDrag, pxPerSec, selection, activeCapId, capLayer.locked, capLayer.hidden, roughIds, blockApi]
   );
 
+  const activeEmoId = activeId('emo');
   const emojiBlocks = useMemo(
     () =>
       sortedEmos.map((item) => {
@@ -1164,31 +1386,105 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     [sortedEmos, draft, pxPerSec, selection, activeEmoId, emoLayer.locked, emoLayer.hidden, blockApi]
   );
 
+  const clipBlocks = (track: TrackId, list: (VideoClip | AudioClip)[], locked: boolean, muted: boolean) =>
+    list.map((c) => {
+      const key = itemKey(track, c.id);
+      const end = clipEnd(c);
+      const r = draft?.get(key) ?? { start: c.start, end };
+      const m = mediaById.get(c.mediaId);
+      const name = m?.name ?? 'Missing file';
+      return (
+        <Block
+          key={c.id}
+          track={track}
+          id={c.id}
+          start={r.start}
+          end={r.end}
+          pxPerSec={pxPerSec}
+          selected={selection.has(key)}
+          active={currentTime >= c.start && currentTime < end}
+          locked={locked}
+          hidden={muted}
+          rough={false}
+          label={name}
+          title={`${name}${m?.credit ? ` (${m.credit})` : ''}\n${r.start.toFixed(2)}s – ${r.end.toFixed(2)}s · from ${c.inPoint.toFixed(1)}s of the file`}
+          origStart={c.start}
+          origEnd={end}
+          wordDragIdx={-1}
+          wordDragT={0}
+          api={blockApi}
+        />
+      );
+    });
+
   const playheadX = clamp(currentTime, 0, safeDuration) * pxPerSec;
   const editCount = editableSelection.size;
 
   const btn =
     'px-2 py-1 text-[11px] font-medium rounded-md border border-slate-700 bg-[#111827] text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-[#111827] flex items-center gap-1 whitespace-nowrap';
   const iconBtn = (on: boolean) =>
-    `p-1 rounded-md transition-colors ${on ? 'text-amber-300 bg-amber-500/15' : 'text-slate-500 hover:text-slate-200 hover:bg-slate-800'}`;
+    `p-1 rounded-md transition-colors shrink-0 ${on ? 'text-amber-300 bg-amber-500/15' : 'text-slate-500 hover:text-slate-200 hover:bg-slate-800'}`;
 
   const header = (row: RowId) => {
-    const resize = (
-      <div
-        onPointerDown={(e) => onRowResizeDown(e, row)}
-        title="Drag to make this layer taller or shorter"
-        className="absolute left-0 right-0 bottom-0 h-1.5 cursor-row-resize hover:bg-amber-400/40 touch-none"
-      />
-    );
     const shell = (children: React.ReactNode) => (
       <div
         style={{ width: HEADER_W, height: rowH[row] }}
         className="sticky left-0 z-30 shrink-0 flex items-center gap-1 border-r border-b border-slate-800 bg-[#0B0F17] px-1.5 text-[11px] text-slate-300"
       >
         {children}
-        {resize}
+        <div
+          onPointerDown={(e) => onRowResizeDown(e, row)}
+          title="Drag to make this layer taller or shorter"
+          className="absolute left-0 right-0 bottom-0 h-1.5 cursor-row-resize hover:bg-amber-400/40 touch-none"
+        />
       </div>
     );
+    const lockBtn = (locked: boolean, name: string, onClick: () => void) =>
+      !compact && (
+        <button
+          type="button"
+          onClick={onClick}
+          aria-pressed={locked}
+          className={iconBtn(locked)}
+          title={locked ? `Unlock ${name}` : `Lock ${name} so nothing moves by accident`}
+        >
+          {locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+        </button>
+      );
+    const soundControls = (
+      layer: { muted?: boolean; volume?: number },
+      name: string,
+      Icon: React.ComponentType<{ className?: string }>,
+      color: string,
+      set: (patch: { muted?: boolean; volume?: number }) => void
+    ) => (
+      <>
+        <button
+          type="button"
+          onClick={() => set({ muted: !layer.muted })}
+          aria-pressed={!!layer.muted}
+          className={iconBtn(!!layer.muted)}
+          title={layer.muted ? `Unmute ${name}` : `Mute ${name} in the preview and saved video`}
+        >
+          {layer.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Icon className={`w-3.5 h-3.5 ${color}`} />}
+        </button>
+        {!compact && (
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            value={layer.volume ?? 1}
+            disabled={!!layer.muted}
+            onChange={(e) => set({ volume: parseFloat(e.target.value) })}
+            aria-label={`${name} volume`}
+            title={`${name}: ${Math.round((layer.volume ?? 1) * 100)}%`}
+            className="min-w-0 flex-1 accent-sky-400 disabled:opacity-40"
+          />
+        )}
+      </>
+    );
+
     if (row === 'cap' || row === 'emo') {
       const layer = row === 'cap' ? capLayer : emoLayer;
       const Icon = row === 'cap' ? Type : Smile;
@@ -1220,64 +1516,159 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           >
             {layer.hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
           </button>
-          <button
-            type="button"
-            onClick={() => toggle('locked')}
-            aria-pressed={!!layer.locked}
-            className={iconBtn(!!layer.locked)}
-            title={layer.locked ? `Unlock ${name.toLowerCase()}` : `Lock ${name.toLowerCase()} so they cannot be moved by accident`}
-          >
-            {layer.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-          </button>
+          {lockBtn(!!layer.locked, name.toLowerCase(), () => toggle('locked'))}
         </>
       );
     }
-    if (row === 'video') {
-      const making = film && film.done < film.count;
+    if (row === 'vid') {
+      const making = usedVideoMedia.some((m) => {
+        const s = strips.get(m.id);
+        return s && s.done < s.count;
+      });
       return shell(
         <>
           <Film className="w-3.5 h-3.5 shrink-0 text-violet-400" />
-          {!compact && <span className="min-w-0 flex-1 truncate font-medium">Video</span>}
-          {!compact && making && (
-            <span className="text-[10px] tabular-nums text-slate-500">{Math.round((film!.done / film!.count) * 100)}%</span>
-          )}
+          {!compact && <span className="min-w-0 flex-1 truncate font-medium">Video{making ? ' …' : ''}</span>}
+          {lockBtn(!!vidLayer.locked, 'the video clips', () => setLayer({ video: { locked: !vidLayer.locked } }))}
         </>
       );
     }
+    if (row === 'aud') {
+      return shell(soundControls(audioLayer, 'Clip sound', AudioLines, 'text-sky-400', (patch) => setLayer({ audio: patch })));
+    }
+    if (row === 'voc') {
+      return shell(
+        <>
+          {soundControls(vocLayer, 'Voice-over', Mic, 'text-rose-400', (patch) => setLayer({ voice: patch }))}
+          {lockBtn(!!vocLayer.locked, 'the voice-over', () => setLayer({ voice: { locked: !vocLayer.locked } }))}
+        </>
+      );
+    }
+    const duckOn = musLayer.duck !== false;
     return shell(
       <>
+        {soundControls(musLayer, 'Music', Music, 'text-fuchsia-400', (patch) => setLayer({ music: patch }))}
         <button
           type="button"
-          onClick={() => setLayer({ audio: { muted: !audioLayer.muted } })}
-          aria-pressed={!!audioLayer.muted}
-          className={iconBtn(!!audioLayer.muted)}
-          title={audioLayer.muted ? 'Unmute the sound' : 'Mute the sound in the preview and saved video'}
+          onClick={() => setLayer({ music: { duck: !duckOn } })}
+          aria-pressed={duckOn}
+          className={iconBtn(duckOn)}
+          title={duckOn ? `Music is turned down to ${Math.round((musLayer.duckLevel ?? DEFAULT_DUCK_LEVEL) * 100)}% while someone speaks (click to turn off)` : 'Turn the music down while someone speaks'}
         >
-          {audioLayer.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5 text-sky-400" />}
+          <Mic className="w-3.5 h-3.5" />
         </button>
-        {!compact && (
-          <input
-            type="range"
-            min="0"
-            max="1"
-            step="0.05"
-            value={audioLayer.volume ?? 1}
-            disabled={!!audioLayer.muted}
-            onChange={(e) => setLayer({ audio: { volume: parseFloat(e.target.value) } })}
-            aria-label="Volume"
-            title={`Volume ${Math.round((audioLayer.volume ?? 1) * 100)}%`}
-            className="min-w-0 flex-1 accent-sky-400 disabled:opacity-40"
-          />
-        )}
+        {lockBtn(!!musLayer.locked, 'the music', () => setLayer({ music: { locked: !musLayer.locked } }))}
       </>
     );
   };
 
-  const trackBg = 'relative shrink-0 border-b border-slate-800/70';
+  const rowTrack = (row: RowId, children?: React.ReactNode, withCanvas = false) => (
+    <div className="flex">
+      {header(row)}
+      <div style={{ width: contentWidth, height: rowH[row] }} className="relative shrink-0 border-b border-slate-800/70" onPointerDown={onTrackPointerDown}>
+        {withCanvas && (
+          <canvas
+            ref={(el) => {
+              canvasRefs.current[row] = el;
+            }}
+            aria-hidden="true"
+            className="absolute top-0 pointer-events-none"
+            style={{ left: scrollX, width: viewWidth, height: rowH[row] - 2 }}
+          />
+        )}
+        {children}
+      </div>
+    </div>
+  );
+
+  // Inspector for one selected clip: its volume, and fades / lowering for music
+  const inspector = selectedClip && (() => {
+    const { clip, track } = selectedClip;
+    const m = mediaById.get(clip.mediaId);
+    const isImage = m?.kind === 'image';
+    const audio = track !== 'vid' ? (clip as AudioClip) : null;
+    const locked = isLocked(track);
+    return (
+      <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-800 bg-[#111827] px-2.5 py-1.5 text-[11px] text-slate-300">
+        <span className="max-w-[16rem] truncate font-semibold text-slate-100" title={m?.name}>
+          {track === 'vid' ? (isImage ? '🖼 ' : '🎞 ') : track === 'voc' ? '🎙 ' : '🎵 '}
+          {m?.name ?? 'Missing file'}
+        </span>
+        {m?.credit && (
+          <a href={m.pageUrl} target="_blank" rel="noreferrer" className="text-slate-500 underline hover:text-slate-300">
+            {m.credit}
+          </a>
+        )}
+        {!isImage && m?.hasAudio !== false && (
+          <label className="flex items-center gap-1.5">
+            Volume
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              disabled={locked}
+              value={clip.volume ?? 1}
+              onChange={(e) => updateClip(clip.id, { volume: parseFloat(e.target.value) })}
+              className="w-24 accent-amber-500"
+            />
+            <span className="w-8 tabular-nums text-slate-500">{Math.round((clip.volume ?? 1) * 100)}%</span>
+          </label>
+        )}
+        {audio && (
+          <>
+            <label className="flex items-center gap-1.5">
+              Fade in
+              <input
+                type="range"
+                min="0"
+                max="5"
+                step="0.25"
+                disabled={locked}
+                value={audio.fadeIn ?? 0}
+                onChange={(e) => updateClip(clip.id, { fadeIn: parseFloat(e.target.value) || undefined })}
+                className="w-16 accent-amber-500"
+              />
+              <span className="w-7 tabular-nums text-slate-500">{(audio.fadeIn ?? 0).toFixed(1)}s</span>
+            </label>
+            <label className="flex items-center gap-1.5">
+              Fade out
+              <input
+                type="range"
+                min="0"
+                max="5"
+                step="0.25"
+                disabled={locked}
+                value={audio.fadeOut ?? 0}
+                onChange={(e) => updateClip(clip.id, { fadeOut: parseFloat(e.target.value) || undefined })}
+                className="w-16 accent-amber-500"
+              />
+              <span className="w-7 tabular-nums text-slate-500">{(audio.fadeOut ?? 0).toFixed(1)}s</span>
+            </label>
+          </>
+        )}
+        {audio?.role === 'music' && musLayer.duck !== false && (
+          <label className="flex items-center gap-1.5" title="How loud the music stays while someone speaks">
+            While speaking
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={musLayer.duckLevel ?? DEFAULT_DUCK_LEVEL}
+              onChange={(e) => setLayer({ music: { duckLevel: parseFloat(e.target.value) } })}
+              className="w-20 accent-fuchsia-400"
+            />
+            <span className="w-8 tabular-nums text-slate-500">{Math.round((musLayer.duckLevel ?? DEFAULT_DUCK_LEVEL) * 100)}%</span>
+          </label>
+        )}
+        <span className="ml-auto text-slate-500">S splits at the playhead · Delete removes</span>
+      </div>
+    );
+  })();
 
   return (
     <div className="bg-[#0B0F17] border-t border-slate-800 select-none">
-      {/* Drag this bar up or down to resize the timeline */}
       <div
         onPointerDown={onResizeDown}
         onPointerMove={onResizeMove}
@@ -1301,7 +1692,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               <PlusCircle className="w-3.5 h-3.5 text-emerald-400" />
               {!compact && 'Add caption'}
             </button>
-            <button type="button" className={btn} disabled={!canSplit} onClick={splitAtPlayhead} title="Split the caption at the playhead (S)">
+            <button type="button" className={btn} disabled={!canSplit} onClick={splitAtPlayhead} title="Split the selected clip or caption at the playhead (S)">
               <Scissors className="w-3.5 h-3.5 text-amber-400" />
               {!compact && (
                 <>
@@ -1369,6 +1760,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           </div>
         </div>
 
+        {!collapsed && inspector}
+
         <div
           ref={scrollRef}
           onScroll={onScroll}
@@ -1380,7 +1773,6 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           className="relative overflow-auto bg-[#111827] border border-slate-800 rounded-lg"
         >
           <div style={{ width: HEADER_W + contentWidth }} className="relative">
-            {/* Ruler: click or drag to scrub */}
             <div className="sticky top-0 z-40 flex" style={{ height: RULER_H }}>
               <div
                 style={{ width: HEADER_W }}
@@ -1394,75 +1786,56 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                 className="relative shrink-0 border-b border-slate-800 bg-[#0B0F17] cursor-col-resize touch-none"
               >
                 {rulerTicks}
-                {/* Playhead handle: drag it to scrub */}
-                <div
-                  style={{ left: playheadX }}
-                  className="absolute bottom-0 -ml-[6px] w-3 h-3 rounded-sm bg-amber-400 shadow pointer-events-none"
-                />
+                <div style={{ left: playheadX }} className="absolute bottom-0 -ml-[6px] w-3 h-3 rounded-sm bg-amber-400 shadow pointer-events-none" />
               </div>
             </div>
 
-            {/* Captions */}
-            <div className="flex">
-              {header('cap')}
-              <div style={{ width: contentWidth, height: rowH.cap }} className={trackBg} onPointerDown={onTrackPointerDown}>
+            {rowTrack(
+              'cap',
+              <>
                 {captions.length === 0 && (
                   <div className="sticky left-0 flex h-full items-center justify-center px-4 pointer-events-none" style={{ width: viewWidth }}>
                     <span className="rounded-lg border border-slate-800 bg-[#0B0F17]/80 px-3 py-1 text-center text-[11px] text-slate-500">
-                      Caption timing blocks will appear here after transcription.
+                      Caption blocks appear here after transcription.
                     </span>
                   </div>
                 )}
                 {captionBlocks}
-              </div>
-            </div>
+              </>
+            )}
+            {rowTrack('emo', emojiBlocks)}
+            {rowTrack('vid', clipBlocks('vid', videoClips, !!vidLayer.locked, false), true)}
+            {rowTrack('aud', null, true)}
+            {rowTrack(
+              'voc',
+              <>
+                {voiceClips.length === 0 && (
+                  <span className="sticky left-2 top-1/2 -translate-y-1/2 inline-block text-[10px] text-slate-600 pointer-events-none">
+                    Add a voice-over from the Media tab
+                  </span>
+                )}
+                {clipBlocks('voc', voiceClips, !!vocLayer.locked, !!vocLayer.muted)}
+              </>,
+              true
+            )}
+            {rowTrack(
+              'mus',
+              <>
+                {musicClips.length === 0 && (
+                  <span className="sticky left-2 top-1/2 -translate-y-1/2 inline-block text-[10px] text-slate-600 pointer-events-none">
+                    Add music from the Media tab
+                  </span>
+                )}
+                {clipBlocks('mus', musicClips, !!musLayer.locked, !!musLayer.muted)}
+              </>,
+              true
+            )}
 
-            {/* Emojis */}
-            <div className="flex">
-              {header('emo')}
-              <div style={{ width: contentWidth, height: rowH.emo }} className={trackBg} onPointerDown={onTrackPointerDown}>
-                {emojiBlocks}
-              </div>
-            </div>
-
-            {/* Video (frame strip) */}
-            <div className="flex">
-              {header('video')}
-              <div style={{ width: contentWidth, height: rowH.video }} className={trackBg} onPointerDown={onTrackPointerDown}>
-                <canvas
-                  ref={filmCanvasRef}
-                  aria-hidden="true"
-                  className="absolute top-0 pointer-events-none"
-                  style={{ left: scrollX, width: viewWidth, height: rowH.video - 2 }}
-                />
-              </div>
-            </div>
-
-            {/* Audio (waveform) */}
-            <div className="flex">
-              {header('audio')}
-              <div style={{ width: contentWidth, height: rowH.audio }} className={trackBg} onPointerDown={onTrackPointerDown}>
-                <canvas
-                  ref={waveCanvasRef}
-                  aria-hidden="true"
-                  className="absolute top-0 pointer-events-none"
-                  style={{ left: scrollX, width: viewWidth, height: rowH.audio - 2 }}
-                />
-              </div>
-            </div>
-
-            {/* Lines over the tracks: hover time, snap guide, selection box, playhead */}
             {hoverT !== null && (
-              <div
-                style={{ left: HEADER_W + hoverT * pxPerSec, top: RULER_H }}
-                className="absolute bottom-0 w-px bg-slate-300/30 pointer-events-none z-20"
-              />
+              <div style={{ left: HEADER_W + hoverT * pxPerSec, top: RULER_H }} className="absolute bottom-0 w-px bg-slate-300/30 pointer-events-none z-20" />
             )}
             {snapAt !== null && (
-              <div
-                style={{ left: HEADER_W + snapAt * pxPerSec, top: RULER_H }}
-                className="absolute bottom-0 border-l border-dashed border-amber-300 pointer-events-none z-20"
-              />
+              <div style={{ left: HEADER_W + snapAt * pxPerSec, top: RULER_H }} className="absolute bottom-0 border-l border-dashed border-amber-300 pointer-events-none z-20" />
             )}
             {marquee && (
               <div
@@ -1475,13 +1848,20 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                 className="absolute rounded border border-amber-300/70 bg-amber-400/10 pointer-events-none z-20"
               />
             )}
-            <div
-              style={{ left: HEADER_W + playheadX, top: RULER_H }}
-              className="absolute bottom-0 w-px bg-amber-400 pointer-events-none z-[25]"
-            />
+            <div style={{ left: HEADER_W + playheadX, top: RULER_H }} className="absolute bottom-0 w-px bg-amber-400 pointer-events-none z-[25]" />
           </div>
         </div>
       </div>
     </div>
   );
 };
+
+/* Small picture cache for picture clips on the Video layer */
+const pictureCache = new Map<string, HTMLImageElement>();
+function loadPicture(url: string, onLoad: () => void) {
+  if (pictureCache.has(url)) return;
+  const img = new Image();
+  img.onload = onLoad;
+  img.src = url;
+  pictureCache.set(url, img);
+}

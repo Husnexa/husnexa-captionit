@@ -14,9 +14,12 @@ import {
   DEFAULT_RETRO_GRADING,
   EmojiSuggestion,
   JobRecord,
+  MediaItem,
+  MediaKind,
   RenderStatusEvent,
   Word,
 } from './src/types/studio';
+import { kindFromName, speechMixPlan } from './src/utils/clipTimeline';
 import {
   clampNonOverlappingCaptions,
   detectSilentGapsForEmojis,
@@ -46,6 +49,7 @@ if (process.env.UCS_USER_DATA_DIR && !process.env.GEMINI_API_KEY) {
   dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 }
 const envGeminiApiKey = process.env.GEMINI_API_KEY?.trim() || '';
+const envPexelsApiKey = process.env.PEXELS_API_KEY?.trim() || '';
 
 const execFileAsync = promisify(execFile);
 const app = express();
@@ -53,6 +57,8 @@ app.use(express.json({ limit: '50mb' }));
 
 const STORAGE_BASE = process.env.UCS_USER_DATA_DIR || process.cwd();
 const DATA_ROOT = path.resolve(STORAGE_BASE, 'data', 'jobs');
+/** Cached loudness peaks of added media files (kept out of the projects folder). */
+const WAVEFORM_CACHE_ROOT = path.resolve(STORAGE_BASE, 'data', 'waveforms');
 const UPLOAD_ROOT = path.resolve(STORAGE_BASE, 'data', 'uploads');
 const FONT_ROOT = path.resolve(STORAGE_BASE, 'data', 'fonts');
 const BUNDLED_FONT_ROOT = path.resolve(process.env.UCS_APP_ROOT || process.cwd(), 'public', 'fonts');
@@ -69,7 +75,7 @@ try {
   }
 } catch {}
 
-type AppSettings = { tourSeen: boolean; geminiApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string; clearOnExit?: boolean; customWords?: string[]; geminiUsage?: { date: string; calls: number; limitHitModels?: string[] } };
+type AppSettings = { tourSeen: boolean; geminiApiKeyEncrypted?: string; pexelsApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string; clearOnExit?: boolean; customWords?: string[]; geminiUsage?: { date: string; calls: number; limitHitModels?: string[] } };
 const defaultAppSettings: AppSettings = { tourSeen: process.env.UCS_TOUR_DEFAULT_SEEN === '1' };
 let appSettings: AppSettings = { ...defaultAppSettings };
 try {
@@ -565,6 +571,7 @@ function publicAppSettings() {
   return {
     tourSeen: appSettings.tourSeen,
     geminiApiKeyConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    pexelsApiKeyConfigured: Boolean(process.env.PEXELS_API_KEY?.trim()),
     canSecurelyStoreApiKey: secureStorageAvailable(),
     clearOnExit: appSettings.clearOnExit === true,
     customWords: myWords(),
@@ -951,6 +958,7 @@ export function clearDesktopSessionData(): void {
     for (const entry of fs.readdirSync(UPLOAD_ROOT, { withFileTypes: true })) {
       fs.rmSync(path.join(UPLOAD_ROOT, entry.name), { recursive: true, force: true });
     }
+    fs.rmSync(WAVEFORM_CACHE_ROOT, { recursive: true, force: true });
   } catch (err: any) {
     console.warn('Could not clear the previous desktop session:', String(err?.message || err));
   }
@@ -2273,6 +2281,376 @@ app.get('/api/jobs/:id/waveform', async (req, res) => {
   }
 });
 
+/* ------------------------------------------------------------------ */
+/* Media library: own uploads, Pexels stock, per-file waveforms          */
+/* ------------------------------------------------------------------ */
+
+const mediaUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, UPLOAD_ROOT),
+    filename: (_req, file, cb) => {
+      const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
+      cb(null, `${Date.now()}_${safeName}`);
+    },
+  }),
+  limits: { fileSize: 2 * 1024 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ok =
+      /\.(mp4|mov|webm|mkv|m4v|avi|mp3|wav|m4a|aac|ogg|oga|flac|opus|png|jpe?g|webp|gif|bmp|avif)$/i.test(file.originalname) ||
+      /^(video|audio|image)\//.test(file.mimetype);
+    if (ok) cb(null, true);
+    else cb(new Error('Please choose a video, picture or sound file.'));
+  },
+});
+
+interface ProbedMedia {
+  kind: MediaKind;
+  duration: number;
+  width?: number;
+  height?: number;
+  hasAudio: boolean;
+}
+
+/** Reads a file's length, size and whether it has sound, from ffmpeg's description of it. */
+async function probeMedia(filePath: string, nameHint: string, mimeHint = ''): Promise<ProbedMedia> {
+  let log = '';
+  try {
+    await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', ['-hide_banner', '-i', filePath], { windowsHide: true, timeout: 30_000 });
+  } catch (err: any) {
+    // ffmpeg with no output file always "fails"; the description is on stderr
+    log = String(err?.stderr || '');
+  }
+  const kindGuess = kindFromName(nameHint, mimeHint);
+  const dur = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(log);
+  const duration = dur ? Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]) : 0;
+  const videoLine = /Stream #[^\n]*Video:[^\n]*/.exec(log)?.[0] || '';
+  const size = /,\s*(\d{2,5})x(\d{2,5})/.exec(videoLine);
+  const hasAudio = /Stream #[^\n]*Audio:/.test(log);
+  const isStill = kindGuess === 'image' || /Video:\s*(png|mjpeg|webp|gif|bmp)/i.test(videoLine) && duration < 0.2;
+  const kind: MediaKind = isStill ? 'image' : videoLine ? 'video' : hasAudio ? 'audio' : kindGuess;
+  if (!log && kind !== 'image') throw new Error('Could not read this file. Is ffmpeg installed?');
+  return {
+    kind,
+    duration: kind === 'image' ? 0 : Number(duration.toFixed(2)),
+    ...(size ? { width: Number(size[1]), height: Number(size[2]) } : {}),
+    hasAudio: kind !== 'image' && hasAudio,
+  };
+}
+
+function newMediaId(): string {
+  return `media-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+app.post('/api/jobs/:id/media', (req, res) => {
+  const job = jobsMap.get(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: 'Project not found' });
+    return;
+  }
+  mediaUpload.single('file')(req, res, async (uploadErr: any) => {
+    if (uploadErr) {
+      res.status(400).json({ error: cleanErrorMessage(uploadErr) });
+      return;
+    }
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({ error: 'No file received' });
+      return;
+    }
+    try {
+      const probed = await probeMedia(file.path, file.originalname, file.mimetype);
+      if (probed.kind !== 'image' && !(probed.duration > 0)) throw new Error('This file seems to be empty or damaged.');
+      const item: MediaItem = {
+        id: newMediaId(),
+        file: file.filename,
+        url: `/media/${file.filename}`,
+        name: file.originalname,
+        source: 'upload',
+        ...probed,
+      };
+      res.json({ media: item });
+    } catch (err: any) {
+      try {
+        fs.rmSync(file.path, { force: true });
+      } catch {}
+      res.status(400).json({ error: cleanErrorMessage(err) });
+    }
+  });
+});
+
+/** Loudness peaks (0-255, WAVEFORM_PER_SECOND per second) of any media file, cached next to the projects. */
+async function filePeaks(mediaPath: string, cachePath: string): Promise<number[]> {
+  const stat = fs.statSync(mediaPath);
+  const signature = `${stat.size}:${Math.round(stat.mtimeMs)}:${WAVEFORM_PER_SECOND}`;
+  try {
+    if (fs.existsSync(cachePath)) {
+      const cached = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+      if (cached?.signature === signature && Array.isArray(cached.peaks)) return cached.peaks;
+    }
+  } catch {}
+  const sampleRate = 8000;
+  const { stdout } = (await execFileAsync(
+    process.env.FFMPEG_PATH || 'ffmpeg',
+    ['-v', 'error', '-i', mediaPath, '-vn', '-ac', '1', '-ar', String(sampleRate), '-f', 's16le', '-'],
+    { encoding: 'buffer', maxBuffer: 512 * 1024 * 1024, timeout: 120_000, windowsHide: true } as any
+  )) as unknown as { stdout: Buffer };
+  const perBucket = Math.max(1, Math.floor(sampleRate / WAVEFORM_PER_SECOND));
+  const buckets = Math.floor(stdout.length / 2 / perBucket);
+  const raw = new Float32Array(buckets);
+  for (let b = 0; b < buckets; b++) {
+    let peak = 0;
+    const base = b * perBucket * 2;
+    for (let i = 0; i < perBucket; i++) {
+      const v = Math.abs(stdout.readInt16LE(base + i * 2));
+      if (v > peak) peak = v;
+    }
+    raw[b] = peak / 32768;
+  }
+  const sorted = Float32Array.from(raw).sort();
+  const ref = Math.max(0.02, sorted[Math.floor(sorted.length * 0.98)] || 0.02);
+  const peaks = Array.from(raw, (v) => Math.min(255, Math.round(Math.sqrt(Math.min(1, v / ref)) * 255)));
+  try {
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    writeFileAtomic(cachePath, JSON.stringify({ signature, peaks }));
+  } catch {}
+  return peaks;
+}
+
+app.get('/api/media-waveform/:file', async (req, res) => {
+  const name = path.basename(String(req.params.file || ''));
+  const mediaPath = path.join(UPLOAD_ROOT, name);
+  if (!name || !fs.existsSync(mediaPath)) {
+    res.json({ peaks: [], perSecond: WAVEFORM_PER_SECOND });
+    return;
+  }
+  try {
+    const peaks = await filePeaks(mediaPath, path.join(WAVEFORM_CACHE_ROOT, `${name}.json`));
+    res.json({ peaks, perSecond: WAVEFORM_PER_SECOND });
+  } catch (err: any) {
+    console.warn('Waveform unavailable:', String(err?.message || err).split('\n')[0]);
+    res.json({ peaks: [], perSecond: WAVEFORM_PER_SECOND });
+  }
+});
+
+/* ---------------- Pexels (free stock videos and photos) ---------------- */
+
+function pexelsKey(): string {
+  return process.env.PEXELS_API_KEY?.trim() || '';
+}
+
+if (appSettings.pexelsApiKeyEncrypted && secureStorageAvailable()) {
+  try {
+    process.env.PEXELS_API_KEY = getSafeStorage().decryptString(Buffer.from(appSettings.pexelsApiKeyEncrypted, 'base64'));
+  } catch (err: any) {
+    console.warn('Could not decrypt the saved Pexels API key:', String(err?.message || err));
+  }
+}
+
+app.put('/api/app-settings/pexels-api-key', (req, res) => {
+  const apiKey = String(req.body?.apiKey || '').trim();
+  if (!apiKey) {
+    res.status(400).json({ error: 'Paste your Pexels API key first.' });
+    return;
+  }
+  if (!secureStorageAvailable()) {
+    res.status(503).json({ error: 'Encrypted key storage is unavailable in this app session. Set PEXELS_API_KEY in the .env file instead.' });
+    return;
+  }
+  try {
+    appSettings.pexelsApiKeyEncrypted = getSafeStorage().encryptString(apiKey).toString('base64');
+    process.env.PEXELS_API_KEY = apiKey;
+    persistAppSettings();
+    res.json(publicAppSettings());
+  } catch (err: any) {
+    res.status(500).json({ error: cleanErrorMessage(err) });
+  }
+});
+
+app.delete('/api/app-settings/pexels-api-key', (_req, res) => {
+  delete appSettings.pexelsApiKeyEncrypted;
+  if (envPexelsApiKey) process.env.PEXELS_API_KEY = envPexelsApiKey;
+  else delete process.env.PEXELS_API_KEY;
+  try {
+    persistAppSettings();
+    res.json(publicAppSettings());
+  } catch (err: any) {
+    res.status(500).json({ error: cleanErrorMessage(err) });
+  }
+});
+
+interface StockResult {
+  id: string;
+  kind: 'video' | 'image';
+  thumb: string;
+  width: number;
+  height: number;
+  duration: number;
+  credit: string;
+  pageUrl: string;
+  downloadUrl: string;
+}
+
+/** Picks the file closest to 1080p (never bigger than needed for a short video). */
+function bestPexelsVideoFile(files: any[]): any | null {
+  const usable = (files || []).filter((f) => f?.link && /video\/mp4/i.test(f.file_type || 'video/mp4') && f.width && f.height);
+  if (usable.length === 0) return null;
+  const score = (f: any) => Math.abs(Math.min(f.width, f.height) - 1080) + (Math.min(f.width, f.height) > 1440 ? 2000 : 0);
+  return usable.sort((a, b) => score(a) - score(b))[0];
+}
+
+app.get('/api/stock/pexels', async (req, res) => {
+  const key = pexelsKey();
+  if (!key) {
+    res.status(400).json({ error: 'Add your free Pexels API key first.', needsKey: true });
+    return;
+  }
+  const q = String(req.query.q || '').trim().slice(0, 100);
+  const type = req.query.type === 'photos' ? 'photos' : 'videos';
+  const page = Math.max(1, Math.min(50, Number(req.query.page) || 1));
+  const orientation = ['portrait', 'landscape', 'square'].includes(String(req.query.orientation)) ? String(req.query.orientation) : '';
+  if (!q) {
+    res.json({ results: [], page, hasMore: false });
+    return;
+  }
+  const params = new URLSearchParams({ query: q, per_page: '24', page: String(page), ...(orientation ? { orientation } : {}) });
+  const url = type === 'videos' ? `https://api.pexels.com/videos/search?${params}` : `https://api.pexels.com/v1/search?${params}`;
+  try {
+    const r = await fetch(url, { headers: { Authorization: key } });
+    if (r.status === 401 || r.status === 403) {
+      res.status(400).json({ error: 'Pexels did not accept the API key. Check it in System Setup.', needsKey: true });
+      return;
+    }
+    if (r.status === 429) {
+      res.status(429).json({ error: 'Pexels search limit reached for now. Try again in a while.' });
+      return;
+    }
+    if (!r.ok) throw new Error(`Pexels answered ${r.status}`);
+    const data: any = await r.json();
+    const results: StockResult[] =
+      type === 'videos'
+        ? (data.videos || []).flatMap((v: any) => {
+            const f = bestPexelsVideoFile(v.video_files);
+            if (!f) return [];
+            return [{
+              id: `pexels-video-${v.id}`,
+              kind: 'video' as const,
+              thumb: v.image || v.video_pictures?.[0]?.picture || '',
+              width: f.width,
+              height: f.height,
+              duration: Number(v.duration) || 0,
+              credit: `${v.user?.name || 'Pexels'} on Pexels`,
+              pageUrl: v.url || 'https://www.pexels.com',
+              downloadUrl: f.link,
+            }];
+          })
+        : (data.photos || []).map((p: any) => ({
+            id: `pexels-photo-${p.id}`,
+            kind: 'image' as const,
+            thumb: p.src?.medium || p.src?.small || '',
+            width: p.width,
+            height: p.height,
+            duration: 0,
+            credit: `${p.photographer || 'Pexels'} on Pexels`,
+            pageUrl: p.url || 'https://www.pexels.com',
+            downloadUrl: p.src?.large2x || p.src?.original || p.src?.large,
+          }));
+    res.json({ results, page, hasMore: Boolean(data.next_page) });
+  } catch (err: any) {
+    res.status(502).json({ error: `Could not reach Pexels: ${cleanErrorMessage(err)}` });
+  }
+});
+
+/** Only files from Pexels' own servers can be imported this way. */
+function isPexelsFileUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' && /(^|\.)pexels\.com$/i.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+app.post('/api/jobs/:id/stock-import', async (req, res) => {
+  const job = jobsMap.get(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: 'Project not found' });
+    return;
+  }
+  const downloadUrl = String(req.body?.downloadUrl || '');
+  const kind = req.body?.kind === 'image' ? 'image' : 'video';
+  if (!isPexelsFileUrl(downloadUrl)) {
+    res.status(400).json({ error: 'Only Pexels files can be imported here.' });
+    return;
+  }
+  const ext = kind === 'image' ? (/\.png(\?|$)/i.test(downloadUrl) ? '.png' : '.jpg') : '.mp4';
+  const stockId = String(req.body?.id || 'pexels').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 60);
+  const fileName = `${Date.now()}_${stockId}${ext}`;
+  const filePath = path.join(UPLOAD_ROOT, fileName);
+  try {
+    const r = await fetch(downloadUrl, { redirect: 'follow' });
+    if (!r.ok || !r.body) throw new Error(`Download failed (${r.status})`);
+    // Redirects must stay on Pexels too
+    if (r.url && !isPexelsFileUrl(r.url)) throw new Error('The download left Pexels, so it was stopped.');
+    const total = Number(r.headers.get('content-length')) || 0;
+    if (total > 1024 * 1024 * 1024) throw new Error('This file is too big (over 1 GB).');
+    const buf = Buffer.from(await r.arrayBuffer());
+    fs.writeFileSync(filePath, buf);
+    const probed = await probeMedia(filePath, fileName);
+    const item: MediaItem = {
+      id: newMediaId(),
+      file: fileName,
+      url: `/media/${fileName}`,
+      name: String(req.body?.name || stockId).slice(0, 120),
+      source: 'pexels',
+      credit: String(req.body?.credit || 'Pexels').slice(0, 160),
+      pageUrl: isPexelsFileUrl(String(req.body?.pageUrl || '')) ? String(req.body.pageUrl) : 'https://www.pexels.com',
+      ...probed,
+    };
+    res.json({ media: item });
+  } catch (err: any) {
+    try {
+      fs.rmSync(filePath, { force: true });
+    } catch {}
+    res.status(502).json({ error: cleanErrorMessage(err) });
+  }
+});
+
+/**
+ * Mixes the footage's own sound and the voice-over at their places on the timeline into one
+ * 16 kHz mono file, for making captions. Music is left out.
+ */
+async function buildSpeechMix(project: CaptionsProject, outPath: string): Promise<void> {
+  const plan = speechMixPlan(project);
+  if (plan.inputs.length === 0) {
+    throw new Error('There is no speech to make captions from. Add footage with sound or a voice-over first.');
+  }
+  const args: string[] = ['-hide_banner', '-y'];
+  const filters: string[] = [];
+  plan.inputs.forEach((input, i) => {
+    const mediaPath = path.join(UPLOAD_ROOT, path.basename(input.file));
+    if (!fs.existsSync(mediaPath)) throw new Error(`A file used on the timeline is missing: ${input.file}`);
+    args.push('-ss', input.inPoint.toFixed(3), '-t', input.duration.toFixed(3), '-i', mediaPath);
+    const delayMs = Math.max(0, Math.round(input.start * 1000));
+    filters.push(
+      `[${i}:a]aresample=16000,aformat=channel_layouts=mono,volume=${input.volume.toFixed(3)},adelay=${delayMs}:all=1[a${i}]`
+    );
+  });
+  const labels = plan.inputs.map((_, i) => `[a${i}]`).join('');
+  filters.push(
+    `${labels}amix=inputs=${plan.inputs.length}:normalize=0:dropout_transition=0,apad,atrim=0:${plan.length.toFixed(3)}[out]`
+  );
+  args.push('-filter_complex', filters.join(';'), '-map', '[out]', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', outPath);
+  await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', args, { windowsHide: true, maxBuffer: 1024 * 1024 * 16 });
+}
+
+/** Every uploaded file a project uses. */
+function jobMediaFiles(job: JobRecord): string[] {
+  const files = new Set<string>();
+  if (job.project?.video?.file) files.add(path.basename(job.project.video.file));
+  for (const m of job.project?.media ?? []) if (m?.file) files.add(path.basename(m.file));
+  return [...files];
+}
+
 /** How much disk the saved (non-sample) projects use, so the Projects panel can show it. */
 app.get('/api/storage', (_req, res) => {
   const sampleIds = new Set(createInitialSampleJobs().map((job) => job.id));
@@ -2355,11 +2733,13 @@ app.delete('/api/jobs/:id', (req, res) => {
   try {
     const uploaded = job.project?.video?.file;
     if (uploaded) {
-      const mediaPath = path.join(UPLOAD_ROOT, uploaded);
-      const hash = getFileSha256(mediaPath);
+      const hash = getFileSha256(path.join(UPLOAD_ROOT, uploaded));
       if (hash) forgetTranscripts(hash);
-      const stillUsed = [...jobsMap.values()].some((j) => j.project?.video?.file === uploaded);
-      if (!stillUsed && fs.existsSync(mediaPath)) fs.rmSync(mediaPath, { force: true });
+    }
+    const usedElsewhere = new Set([...jobsMap.values()].flatMap((j) => jobMediaFiles(j)));
+    for (const name of jobMediaFiles(job)) {
+      const mediaPath = path.join(UPLOAD_ROOT, name);
+      if (!usedElsewhere.has(name) && fs.existsSync(mediaPath)) fs.rmSync(mediaPath, { force: true });
     }
   } catch {}
   res.json({ deleted: jobId });
@@ -2584,6 +2964,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
   const previousProvider = job.asrProvider;
   job.asrProvider = providerId;
   let timingWavPath = '';
+  let speechMixPath = '';
 
   try {
     job.status = 'extracting_audio';
@@ -2608,14 +2989,25 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     let leadingSilenceSec = 0;
     let silences: Silence[] = [];
 
-    if (fs.existsSync(uploadedMediaPath)) {
-      mediaForAsr = uploadedMediaPath;
+    // A project with added footage or voice-over is captioned from the mix of their speech
+    const mixPlan = speechMixPlan(job.project);
+    let sourceMediaPath = uploadedMediaPath;
+    if (!mixPlan.isPlainMain) {
+      job.statusMessage = 'Mixing the speech from your footage and voice-over...';
+      broadcastJobEvent({ jobId: job.id, stage: 'extracting_audio', progress: 20, message: job.statusMessage });
+      speechMixPath = path.join(jobDir, 'speech-mix.wav');
+      await buildSpeechMix(job.project, speechMixPath);
+      sourceMediaPath = speechMixPath;
+    }
+
+    if (fs.existsSync(sourceMediaPath)) {
+      mediaForAsr = sourceMediaPath;
       try {
         const { stderr: audioPreparationLog } = await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', [
           '-hide_banner',
           '-y',
           '-i',
-          uploadedMediaPath,
+          sourceMediaPath,
           '-af',
           'silencedetect=noise=-42dB:d=0.25',
           '-vn',
@@ -2663,7 +3055,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       language,
       durationSec: job.project.video.duration,
       promptHint: promptHint || job.title,
-      originalVideoPath: fs.existsSync(uploadedMediaPath) ? uploadedMediaPath : undefined,
+      originalVideoPath: fs.existsSync(sourceMediaPath) ? sourceMediaPath : undefined,
       leadingSilenceSec,
       silences,
       timingAudioPath,
@@ -2749,9 +3141,10 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     });
     res.status(500).json({ error: cleanMsg });
   } finally {
-    if (timingWavPath) {
+    for (const temp of [timingWavPath, speechMixPath]) {
+      if (!temp) continue;
       try {
-        fs.rmSync(timingWavPath, { force: true });
+        fs.rmSync(temp, { force: true });
       } catch {}
     }
   }

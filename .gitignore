@@ -13,6 +13,7 @@ dev-dist/
 data/jobs/
 data/uploads/
 data/tmp/
+data/waveforms/
 data/*.json
 data/*.tmp
 runtime/

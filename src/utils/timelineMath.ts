@@ -6,9 +6,14 @@ export interface TimedItem {
   id: string;
   start: number;
   end: number;
+  /** Trimming cannot pull the start earlier than this (e.g. the start of a clip's file). */
+  minStart?: number;
+  /** Trimming cannot push the end later than this. */
+  maxEnd?: number;
 }
 
-export type TrackId = 'cap' | 'emo';
+/** Captions, emojis, footage/pictures, voice-over and music. */
+export type TrackId = 'cap' | 'emo' | 'vid' | 'voc' | 'mus';
 export type DragMode = 'move' | 'left' | 'right';
 
 /** Identifies a block on a track, e.g. "cap:abc". */
@@ -21,8 +26,10 @@ export function parseItemKey(key: string): { track: TrackId; id: string } {
 export const round2 = (n: number) => Number(n.toFixed(2));
 export const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
+export type Tracks = Partial<Record<TrackId, TimedItem[]>>;
+
 export interface DragInput {
-  tracks: Record<TrackId, TimedItem[]>;
+  tracks: Tracks;
   /** The block under the pointer. */
   grabbed: { track: TrackId; id: string };
   /** Every selected block (item keys). Moves take all of them; trims only the grabbed one. */
@@ -69,7 +76,7 @@ function nearestSnap(times: number[], targets: number[], tolerance: number): { s
 export function computeDrag(input: DragInput): DragResult {
   const { tracks, grabbed, selected, mode, duration, minLen } = input;
   const ranges = new Map<string, { start: number; end: number }>();
-  const grabbedItem = tracks[grabbed.track].find((x) => x.id === grabbed.id);
+  const grabbedItem = (tracks[grabbed.track] ?? []).find((x) => x.id === grabbed.id);
   if (!grabbedItem) return { ranges, snapAt: null };
 
   const movingKeys = mode === 'move' ? new Set([...selected, itemKey(grabbed.track, grabbed.id)]) : new Set([itemKey(grabbed.track, grabbed.id)]);
@@ -77,7 +84,7 @@ export function computeDrag(input: DragInput): DragResult {
     ? [
         ...input.snap.extraTargets,
         ...(Object.keys(tracks) as TrackId[]).flatMap((track) =>
-          tracks[track].filter((x) => !movingKeys.has(itemKey(track, x.id))).flatMap((x) => [x.start, x.end])
+          (tracks[track] ?? []).filter((x) => !movingKeys.has(itemKey(track, x.id))).flatMap((x) => [x.start, x.end])
         ),
       ]
     : [];
@@ -87,7 +94,7 @@ export function computeDrag(input: DragInput): DragResult {
     let maxDelta = Infinity;
     const moving: { track: TrackId; item: TimedItem }[] = [];
     for (const track of Object.keys(tracks) as TrackId[]) {
-      const list = tracks[track];
+      const list = tracks[track] ?? [];
       const isMoving = (id: string) => movingKeys.has(itemKey(track, id));
       for (const item of list) {
         if (!isMoving(item.id)) continue;
@@ -118,7 +125,7 @@ export function computeDrag(input: DragInput): DragResult {
     return { ranges, snapAt };
   }
 
-  const list = tracks[grabbed.track];
+  const list = tracks[grabbed.track] ?? [];
   const { low, high } = roomFor(grabbedItem, list, () => false, duration);
   let snapAt: number | null = null;
   const snapOne = (t: number) => {
@@ -132,11 +139,11 @@ export function computeDrag(input: DragInput): DragResult {
   let end = grabbedItem.end;
   if (mode === 'left') {
     const want = snapOne(grabbedItem.start + input.delta);
-    start = clamp(want, low, grabbedItem.end - minLen);
+    start = clamp(want, Math.max(low, grabbedItem.minStart ?? -Infinity), grabbedItem.end - minLen);
     if (start !== want) snapAt = null;
   } else {
     const want = snapOne(grabbedItem.end + input.delta);
-    end = clamp(want, grabbedItem.start + minLen, high);
+    end = clamp(want, grabbedItem.start + minLen, Math.min(high, grabbedItem.maxEnd ?? Infinity));
     if (end !== want) snapAt = null;
   }
   ranges.set(itemKey(grabbed.track, grabbed.id), { start: round2(start), end: round2(end) });
@@ -148,24 +155,24 @@ export function computeDrag(input: DragInput): DragResult {
  * or null when they would run past the end or onto another block.
  */
 export function duplicateAfter(
-  tracks: Record<TrackId, TimedItem[]>,
+  tracks: Tracks,
   selected: ReadonlySet<string>,
   duration: number,
   makeId: () => string
 ): Record<TrackId, { from: string; start: number; end: number; id: string }[]> | null {
   const chosen = (Object.keys(tracks) as TrackId[]).flatMap((track) =>
-    tracks[track].filter((x) => selected.has(itemKey(track, x.id))).map((item) => ({ track, item }))
+    (tracks[track] ?? []).filter((x) => selected.has(itemKey(track, x.id))).map((item) => ({ track, item }))
   );
   if (chosen.length === 0) return null;
   const groupStart = Math.min(...chosen.map((c) => c.item.start));
   const groupEnd = Math.max(...chosen.map((c) => c.item.end));
   const shift = groupEnd - groupStart;
-  const out: Record<TrackId, { from: string; start: number; end: number; id: string }[]> = { cap: [], emo: [] };
+  const out: Record<TrackId, { from: string; start: number; end: number; id: string }[]> = { cap: [], emo: [], vid: [], voc: [], mus: [] };
   for (const { track, item } of chosen) {
     const start = round2(item.start + shift);
     const end = round2(item.end + shift);
     if (end > duration + 0.001) return null;
-    if (tracks[track].some((x) => x.start < end - 0.001 && x.end > start + 0.001)) return null;
+    if ((tracks[track] ?? []).some((x) => x.start < end - 0.001 && x.end > start + 0.001)) return null;
     out[track].push({ from: item.id, start, end, id: makeId() });
   }
   return out;
@@ -173,7 +180,7 @@ export function duplicateAfter(
 
 /** Item keys of blocks on the given tracks that overlap the time range. */
 export function itemsInRange(
-  tracks: Partial<Record<TrackId, TimedItem[]>>,
+  tracks: Tracks,
   t0: number,
   t1: number
 ): string[] {

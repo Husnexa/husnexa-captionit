@@ -1,0 +1,304 @@
+import type {
+  AudioClip,
+  Caption,
+  CaptionsProject,
+  LayerSettings,
+  MediaClip,
+  MediaItem,
+  MediaKind,
+  VideoClip,
+} from '../types/studio';
+
+/**
+ * Pure helpers for projects made of several pieces of footage, pictures, voice-over and music.
+ * A project that never had anything added keeps working as before: its uploaded file is the "main"
+ * media and plays whole from 0 s.
+ */
+
+export const MAIN_MEDIA_ID = 'main';
+/** How long a picture stays on screen when it is added. */
+export const DEFAULT_IMAGE_SECONDS = 4;
+/** Music level while someone speaks, unless the person changed it. */
+export const DEFAULT_DUCK_LEVEL = 0.25;
+
+const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|oga|flac|opus|weba)$/i;
+const IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
+
+const round2 = (n: number) => Number(n.toFixed(2));
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+
+export function kindFromName(name: string, mime = ''): MediaKind {
+  if (mime.startsWith('image/') || IMAGE_EXT.test(name)) return 'image';
+  if (mime.startsWith('audio/') || AUDIO_EXT.test(name)) return 'audio';
+  return 'video';
+}
+
+/** The uploaded file of the project, as a media item. */
+export function mainMedia(p: CaptionsProject): MediaItem | null {
+  const saved = p.media?.find((m) => m.id === MAIN_MEDIA_ID);
+  if (saved) return saved;
+  const v = p.video;
+  if (!v?.videoUrl) return null;
+  const kind = kindFromName(v.file || '');
+  return {
+    id: MAIN_MEDIA_ID,
+    kind: kind === 'image' ? 'video' : kind,
+    file: v.file,
+    url: v.videoUrl,
+    name: 'Uploaded clip',
+    duration: v.duration,
+    width: v.nativeWidth,
+    height: v.nativeHeight,
+    hasAudio: true,
+    source: 'upload',
+  };
+}
+
+export function resolveMedia(p: CaptionsProject): MediaItem[] {
+  const list = [...(p.media ?? [])];
+  if (!list.some((m) => m.id === MAIN_MEDIA_ID)) {
+    const main = mainMedia(p);
+    if (main) list.unshift(main);
+  }
+  return list;
+}
+
+export function resolveVideoClips(p: CaptionsProject): VideoClip[] {
+  if (p.clips) return p.clips;
+  const main = mainMedia(p);
+  if (!main || main.kind !== 'video') return [];
+  return [{ id: 'main-clip', mediaId: MAIN_MEDIA_ID, start: 0, inPoint: 0, outPoint: main.duration }];
+}
+
+export function resolveAudioClips(p: CaptionsProject): AudioClip[] {
+  if (p.audioClips) return p.audioClips;
+  const main = mainMedia(p);
+  if (!main || main.kind !== 'audio') return [];
+  return [{ id: 'main-voice', mediaId: MAIN_MEDIA_ID, start: 0, inPoint: 0, outPoint: main.duration, role: 'voice' }];
+}
+
+export const clipLength = (c: MediaClip) => Math.max(0, c.outPoint - c.inPoint);
+export const clipEnd = (c: MediaClip) => c.start + clipLength(c);
+
+/** True once something was added, moved or trimmed (the project then saves its clips). */
+export function hasCustomTimeline(p: CaptionsProject): boolean {
+  return !!(p.clips || p.audioClips);
+}
+
+/** How long the finished video is: the footage and voice-over (music alone only when nothing else). */
+export function timelineLength(p: CaptionsProject): number {
+  if (!hasCustomTimeline(p)) return p.video.duration;
+  const audio = resolveAudioClips(p);
+  const main = [...resolveVideoClips(p), ...audio.filter((c) => c.role === 'voice')];
+  const ends = (main.length > 0 ? main : audio).map(clipEnd);
+  return round2(Math.max(1, ...ends));
+}
+
+/** Writes the clips out explicitly (the first edit of a project), keeping the uploaded file as "main". */
+export function materialize(p: CaptionsProject): CaptionsProject {
+  if (hasCustomTimeline(p) && p.media?.some((m) => m.id === MAIN_MEDIA_ID)) return p;
+  return {
+    ...p,
+    media: resolveMedia(p),
+    clips: resolveVideoClips(p),
+    audioClips: resolveAudioClips(p),
+  };
+}
+
+/** Keeps `video.duration` (used everywhere as the timeline length) in step with the clips. */
+export function withTimelineLength(p: CaptionsProject): CaptionsProject {
+  if (!hasCustomTimeline(p)) return p;
+  const length = timelineLength(p);
+  return length === p.video.duration ? p : { ...p, video: { ...p.video, duration: length } };
+}
+
+/** The clip playing at time t (clips do not overlap on a layer). */
+export function clipAt<T extends MediaClip>(clips: T[], t: number): T | null {
+  for (const c of clips) if (t >= c.start && t < clipEnd(c)) return c;
+  return null;
+}
+
+/** Where in its file a clip is at timeline time t. */
+export const mediaTimeAt = (c: MediaClip, t: number) => c.inPoint + (t - c.start);
+
+/** Furthest a clip's edges can be trimmed out to (pictures can be stretched freely). */
+export function trimLimits(c: MediaClip, media: MediaItem | undefined): { minStart: number; maxEnd: number } {
+  if (!media || media.kind === 'image') return { minStart: 0, maxEnd: Infinity };
+  return {
+    minStart: c.start - c.inPoint,
+    maxEnd: c.start + (Math.max(c.outPoint, media.duration) - c.inPoint),
+  };
+}
+
+/** Applies a new timeline range to a clip: moving keeps the in point, trimming shifts it. */
+export function retimeClip<T extends MediaClip>(c: T, start: number, end: number, mediaKind?: MediaKind): T {
+  const oldEnd = clipEnd(c);
+  if (Math.abs(end - start - clipLength(c)) < 0.005 && (start !== c.start || end !== oldEnd)) {
+    return { ...c, start: round2(start) };
+  }
+  if (mediaKind === 'image') return { ...c, start: round2(start), inPoint: 0, outPoint: round2(end - start) };
+  const inPoint = round2(Math.max(0, c.inPoint + (start - c.start)));
+  return { ...c, start: round2(start), inPoint, outPoint: round2(inPoint + (end - start)) };
+}
+
+/** Splits a clip at time t into two; null when t is too close to an edge. */
+export function splitClip<T extends MediaClip>(c: T, t: number, newId: string, minLen = 0.2): [T, T] | null {
+  if (t < c.start + minLen || t > clipEnd(c) - minLen) return null;
+  const cut = round2(mediaTimeAt(c, t));
+  // The fade at the cut is dropped so the two halves join smoothly
+  const left: T = { ...c, outPoint: cut, ...('fadeOut' in c ? { fadeOut: undefined } : {}) };
+  const right: T = { ...c, id: newId, start: round2(t), inPoint: cut, ...('fadeIn' in c ? { fadeIn: undefined } : {}) };
+  return [left, right];
+}
+
+/** First free spot of `length` seconds at or after `from` on a layer. */
+export function firstGapAt(clips: MediaClip[], from: number, length: number): number {
+  const sorted = [...clips].sort((a, b) => a.start - b.start);
+  let t = Math.max(0, from);
+  for (const c of sorted) {
+    if (clipEnd(c) <= t + 0.001) continue;
+    if (c.start >= t + length - 0.001) break;
+    t = clipEnd(c);
+  }
+  return round2(t);
+}
+
+export type AddTarget = 'video' | 'voice' | 'music';
+
+/**
+ * Adds a media item to the timeline. Footage and pictures go at the playhead when there is room,
+ * otherwise after the last clip. Voice-over goes at the playhead; music starts at 0 and stops at the end.
+ */
+export function addMediaToTimeline(
+  project: CaptionsProject,
+  media: MediaItem,
+  target: AddTarget,
+  playhead: number,
+  newId: string
+): { project: CaptionsProject; clipId: string } {
+  const p = materialize(project);
+  const mediaList = p.media!.some((m) => m.id === media.id) ? p.media! : [...p.media!, media];
+  const length = media.kind === 'image' ? DEFAULT_IMAGE_SECONDS : Math.max(0.2, media.duration);
+
+  if (target === 'video') {
+    const clips = p.clips!;
+    const lastEnd = clips.length ? Math.max(...clips.map(clipEnd)) : 0;
+    const atPlayhead = firstGapAt(clips, playhead, length);
+    const start = atPlayhead === round2(playhead) ? atPlayhead : round2(lastEnd);
+    const clip: VideoClip = { id: newId, mediaId: media.id, start, inPoint: 0, outPoint: round2(length) };
+    return { project: withTimelineLength({ ...p, media: mediaList, clips: [...clips, clip] }), clipId: newId };
+  }
+
+  const audio = p.audioClips!;
+  const sameRole = audio.filter((c) => c.role === target);
+  let start: number;
+  let out = length;
+  if (target === 'music') {
+    start = firstGapAt(sameRole, 0, Math.min(length, 1));
+    const total = timelineLength(p);
+    // Stop the music where the video ends (it can be dragged longer)
+    if (start < total) out = Math.min(length, Math.max(1, total - start));
+  } else {
+    start = firstGapAt(sameRole, playhead, length);
+  }
+  const clip: AudioClip = {
+    id: newId,
+    mediaId: media.id,
+    start,
+    inPoint: 0,
+    outPoint: round2(out),
+    role: target,
+    ...(target === 'music' ? { fadeIn: 0.5, fadeOut: 1.5 } : {}),
+  };
+  return { project: withTimelineLength({ ...p, media: mediaList, audioClips: [...audio, clip] }), clipId: newId };
+}
+
+/** Is someone speaking at time t? Uses the captions (padded a little) as the map of speech. */
+export function isSpeakingAt(sortedCaptions: Pick<Caption, 'start' | 'end'>[], t: number, before = 0.15, after = 0.3): boolean {
+  let lo = 0;
+  let hi = sortedCaptions.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const c = sortedCaptions[mid];
+    if (t < c.start - before) hi = mid - 1;
+    else if (t > c.end + after) lo = mid + 1;
+    else return true;
+  }
+  return false;
+}
+
+/** Fade multiplier (0-1) for a clip at time t. */
+export function fadeAt(c: AudioClip, t: number): number {
+  const into = t - c.start;
+  const left = clipEnd(c) - t;
+  let g = 1;
+  if (c.fadeIn && c.fadeIn > 0) g = Math.min(g, clamp(into / c.fadeIn, 0, 1));
+  if (c.fadeOut && c.fadeOut > 0) g = Math.min(g, clamp(left / c.fadeOut, 0, 1));
+  return g;
+}
+
+function layerVolume(l: { muted?: boolean; volume?: number } | undefined): number {
+  if (l?.muted) return 0;
+  const v = l?.volume;
+  return typeof v === 'number' && Number.isFinite(v) ? clamp(v, 0, 1) : 1;
+}
+
+/** Loudness (0-1) of an audio clip at time t: its volume, its layer, fades and, for music, lowering while speaking. */
+export function audioClipGainAt(c: AudioClip, t: number, layers: LayerSettings | undefined, speaking: boolean): number {
+  const layer = c.role === 'music' ? layers?.music : layers?.voice;
+  let g = clamp(c.volume ?? 1, 0, 1) * layerVolume(layer) * fadeAt(c, t);
+  if (c.role === 'music' && speaking && layers?.music?.duck !== false) {
+    g *= clamp(layers?.music?.duckLevel ?? DEFAULT_DUCK_LEVEL, 0, 1);
+  }
+  return g;
+}
+
+/** Loudness (0-1) of a footage clip's own sound. */
+export function videoClipGainAt(c: VideoClip, layers: LayerSettings | undefined): number {
+  return clamp(c.volume ?? 1, 0, 1) * layerVolume(layers?.audio);
+}
+
+export interface SpeechMixInput {
+  file: string;
+  inPoint: number;
+  duration: number;
+  start: number;
+  volume: number;
+}
+
+/**
+ * The sound captions are made from: the footage's own sound and the voice-over, at their places.
+ * Music is left out (it only confuses speech recognition).
+ */
+export function speechMixPlan(p: CaptionsProject): { inputs: SpeechMixInput[]; length: number; isPlainMain: boolean } {
+  const media = new Map(resolveMedia(p).map((m) => [m.id, m]));
+  const inputs: SpeechMixInput[] = [];
+  const footageVol = layerVolume(p.layers?.audio);
+  for (const c of resolveVideoClips(p)) {
+    const m = media.get(c.mediaId);
+    if (!m || m.kind !== 'video' || m.hasAudio === false) continue;
+    const volume = clamp(c.volume ?? 1, 0, 1) * footageVol;
+    if (volume <= 0) continue;
+    inputs.push({ file: m.file, inPoint: c.inPoint, duration: clipLength(c), start: c.start, volume });
+  }
+  const voiceVol = layerVolume(p.layers?.voice);
+  for (const c of resolveAudioClips(p)) {
+    if (c.role !== 'voice') continue;
+    const m = media.get(c.mediaId);
+    if (!m) continue;
+    const volume = clamp(c.volume ?? 1, 0, 1) * voiceVol;
+    if (volume <= 0) continue;
+    inputs.push({ file: m.file, inPoint: c.inPoint, duration: clipLength(c), start: c.start, volume });
+  }
+  const length = timelineLength(p);
+  const main = mainMedia(p);
+  const isPlainMain =
+    inputs.length === 1 &&
+    !!main &&
+    inputs[0].file === main.file &&
+    inputs[0].start === 0 &&
+    inputs[0].inPoint === 0 &&
+    inputs[0].volume === 1 &&
+    Math.abs(inputs[0].duration - main.duration) < 0.05;
+  return { inputs, length, isPlainMain };
+}

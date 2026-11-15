@@ -165,13 +165,71 @@ export interface CaptionsProject {
   words: Word[];
   /** Timeline layer switches; left out = everything shown, unlocked and at full volume. */
   layers?: LayerSettings;
+  /** Files added to this project (own uploads and stock footage). The uploaded clip itself is "main". */
+  media?: MediaItem[];
+  /** Pieces of footage/pictures on the Video layer. Left out = the uploaded clip, whole, from 0 s. */
+  clips?: VideoClip[];
+  /** Voice-over and music pieces. Left out = none (or the uploaded file, when it is sound only). */
+  audioClips?: AudioClip[];
 }
 
 /** Per-layer switches set from the timeline. Hidden layers are left out of the preview and Save Video. */
 export interface LayerSettings {
   captions?: { hidden?: boolean; locked?: boolean };
   emojis?: { hidden?: boolean; locked?: boolean };
+  /** The footage's own sound. */
   audio?: { muted?: boolean; volume?: number /* 0 to 1, default 1 */ };
+  video?: { locked?: boolean };
+  voice?: { muted?: boolean; volume?: number; locked?: boolean };
+  music?: {
+    muted?: boolean;
+    volume?: number;
+    locked?: boolean;
+    /** Turn the music down while someone speaks (default on). */
+    duck?: boolean;
+    /** Music level while speaking, 0 to 1 (default 0.25). */
+    duckLevel?: number;
+  };
+}
+
+export type MediaKind = 'video' | 'image' | 'audio';
+
+export interface MediaItem {
+  id: string;
+  kind: MediaKind;
+  /** File name inside the uploads folder. */
+  file: string;
+  url: string;
+  name: string;
+  /** Seconds (pictures: 0). */
+  duration: number;
+  width?: number;
+  height?: number;
+  hasAudio?: boolean;
+  source?: 'upload' | 'pexels';
+  /** Who made it and where it came from (stock footage). */
+  credit?: string;
+  pageUrl?: string;
+}
+
+/** A piece of a media file placed on the timeline: plays [inPoint, outPoint] of the file from `start`. */
+export interface MediaClip {
+  id: string;
+  mediaId: string;
+  start: number;
+  inPoint: number;
+  outPoint: number;
+  /** 0 to 1 (default 1). */
+  volume?: number;
+}
+
+export type VideoClip = MediaClip;
+
+export interface AudioClip extends MediaClip {
+  role: 'voice' | 'music';
+  /** Seconds of fade at the start / end. */
+  fadeIn?: number;
+  fadeOut?: number;
 }
 
 export function audioVolume(layers: LayerSettings | undefined): number {

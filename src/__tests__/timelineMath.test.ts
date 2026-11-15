@@ -12,6 +12,7 @@ import {
   zoomToSlider,
   MAX_ZOOM,
   TimedItem,
+  Tracks,
   TrackId,
 } from '../utils/timelineMath.ts';
 
@@ -21,7 +22,7 @@ const caps: TimedItem[] = [
   { id: 'c', start: 8, end: 9 },
 ];
 const emos: TimedItem[] = [{ id: 'e', start: 5.5, end: 7 }];
-const tracks: Record<TrackId, TimedItem[]> = { cap: caps, emo: emos };
+const tracks: Tracks = { cap: caps, emo: emos };
 const base = { tracks, duration: 10, minLen: 0.3 };
 
 describe('item keys', () => {

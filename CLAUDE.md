@@ -74,6 +74,7 @@ npm run eval
     │   ├── accuracyScore.ts         # Word error rate + timing error against a reference (used by npm run eval)
     │   ├── stylePacks.ts            # One-click styles (caption look + colours + position + effects + grade) and applyStylePack()
     │   ├── stylePreview.ts          # Draws a style preview onto a canvas (shares drawVideoEffects with the stage)
+    │   ├── clipTimeline.ts          # Footage/picture/voice/music clips: defaults for old projects, add/split/trim, fades, music lowered while speaking, speech-mix plan (tested)
     │   ├── timelineMath.ts          # Pure timeline maths: group drag/trim with snapping, nudge, duplicate, box select, zoom slider (tested)
     │   ├── frameGeometry.ts         # Pure framing maths: crop, where the picture lands, blur areas, caption placement (tested)
     │   ├── chunkPlan.ts             # Silence-based parts for Gemini (planChunks) and merging their phrases
@@ -90,7 +91,9 @@ npm run eval
         ├── MyWordsPanel.tsx         # Editor for the "My words" list
         ├── StyleAndEmojiPanel.tsx   # Typography presets, font scale (70%–160%), custom .ttf/.otf font upload, Y-position, 5 Hz emojis, VHS sliders
         ├── OverlayPanel.tsx         # Caption look, tint, grain, light leaks, progress bar, title card
-        ├── TimelineScrubber.tsx     # Layered timeline: Captions, Emojis, Video (frame strip), Audio (waveform, mute, volume); multi-select, snapping, zoom slider
+        ├── TimelineScrubber.tsx     # Layered timeline: Captions, Emojis, Video clips (frame strips), Clip sound, Voice-over, Music; multi-select, snapping, clip inspector
+        ├── useMediaEngine.tsx       # Plays every clip (one hidden <video>/<audio> per file) and mixes the sound with Web Audio for preview and Save Video
+        ├── MediaPanel.tsx           # Media tab: upload own files, Pexels search/import, add to Video / Voice-over / Music
         ├── SystemSetupModal.tsx     # Gemini key, Python/Whisper/ffmpeg status and installer
         ├── StyleGallery.tsx         # Styles gallery: previews on a real frame of the clip, categories, My presets
         ├── ShortcutsModal.tsx       # Keyboard shortcut cheat sheet (press ?)
@@ -110,7 +113,9 @@ npm run eval
   - `words`: `Word[]` (`{ text, start, end, confidence }`)
   - `captions`: `Caption[]` (`{ id, index, text, start, end, words[], activeWordHighlight }`)
   - `emojiSegments`: `EmojiSegment[]` (`{ id, emoji, start, end, frequencyHz: 5 }`)
-  - `layers?`: `{ captions?: { hidden, locked }, emojis?: { hidden, locked }, audio?: { muted, volume } }`. Hidden layers are not drawn in the preview or Save Video; `audioVolume()` sets the preview volume and, below 100%, a WebAudio gain on the recorded sound.
+  - `layers?`: `{ captions?, emojis?: { hidden, locked }, audio? (footage sound): { muted, volume }, video?: { locked }, voice?: { muted, volume, locked }, music?: { muted, volume, locked, duck, duckLevel } }`. Hidden layers are not drawn in the preview or Save Video.
+  - `media?`: `MediaItem[]` (`{ id, kind: 'video'|'image'|'audio', file, url, name, duration, width?, height?, hasAudio?, source, credit?, pageUrl? }`); the uploaded clip is `id: 'main'`.
+  - `clips?` (Video layer) and `audioClips?` (`role: 'voice'|'music'`, `fadeIn?`, `fadeOut?`): `{ id, mediaId, start, inPoint, outPoint, volume? }`. When both are left out the project behaves as before: the uploaded file plays whole from 0 s (`resolveVideoClips` / `resolveAudioClips`). The first edit writes them out (`materialize`), and `withTimelineLength` keeps `video.duration` = end of the footage/voice-over.
 
 ---
 
@@ -153,6 +158,13 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 - Wheel scrolls sideways; Ctrl + wheel / pinch zooms at the pointer (native non-passive listener). Alt + ←/→ nudges (App's arrow seek ignores Alt), Ctrl+D duplicates, Ctrl+A selects all, Esc clears.
 - The frame strip is made in the browser by seeking a hidden `<video>` (`useFilmstrip`, cached for 4 clips).
 
+### A9. Footage, pictures, voice-over and music
+- **Media tab** (`MediaPanel.tsx`): own files via `POST /api/jobs/:id/media` (ffmpeg reads length/size/sound); Pexels via `GET /api/stock/pexels` and `POST /api/jobs/:id/stock-import` (downloads only from `*.pexels.com`, credit kept). The Pexels key is stored like the Gemini key (`PUT/DELETE /api/app-settings/pexels-api-key`, or `PEXELS_API_KEY` in `.env`).
+- **Playback** (`useMediaEngine.tsx`): one hidden player per file; `sync(t, playing)` seeks/plays/pauses each and sets its gain; while playing, the active footage is the clock. Sound goes through one Web Audio graph (per-file gain → speakers and a `MediaStreamDestination`), so clip/layer volumes, fades and ducking are the same in the preview and in Save Video. Pictures are drawn from `Image` objects. Crop, blur areas and framing apply to whichever picture is showing.
+- **Ducking**: music is lowered to `layers.music.duckLevel` (default 25%) while `isSpeakingAt` the captions (padded 0.15 s before / 0.3 s after).
+- **Captions from the edit**: when the project is not just its uploaded file, the transcribe route builds `speech-mix.wav` with ffmpeg from the footage's sound and the voice-over at their places (`speechMixPlan`, music left out) and runs the usual pipeline on it. The app saves any waiting edit before it asks for captions.
+- Deleting a project deletes every file it uses unless another project uses it (`jobMediaFiles`). Per-file waveforms are cached in `data/waveforms`.
+
 ### B. Manual Video Aspect Ratio & Framing (`VideoStageCompositor.tsx` & `StyleAndEmojiPanel.tsx`)
 - Uploaded videos default to **`original`** (preserving their exact native width & height without forced 9:16 cropping).
 - Users can switch at any time between `Original`, `9:16`, `1:1`, `4:5`, and `16:9`.
@@ -186,6 +198,10 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 | `DELETE` | `/api/jobs/:id` | Delete a job and its uploaded media/artifacts from `data/` and `uploads/` |
 | `POST` | `/api/system/setup/install-aligner` | Install the MMS aligner (venv + CPU PyTorch + model); progress is in `GET /api/system/setup` → `aligner` |
 | `POST` | `/api/system/setup/cancel-aligner` | Cancel a running aligner install (downloaded files are kept) |
+| `POST` | `/api/jobs/:id/media` | Upload a video, picture or sound file into a project's library (returns a `MediaItem`) |
+| `GET` | `/api/stock/pexels` | Search Pexels videos/photos (`q`, `type`, `orientation`, `page`) |
+| `POST` | `/api/jobs/:id/stock-import` | Download a Pexels file into the project (returns a `MediaItem`) |
+| `GET` | `/api/media-waveform/:file` | Loudness peaks of any uploaded file (cached) |
 | `GET` | `/api/jobs/:id/waveform` | Loudness peaks (~100/s, 0-255) for the timeline, cached in the job folder |
 | `GET` | `/api/storage` | Saved-clip count, disk use, and clips whose video file is missing |
 | `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) / `customWords` (My words) |

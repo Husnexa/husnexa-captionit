@@ -15,6 +15,7 @@ import {
   ChevronRight,
   FolderOpen,
   AlertTriangle,
+  Clapperboard,
 } from 'lucide-react';
 import {
   AsrProviderId,
@@ -29,6 +30,8 @@ import { CaptionEditorPanel } from './components/CaptionEditorPanel';
 import { StyleAndEmojiPanel } from './components/StyleAndEmojiPanel';
 import { OverlayPanel } from './components/OverlayPanel';
 import { TimelineScrubber } from './components/TimelineScrubber';
+import { MediaPanel } from './components/MediaPanel';
+import { resolveAudioClips, resolveMedia, resolveVideoClips, withTimelineLength } from './utils/clipTimeline';
 import { SystemSetupModal } from './components/SystemSetupModal';
 import { ProjectsModal } from './components/ProjectsModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
@@ -44,7 +47,7 @@ import {
   UndoRedo,
 } from './components/BeginnerKit';
 
-type WorkspaceTab = 'captions' | 'style-emojis';
+type WorkspaceTab = 'captions' | 'style-emojis' | 'media';
 
 const TOUR_KEY = 'ucs.tour.v1';
 const HISTORY_LIMIT = 60;
@@ -127,6 +130,7 @@ export default function App() {
   const [apiKeyDraft, setApiKeyDraft] = useState<string>('');
   const [apiKeyConfigured, setApiKeyConfigured] = useState<boolean>(false);
   const [canSecurelyStoreApiKey, setCanSecurelyStoreApiKey] = useState<boolean>(false);
+  const [pexelsKeyConfigured, setPexelsKeyConfigured] = useState<boolean>(false);
   const [apiKeyBusy, setApiKeyBusy] = useState<boolean>(false);
   const [apiKeyMessage, setApiKeyMessage] = useState<string>('');
   const [banner, setBanner] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
@@ -181,6 +185,11 @@ export default function App() {
   const geminiCallsToday = geminiUsage.callsToday;
 
   const activeJob = jobs.find((j) => j.id === activeJobId) || jobs[0];
+  // Footage, pictures, voice-over and music of the open project (the uploaded clip counts as one)
+  const activeProject = activeJob?.project;
+  const timelineMedia = React.useMemo(() => (activeProject ? resolveMedia(activeProject) : []), [activeProject]);
+  const timelineVideoClips = React.useMemo(() => (activeProject ? resolveVideoClips(activeProject) : []), [activeProject]);
+  const timelineAudioClips = React.useMemo(() => (activeProject ? resolveAudioClips(activeProject) : []), [activeProject]);
   // Shown on first open (no uploaded clips yet); add ?welcome to the URL to preview it any time
   const showWelcome =
     jobsLoaded &&
@@ -228,6 +237,7 @@ export default function App() {
         if (settings?.geminiApiKeyConfigured && !providerTouchedRef.current) setAsrProvider('gemini-free');
         setGeminiUsage(readGeminiUsage(settings));
         setCanSecurelyStoreApiKey(Boolean(settings?.canSecurelyStoreApiKey));
+        setPexelsKeyConfigured(Boolean(settings?.pexelsApiKeyConfigured));
         if (tourSeen) writeFlag(TOUR_KEY, '1');
       })
       .finally(() => setJobsLoaded(true));
@@ -560,6 +570,18 @@ export default function App() {
   const runTranscriptionForJob = async (jobId: string, provider: AsrProviderId) => {
     setIsTranscribing(true);
     setSseStatus(null);
+    // The server makes captions from the project it has, so send any edit still waiting to be saved
+    // (e.g. footage or a voice-over just added).
+    const waiting = pendingSavesRef.current.get(jobId);
+    if (waiting) {
+      try {
+        await fetch(`/api/jobs/${jobId}/captions`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ project: waiting }),
+        });
+      } catch {}
+    }
     // Transcribing a clip that already has captions means "try again": skip the saved transcript.
     const force = (jobs.find((j) => j.id === jobId)?.project.captions.length ?? 0) > 0;
     try {
@@ -1092,6 +1114,20 @@ export default function App() {
                     <Sparkles className="w-3.5 h-3.5" />
                     Style &amp; effects
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('media')}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      activeTab === 'media'
+                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                    title="Add your own footage, pictures, voice-over and music, or free stock footage from Pexels"
+                  >
+                    <Clapperboard className="w-3.5 h-3.5" />
+                    Media
+                  </button>
                 </div>
 
                 {activeTab === 'style-emojis' && (
@@ -1246,6 +1282,26 @@ export default function App() {
                   />
                 )}
 
+                {activeTab === 'media' && (
+                  <MediaPanel
+                    jobId={activeJob.id}
+                    project={activeJob.project}
+                    currentTime={currentTime}
+                    pexelsKeyConfigured={pexelsKeyConfigured}
+                    canStoreKey={canSecurelyStoreApiKey}
+                    onPexelsKeyChange={setPexelsKeyConfigured}
+                    onUpdateProject={(next) => handleUpdateProject(next)}
+                    onSeek={(t) => setCurrentTime(t)}
+                    onTranscribe={() => {
+                      if (activeJob.project.captions.length > 0 && !window.confirm('Make new captions from the new sound? This replaces the current captions and edits.')) return;
+                      const provider = pickProviderForRun();
+                      if (provider) runTranscriptionForJob(activeJob.id, provider);
+                    }}
+                    isTranscribing={isTranscribing}
+                    showMessage={showMessage}
+                  />
+                )}
+
                 {activeTab === 'style-emojis' && styleSubTab === 'overlays' && (
                   <OverlayPanel
                     project={activeJob.project}
@@ -1310,12 +1366,14 @@ export default function App() {
           duration={activeJob.project.video.duration}
           currentTime={currentTime}
           isPlaying={isPlaying}
-          videoUrl={activeJob.project.video.videoUrl}
           captions={activeJob.project.captions}
           emojiSegments={activeJob.project.emojiSegments}
           layers={activeJob.project.layers}
+          media={timelineMedia}
+          videoClips={timelineVideoClips}
+          audioClips={timelineAudioClips}
           onSeek={(t) => setCurrentTime(t)}
-          onUpdateTimeline={(patch) => handleUpdateProject({ ...activeJob.project, ...patch })}
+          onUpdateTimeline={(patch) => handleUpdateProject(withTimelineLength({ ...activeJob.project, ...patch }))}
         />
       </div>
 
