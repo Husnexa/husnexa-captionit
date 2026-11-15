@@ -574,7 +574,8 @@ function publicAppSettings() {
     pexelsApiKeyConfigured: Boolean(process.env.PEXELS_API_KEY?.trim()),
     canSecurelyStoreApiKey: secureStorageAvailable(),
     clearOnExit: appSettings.clearOnExit === true,
-    hideSamples: appSettings.hideSamples === true,
+    // Sample clips are hidden unless the person turns them on
+    hideSamples: appSettings.hideSamples !== false,
     // The project that was open last time (reopened on start; kept on disk so it survives restarts)
     lastJobId: appSettings.lastJobId && jobsMap.has(appSettings.lastJobId) ? appSettings.lastJobId : null,
     customWords: myWords(),

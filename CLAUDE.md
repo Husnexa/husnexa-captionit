@@ -210,7 +210,7 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 | `GET` | `/api/jobs/:id/waveform` | Loudness peaks (~100/s, 0-255) of the uploaded clip, cached in the job folder (the timeline now uses `/api/media-waveform/:file`) |
 | `PUT` / `DELETE` | `/api/app-settings/pexels-api-key` | Save (encrypted, desktop app only) or remove the Pexels key |
 | `GET` | `/api/storage` | Saved-clip count, disk use, and clips whose video file is missing |
-| `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) / `hideSamples` (takes the built-in sample clips out of the clip menu; More → Show sample videos) / `customWords` (My words) |
+| `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) / `hideSamples` (default `true`: the built-in sample clips are left out of the clip menu; More → Show sample videos or "Try a sample video" turns them on) / `customWords` (My words) |
 | `POST` | `/api/fonts/upload` | Upload custom `.ttf` / `.otf` / `.woff2` Urdu font |
 | `POST` | `/api/transliterate` | Convert Roman Urdu/Punjabi text into Urdu Nastaliq script |
 | `GET` | `/api/jobs/:id/events` | SSE stream for live job progress updates |

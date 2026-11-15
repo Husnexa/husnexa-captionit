@@ -142,8 +142,8 @@ export default function App() {
     new URLSearchParams(window.location.search).has('welcome')
   );
   const [forceWelcome, setForceWelcome] = useState<boolean>(false);
-  // The built-in sample clips can be hidden from the clip menu (remembered in the app's settings)
-  const [hideSamples, setHideSamples] = useState<boolean>(false);
+  // The built-in sample clips are hidden unless turned on in More (remembered in the app's settings)
+  const [hideSamples, setHideSamples] = useState<boolean>(true);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [flowStage, setFlowStage] = useState<'edit' | 'export'>('edit');
   const [tourOpen, setTourOpen] = useState<boolean>(false);
@@ -245,7 +245,7 @@ export default function App() {
         setGeminiUsage(readGeminiUsage(settings));
         setCanSecurelyStoreApiKey(Boolean(settings?.canSecurelyStoreApiKey));
         setPexelsKeyConfigured(Boolean(settings?.pexelsApiKeyConfigured));
-        setHideSamples(settings?.hideSamples === true);
+        setHideSamples(settings?.hideSamples !== false);
         if (tourSeen) writeFlag(TOUR_KEY, '1');
       })
       .finally(() => setJobsLoaded(true));
@@ -348,7 +348,6 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ hideSamples: hide }),
     }).catch(() => {});
-    if (hide) showMessage('Sample videos hidden. Turn them back on from More → Show sample videos.');
   };
 
   // With samples hidden, never leave a sample open when there is a clip of your own to show
