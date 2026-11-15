@@ -40,7 +40,7 @@ npm run eval
 ## 2. Tech Stack & Architecture
 
 - **Frontend**: React 19 + TypeScript + Tailwind CSS v4 (`@tailwindcss/vite`) + Lucide Icons + Vite PWA (`vite-plugin-pwa`).
-- **Backend (`server.ts`)**: Express 4 + Multer (video/font uploads) + `@google/genai` (Gemini 2.5 Flash free-tier audio/video transcription & Roman-to-Urdu/Punjabi transliteration) + local `whisper` CLI fallback (`whisper-ctranslate2` or `whisper`) + `ffmpeg` (MP4 conversion, waveform).
+- **Backend (`server.ts`)**: Express 4 + Multer (video/picture/sound/font uploads) + Pexels API (free stock footage, optional key) + `@google/genai` (Gemini 2.5 Flash free-tier audio/video transcription & Roman-to-Urdu/Punjabi transliteration) + local `whisper` CLI fallback (`whisper-ctranslate2` or `whisper`) + `ffmpeg` (MP4 conversion, waveform).
 - **Desktop Packaging**:
   1. **Electron (`electron-main.cjs` + `electron-builder.json`)**: Starts the bundled `dist-server/server.cjs` on a private loopback port, stores writable user data under Electron's user-data directory (`UCS_USER_DATA_DIR`), and opens a native desktop `BrowserWindow`. The installer ships only `dist/`, `dist-server/` (a self-contained esbuild bundle), `public/`, the Python scripts and `electron-main.cjs`: `node_modules` is excluded in `electron-builder.json` (the server bundle needs only Node built-ins; `vite` is used only by `npm run dev`), and only the `en-US` Electron locale is kept. If the server ever needs a package that esbuild cannot bundle, mark it external and add it back to `files`.
   2. **Project files**: Save or reopen caption projects as `.ucs.json` backups.
@@ -86,10 +86,10 @@ npm run eval
     │   └── usePWAInstall.ts         # PWA install prompt & offline status hooks
     └── components/
         ├── BeginnerKit.tsx          # Step bar, export step, first-run tour, help menu
-        ├── VideoStageCompositor.tsx # Interactive HTML5 Canvas stage: manual aspect ratios, Fit/Fill/Stretch, blur bars, zoom/pan, 30fps WebM+Audio recorder
+        ├── VideoStageCompositor.tsx # Interactive HTML5 Canvas stage: aspect ratios, Fit/Fill/Stretch, blur bars, zoom/pan, crop, blur areas, caption dragging, 30fps WebM+Audio recorder
         ├── CaptionEditorPanel.tsx   # RTL Nastaliq line editor, clickable word chips, Roman-to-Urdu/Punjabi converter, character pad, Find & Replace, My words, Split/Merge, Timing Shift
         ├── MyWordsPanel.tsx         # Editor for the "My words" list
-        ├── StyleAndEmojiPanel.tsx   # Typography presets, font scale (70%–160%), custom .ttf/.otf font upload, Y-position, 5 Hz emojis, VHS sliders
+        ├── StyleAndEmojiPanel.tsx   # Typography presets, font scale (70%–160%), custom .ttf/.otf font upload, caption height/across, 5 Hz emojis, VHS sliders
         ├── OverlayPanel.tsx         # Caption look, tint, grain, light leaks, progress bar, title card
         ├── TimelineScrubber.tsx     # Layered timeline: Captions, Emojis, Video clips (frame strips), Clip sound, Voice-over, Music; multi-select, snapping, clip inspector
         ├── useMediaEngine.tsx       # Plays every clip (one hidden <video>/<audio> per file) and mixes the sound with Web Audio for preview and Save Video
@@ -151,12 +151,13 @@ A style is a `StylePack` in `src/utils/stylePacks.ts`. `applyStylePack()` (and `
 The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd`, `/api/jobs/:id/render`) was removed; nothing in the UI used it. On start, `removeHtmlExportLeftovers()` deletes those generated files from job folders, including the `input.mp4` copy of the video when the uploaded original is still there. Job folders now hold only `job.meta.json`, `captions.json`, `transcript.json`, `captions.srt` and `waveform.json`.
 
 ### A8. Timeline (`TimelineScrubber.tsx`)
-- One scroll area with a sticky layer-header column and ruler. Rows: Captions, Emojis, Video, Audio; each row height is draggable (saved in `localStorage`), as is the whole panel.
+- One scroll area with a sticky layer-header column and ruler. Rows: Captions, Emojis, Video (clips + frame strips), Clip sound (the footage's own audio), Voice-over, Music; each row height is draggable (saved in `localStorage` as `ucs.timeline.rows.v2`), as is the whole panel. Track ids in `timelineMath.ts`: `cap`, `emo`, `vid`, `voc`, `mus` (Clip sound has no blocks of its own; it follows the Video clips).
 - Blocks are memoised (`Block`) and get stable handlers through `apiRef`, so playback (a new `currentTime` every frame) only moves the playhead; the waveform and frame strip are drawn only for the visible part on scroll/zoom.
-- Every drag is captured on the scroll area (`dragRef`: block, word tick, scrub, box select, row resize). Moves take all selected blocks across both tracks; trims change only the grabbed block. All maths is in `timelineMath.ts`.
-- Changes go through `onUpdateTimeline({ captions?, emojiSegments?, layers? })` so a move across tracks is one undo step.
+- Every drag is captured on the scroll area (`dragRef`: block, word tick, scrub, box select, row resize). Moves take all selected blocks across every track; trims change only the grabbed block and stop at the ends of a clip's file (`minStart`/`maxEnd` from `trimLimits`; pictures stretch freely). Clip drags may run past the current end, which makes the video longer. All maths is in `timelineMath.ts` and `clipTimeline.ts` (`retimeClip`, `splitClip`).
+- Changes go through `onUpdateTimeline({ captions?, emojiSegments?, layers?, clips?, audioClips?, media? })` (App runs it through `withTimelineLength`), so a move across tracks is one undo step. Clip changes always send `media` too, so the uploaded file is saved as `main`.
+- With one clip selected, an inspector strip above the tracks sets its volume, and for voice-over/music its fades; for music it also sets the level while speaking. S splits the selected clip (or the caption) at the playhead.
 - Wheel scrolls sideways; Ctrl + wheel / pinch zooms at the pointer (native non-passive listener). Alt + ←/→ nudges (App's arrow seek ignores Alt), Ctrl+D duplicates, Ctrl+A selects all, Esc clears.
-- The frame strip is made in the browser by seeking a hidden `<video>` (`useFilmstrip`, cached for 4 clips).
+- Frame strips are made in the browser by seeking a hidden `<video>` per video file (`useFilmstrips`, up to 12 files cached); waveforms come from `GET /api/media-waveform/:file` (`usePeaks`). Both are drawn on one canvas per row covering only the visible part; the drawn scroll position is re-read every render because zooming out can clamp the scroll without a scroll event.
 
 ### A9. Footage, pictures, voice-over and music
 - **Media tab** (`MediaPanel.tsx`): own files via `POST /api/jobs/:id/media` (ffmpeg reads length/size/sound); Pexels via `GET /api/stock/pexels` and `POST /api/jobs/:id/stock-import` (downloads only from `*.pexels.com`, credit kept). The Pexels key is stored like the Gemini key (`PUT/DELETE /api/app-settings/pexels-api-key`, or `PEXELS_API_KEY` in `.env`).
@@ -178,12 +179,12 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 - **Direct RTL Nastaliq Input**: Full line editing with automatic word-token resync (`syncWordsFromText`).
 - **Clickable Word Chips**: Click any individual word chip below a caption line to open an inline editor where you can fix that single word or click **"All Lines"** to replace that misspelled word across the entire project.
 - **Roman-to-Urdu / Punjabi Transliteration Bar**: Type Roman script (e.g., `kya haal hai`, `tussi kithe ho`) and convert via `/api/transliterate` (Gemini 2.5 Flash) with an instant offline dictionary + phonetic fallback.
-- **Urdu / Punjabi Character Pad**: 1-click insertion of hard-to-type RTL letters (`ٹ ڈ ڑ ں ہ ھ ے گ چ پ ژ ء آ أ ئ`).
+- **Urdu / Punjabi Character Pad** (`CHAR_PAD_GROUPS`): 1-click insertion, in four groups: all 46 Urdu letters; vowel marks (zabar, zer, pesh, shad, jazm, khari zabar, tanween, hamza, ulta pesh, khari zer; shown on a dotted circle and written as `\u` escapes in the source); Punjabi/Saraiki letters (`ݨ ڻ ٻ ڄ ݙ ڳ ڵ ۏ`); punctuation and Urdu digits.
 - **Find & Replace + Global Timing Shift**: Bulk word replacement and `-0.2s` / `+0.2s` global timestamp nudging.
 
 ### D. Canvas Compositor & Browser Video Exporter (`VideoStageCompositor.tsx`)
-- Renders video frame + blurred letterbox backdrop + VHS grading (`applyVhsGradingToCanvas`) + RTL Nastaliq caption pill with automatic horizontal width clamping (`maxTextWidth = width * 0.88`) + 5 Hz blinking emoji overlay (`Math.floor(currentTime * 10) % 2 === 0`).
-- **Full-Clip Export**: Uses `canvas.captureStream(30)` plus the video element's audio tracks to record into `.webm`, then converts composite exports to `.mp4` through `/api/convert-mp4` when ffmpeg is available. The current object URL is released automatically after the download starts.
+- Renders the picture of the clip at the playhead (`engine.visualAt`; gaps between clips are black, a project with no picture shows the sample backdrop) + blurred letterbox backdrop + VHS grading (`applyVhsGradingToCanvas`) + RTL Nastaliq caption pill with automatic horizontal width clamping (`maxTextWidth = width * 0.88`) + 5 Hz blinking emoji overlay (`Math.floor(currentTime * 10) % 2 === 0`).
+- **Full-Clip Export**: Uses `canvas.captureStream(30)` plus the audio track of the Web Audio mix (`engine.recordingStream()`: footage sound, voice-over and music with volumes, fades and ducking) to record into `.webm`, then converts composite exports to `.mp4` through `/api/convert-mp4` when ffmpeg is available. The current object URL is released automatically after the download starts.
 
 ---
 
@@ -202,7 +203,8 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 | `GET` | `/api/stock/pexels` | Search Pexels videos/photos (`q`, `type`, `orientation`, `page`) |
 | `POST` | `/api/jobs/:id/stock-import` | Download a Pexels file into the project (returns a `MediaItem`) |
 | `GET` | `/api/media-waveform/:file` | Loudness peaks of any uploaded file (cached) |
-| `GET` | `/api/jobs/:id/waveform` | Loudness peaks (~100/s, 0-255) for the timeline, cached in the job folder |
+| `GET` | `/api/jobs/:id/waveform` | Loudness peaks (~100/s, 0-255) of the uploaded clip, cached in the job folder (the timeline now uses `/api/media-waveform/:file`) |
+| `PUT` / `DELETE` | `/api/app-settings/pexels-api-key` | Save (encrypted, desktop app only) or remove the Pexels key |
 | `GET` | `/api/storage` | Saved-clip count, disk use, and clips whose video file is missing |
 | `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) / `customWords` (My words) |
 | `POST` | `/api/fonts/upload` | Upload custom `.ttf` / `.otf` / `.woff2` Urdu font |
@@ -216,7 +218,10 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 
 When continuing development in Claude Code, common enhancements include:
 1. **Smaller installer**: turn on asar packaging in `electron-builder.json`, keeping `scripts/`, Python and model files unpacked (`asarUnpack`).
-2. **Tests for timeline word dragging**: move the pure parts out of `TimelineScrubber.tsx` so they can be tested.
+2. **Tests for timeline word dragging**: block moves, trims and snapping are tested in `timelineMath.ts`; the word-boundary drag (`tick` in `TimelineScrubber.tsx`) still lives in the component.
 3. **Reference clips for `npm run eval`**: add 10–20 hand-corrected clips to `eval/clips/` (see `eval/README.md`) and record a baseline before changing the pipeline again.
 4. **Cut at the quietest moment**: music clips often have no silence below -42 dB, so every part overlaps. `planChunks` could fall back to the quietest point near 30 s (e.g. from the waveform peaks) before overlapping.
 5. **Style previews follow the playhead**: `useVideoFrame` in `StyleGallery.tsx` grabs one frame when the panel opens.
+6. **Transitions between clips**: clips on the Video layer cut straight from one to the next; a crossfade needs two clips drawn at once in `renderFrame`.
+7. **Start a project from stock footage**: every project begins with an upload today (a voice-over file works as the first upload).
+8. **Blur areas that follow a face**: blur areas stay where they are placed.
