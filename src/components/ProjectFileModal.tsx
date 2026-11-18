@@ -15,7 +15,7 @@ import {
   Word,
 } from '../types/studio';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
-import { isFullCrop, sanitizeCrop } from '../utils/frameGeometry';
+import { isFullCrop, sanitizeBlurRect, sanitizeCrop } from '../utils/frameGeometry';
 import { TRANSITIONS } from '../utils/clipTimeline';
 
 export const OfflineIndicator: React.FC = () => {
@@ -271,7 +271,7 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
       blurRegions: (Array.isArray(rawVideo.blurRegions) ? rawVideo.blurRegions : []).flatMap((entry, index) => {
         const r = asRecord(entry);
         if (!r) return [];
-        const rect = sanitizeCrop(r as Partial<FrameRect>);
+        const rect = sanitizeBlurRect(r as Partial<FrameRect>);
         const start = Number(r.start);
         const end = Number(r.end);
         return [{

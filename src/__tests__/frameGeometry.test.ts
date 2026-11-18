@@ -1,8 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  blurBounds,
   clampCaptionPos,
   clampCenter,
+  fitRectInto,
   computeVideoBox,
   cropForAspect,
   croppedSize,
@@ -166,5 +168,32 @@ describe('creditSpot', () => {
   });
   it('keeps the credit line inside the frame', () => {
     assert.deepEqual(creditSpot({ creditX: -1, creditY: 4 }), { x: 0.05, y: 0.95 });
+  });
+});
+
+describe('blur areas', () => {
+  // A 1280x720 picture fitted into a 1080x1350 frame: it fills the middle band, with bars above and below
+  const box = computeVideoBox({ frameW: 1080, frameH: 1350, srcW: 1280, srcH: 720, fitMode: 'contain', zoom: 1, panX: 0, panY: 0 });
+  it('may cover the bars beside a letterboxed picture, not just the picture', () => {
+    const b = blurBounds(box, 1280, 720, 1080, 1350);
+    near(b.x, 0);
+    near(b.w, 1);
+    // the picture is 607.5 px tall in the frame and each bar 371.25 px
+    near(b.y, -371.25 / 607.5);
+    near(b.h, 1350 / 607.5);
+    // a box drawn in the top bar stays there
+    const r = fitRectInto({ x: 0.2, y: -0.4, w: 0.3, h: 0.2 }, b);
+    near(r.y, -0.4);
+  });
+  it('keeps a box inside the frame', () => {
+    const b = blurBounds(box, 1280, 720, 1080, 1350);
+    const r = fitRectInto({ x: 0.9, y: 1.9, w: 0.3, h: 0.3 }, b);
+    near(r.x, 0.7);
+    near(r.y, b.y + b.h - 0.3);
+  });
+  it('is just the picture when the picture covers the frame', () => {
+    const cover = computeVideoBox({ frameW: 1080, frameH: 1350, srcW: 1280, srcH: 720, fitMode: 'cover', zoom: 1, panX: 0, panY: 0 });
+    const b = blurBounds(cover, 1280, 720, 1080, 1350);
+    assert.deepEqual(b, { x: 0, y: 0, w: 1, h: 1 });
   });
 });

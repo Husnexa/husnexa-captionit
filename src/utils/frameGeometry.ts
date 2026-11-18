@@ -198,6 +198,44 @@ export function cropForAspect(srcW: number, srcH: number, ratio: number): FrameR
   return { x: (1 - w) / 2, y: 0, w, h: 1 };
 }
 
+/**
+ * Where blur areas may go, in picture fractions: the whole picture plus the whole frame, so an area
+ * can also cover the bars beside a letterboxed picture (they show a blurred copy of it). Without
+ * this, a box drawn in a bar would be pushed onto the picture, away from where it was drawn.
+ */
+export function blurBounds(box: VideoBox, srcW: number, srcH: number, frameW: number, frameH: number): FrameRect {
+  const k = frameToPictureScale(box, srcW, srcH);
+  const fx0 = box.sx / srcW - box.dx * k.x;
+  const fy0 = box.sy / srcH - box.dy * k.y;
+  const fx1 = fx0 + frameW * k.x;
+  const fy1 = fy0 + frameH * k.y;
+  const x0 = Math.min(0, fx0);
+  const y0 = Math.min(0, fy0);
+  return { x: x0, y: y0, w: Math.max(1, fx1) - x0, h: Math.max(1, fy1) - y0 };
+}
+
+/** Keeps a rectangle inside `bounds` (same units) and at least `min` in size. */
+export function fitRectInto(rect: FrameRect, bounds: FrameRect, min = MIN_RECT_SIZE): FrameRect {
+  const nums = [rect.x, rect.y, rect.w, rect.h];
+  if (nums.some((n) => !Number.isFinite(n))) return { ...FULL_RECT };
+  const w = clamp(rect.w, min, bounds.w);
+  const h = clamp(rect.h, min, bounds.h);
+  return {
+    x: clamp(rect.x, bounds.x, bounds.x + bounds.w - w),
+    y: clamp(rect.y, bounds.y, bounds.y + bounds.h - h),
+    w,
+    h,
+  };
+}
+
+/** Blur areas loaded from a file: like the editor allows, they may reach past the picture into the bars. */
+export function sanitizeBlurRect(rect: Partial<FrameRect> | undefined | null): FrameRect {
+  if (!rect) return { ...FULL_RECT };
+  const nums = [rect.x, rect.y, rect.w, rect.h];
+  if (nums.some((n) => typeof n !== 'number' || !Number.isFinite(n))) return { ...FULL_RECT };
+  return fitRectInto(rect as FrameRect, { x: -3, y: -3, w: 7, h: 7 });
+}
+
 /** Whether a blur area is shown at time t. */
 export function isBlurRegionActive(region: Pick<BlurRegion, 'start' | 'end'>, t: number): boolean {
   if (typeof region.start === 'number' && t < region.start) return false;

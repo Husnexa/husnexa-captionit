@@ -36,8 +36,10 @@ import {
 import { useMediaEngine, Visual } from './useMediaEngine';
 import { drawTransition } from '../utils/transitionDraw';
 import {
+  blurBounds,
   clampCaptionPos,
   creditSpot,
+  fitRectInto,
   clampCenter,
   computeVideoBox,
   cropForAspect,
@@ -511,11 +513,17 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         id?: string;
         startX: number;
         startY: number;
+        /** The pointer's spot on the picture (fractions) when the drag began. Moves are measured
+         *  against this, not against screen pixels, so the box stays under the pointer even if the
+         *  stage changes size while dragging. */
+        startPic: { x: number; y: number };
         start: FrameRect;
         moved: boolean;
       }
     | null
   >(null);
+  /** True while a crop/blur box is being drawn or dragged; the blur toolbar holds still meanwhile. */
+  const [boxDragging, setBoxDragging] = useState<boolean>(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordStopTimerRef = useRef<number | null>(null);
   const exportUrlsRef = useRef<Set<string>>(new Set());
@@ -1256,6 +1264,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   /** Crop shape in picture fractions (width / height). */
   const cropAspect = cropRatio ? (cropRatio * pictureH) / pictureW : undefined;
   const selectedBlur = blurRegions.find((r) => r.id === selectedBlurId) ?? null;
+  // What the blur toolbar shows. It holds still while a box is drawn or dragged, because a toolbar
+  // that grows mid-drag would shrink the video under the pointer.
+  const panelRef = useRef<{ blur: BlurRegion | null; regions: BlurRegion[] }>({ blur: null, regions: [] });
+  if (!boxDragging) panelRef.current = { blur: selectedBlur, regions: blurRegions };
+  const panelBlur = boxDragging ? (blurRegions.find((r) => r.id === panelRef.current.blur?.id) ?? null) : selectedBlur;
+  const panelRegions = boxDragging ? panelRef.current.regions : blurRegions;
 
   const updateBlurRegion = (id: string, patch: Partial<BlurRegion>) => {
     onUpdateVideoMeta?.({ blurRegions: blurRegions.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
@@ -1288,9 +1302,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     if (ratio) setCropDraft(cropForAspect(pictureW, pictureH, ratio));
   };
 
+  /** Blur areas may cover the bars beside the picture too, so a box lands where it is drawn. */
+  const blurArea = blurBounds(stageBox, pictureW, pictureH, dims.width, dims.height);
   const makeBlurRegion = (rect: FrameRect): BlurRegion => ({
     id: newBlurId(),
-    ...sanitizeCrop(rect),
+    ...fitRectInto(rect, blurArea),
     shape: 'rect',
     mode: 'blur',
     strength: 0.6,
@@ -1312,11 +1328,18 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     if (selectedBlurId === id) setSelectedBlurId(null);
   };
 
+  /** The pointer's spot on the picture (fractions), from where the stage is on screen right now. */
+  const pointerOnPicture = (e: React.PointerEvent<HTMLElement>) => {
+    const p = toFramePoint(e);
+    return frameToPicture(p.x, p.y);
+  };
+
   const handleBoxPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     const target = (e.target as HTMLElement).closest<HTMLElement>('[data-box]');
     const handle = (target?.dataset.handle as RectHandle | undefined) ?? 'move';
-    const base = { startX: e.clientX, startY: e.clientY, handle, moved: false };
+    const startPic = pointerOnPicture(e);
+    const base = { startX: e.clientX, startY: e.clientY, startPic, handle, moved: false };
     if (stageTool === 'crop') {
       if (!target) return;
       boxDragRef.current = { ...base, kind: 'crop', start: cropDraft };
@@ -1326,11 +1349,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       setSelectedBlurId(region.id);
       boxDragRef.current = { ...base, kind: 'blur', id: region.id, start: region };
     } else {
-      // Drag on empty space draws a new blur area
-      const p = toFramePoint(e);
-      const start = frameToPicture(p.x, p.y);
-      boxDragRef.current = { ...base, kind: 'draw', handle: 'se', start: { x: start.x, y: start.y, w: 0, h: 0 } };
+      // On empty space: a click blurs that spot, a drag draws a new blur area
+      boxDragRef.current = { ...base, kind: 'draw', handle: 'se', start: { x: startPic.x, y: startPic.y, w: 0, h: 0 } };
     }
+    setBoxDragging(true);
     e.currentTarget.setPointerCapture(e.pointerId);
     e.preventDefault();
   };
@@ -1340,34 +1362,52 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     if (!drag) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 4) return;
     drag.moved = true;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const k = frameToPictureScale(stageBox, pictureW, pictureH);
-    const dx = ((e.clientX - drag.startX) / Math.max(1, rect.width)) * dims.width * k.x;
-    const dy = ((e.clientY - drag.startY) / Math.max(1, rect.height)) * dims.height * k.y;
+    const now = pointerOnPicture(e);
+    const dx = now.x - drag.startPic.x;
+    const dy = now.y - drag.startPic.y;
 
     if (drag.kind === 'crop') {
       setCropDraft(dragRect(drag.start, drag.handle, dx, dy, { aspect: cropAspect }));
     } else if (drag.kind === 'blur' && drag.id) {
-      updateBlurRegion(drag.id, dragRect(drag.start, drag.handle, dx, dy));
+      updateBlurRegion(drag.id, fitRectInto(dragRect(drag.start, drag.handle, dx, dy, { keepInside: false }), blurArea));
     } else if (drag.kind === 'draw') {
-      const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-      const x0 = clamp01(drag.start.x);
-      const y0 = clamp01(drag.start.y);
-      const x1 = clamp01(drag.start.x + dx);
-      const y1 = clamp01(drag.start.y + dy);
+      const clampX = (v: number) => Math.max(blurArea.x, Math.min(blurArea.x + blurArea.w, v));
+      const clampY = (v: number) => Math.max(blurArea.y, Math.min(blurArea.y + blurArea.h, v));
+      const x0 = clampX(drag.start.x);
+      const y0 = clampY(drag.start.y);
+      const x1 = clampX(drag.start.x + dx);
+      const y1 = clampY(drag.start.y + dy);
       const region = makeBlurRegion({ x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) });
       onUpdateVideoMeta?.({ blurRegions: [...blurRegions, region] });
       setSelectedBlurId(region.id);
       // Keep resizing the new box from the corner under the pointer
       const corner = `${y1 < y0 ? 'n' : 's'}${x1 < x0 ? 'w' : 'e'}` as RectHandle;
-      boxDragRef.current = { kind: 'blur', id: region.id, handle: corner, startX: e.clientX, startY: e.clientY, start: region, moved: true };
+      boxDragRef.current = {
+        kind: 'blur',
+        id: region.id,
+        handle: corner,
+        startX: e.clientX,
+        startY: e.clientY,
+        startPic: now,
+        start: region,
+        moved: true,
+      };
     }
   };
 
-  const handleBoxPointerUp = () => {
+  const handleBoxPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const drag = boxDragRef.current;
     boxDragRef.current = null;
-    if (drag && !drag.moved && drag.kind === 'draw') setSelectedBlurId(null);
+    setBoxDragging(false);
+    if (drag && !drag.moved && drag.kind === 'draw' && e.type === 'pointerup') {
+      // A click (no drag) blurs the spot that was clicked, with a box centred on it
+      const k = frameToPictureScale(stageBox, pictureW, pictureH);
+      const w = Math.min(0.9, dims.width * 0.24 * k.x);
+      const h = Math.min(0.9, dims.height * 0.14 * k.y);
+      const region = makeBlurRegion({ x: drag.startPic.x - w / 2, y: drag.startPic.y - h / 2, w, h });
+      onUpdateVideoMeta?.({ blurRegions: [...blurRegions, region] });
+      setSelectedBlurId(region.id);
+    }
   };
 
   const handleSnapshot = () => {
@@ -1783,7 +1823,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             >
               <Plus className="w-3 h-3" /> Add area
             </button>
-            <span className="text-slate-500">or drag on the video to draw one.</span>
+            <span className="text-slate-500">or click a spot on the video to blur it, or drag to draw a box.</span>
             <button
               type="button"
               onClick={() => setStageTool('move')}
@@ -1793,9 +1833,13 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             </button>
           </div>
 
-          {blurRegions.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {blurRegions.map((r, i) => (
+          {/* Area list and settings. This part is always shown while the Blur tool is open and holds
+              still while a box is drawn or dragged, so the video never moves under the pointer. */}
+          <div className="flex min-h-[26px] flex-wrap items-center gap-1.5">
+            {panelRegions.length === 0 && (
+              <span className="text-slate-500">No blur areas yet.</span>
+            )}
+              {panelRegions.map((r, i) => (
                 <button
                   key={r.id}
                   type="button"
@@ -1810,21 +1854,27 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                   Area {i + 1}
                 </button>
               ))}
-            </div>
-          )}
+          </div>
 
-          {selectedBlur && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {/* Settings of the picked area; greyed out (same size) when none is picked */}
+          {(() => {
+            const shownBlur: BlurRegion = panelBlur ?? { id: '', x: 0, y: 0, w: 0, h: 0, shape: 'rect', mode: 'blur', strength: 0.6 };
+            return (
+            <fieldset
+              disabled={!panelBlur}
+              title={panelBlur ? undefined : 'Click a spot on the video, or pick an area, to change its settings'}
+              className={`m-0 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border-0 p-0 ${panelBlur ? '' : 'opacity-45'}`}
+            >
               <div className="flex items-center rounded-lg border border-slate-700 bg-panel p-0.5" role="radiogroup" aria-label="Area shape">
                 {(['rect', 'ellipse'] as const).map((shape) => (
                   <button
                     key={shape}
                     type="button"
                     role="radio"
-                    aria-checked={selectedBlur.shape === shape}
-                    onClick={() => updateBlurRegion(selectedBlur.id, { shape })}
+                    aria-checked={shownBlur.shape === shape}
+                    onClick={() => updateBlurRegion(shownBlur.id, { shape })}
                     className={`rounded-md px-2 py-0.5 font-semibold ${
-                      selectedBlur.shape === shape ? 'bg-amber-500 text-on-accent' : 'text-slate-300 hover:bg-slate-800'
+                      shownBlur.shape === shape ? 'bg-amber-500 text-on-accent' : 'text-slate-300 hover:bg-slate-800'
                     }`}
                   >
                     {shape === 'rect' ? 'Box' : 'Oval'}
@@ -1837,10 +1887,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                     key={mode}
                     type="button"
                     role="radio"
-                    aria-checked={selectedBlur.mode === mode}
-                    onClick={() => updateBlurRegion(selectedBlur.id, { mode })}
+                    aria-checked={shownBlur.mode === mode}
+                    onClick={() => updateBlurRegion(shownBlur.id, { mode })}
                     className={`rounded-md px-2 py-0.5 font-semibold ${
-                      selectedBlur.mode === mode ? 'bg-amber-500 text-on-accent' : 'text-slate-300 hover:bg-slate-800'
+                      shownBlur.mode === mode ? 'bg-amber-500 text-on-accent' : 'text-slate-300 hover:bg-slate-800'
                     }`}
                   >
                     {mode === 'blur' ? 'Blur' : 'Pixelate'}
@@ -1854,8 +1904,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                   min="0.1"
                   max="1"
                   step="0.05"
-                  value={selectedBlur.strength}
-                  onChange={(e) => updateBlurRegion(selectedBlur.id, { strength: parseFloat(e.target.value) })}
+                  value={shownBlur.strength}
+                  onChange={(e) => updateBlurRegion(shownBlur.id, { strength: parseFloat(e.target.value) })}
                   className="w-24 accent-amber-500"
                 />
               </label>
@@ -1863,24 +1913,24 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                 <span className="text-slate-500">Shows</span>
                 <button
                   type="button"
-                  onClick={() => updateBlurRegion(selectedBlur.id, { start: Math.min(currentTime, selectedBlur.end ?? Infinity) })}
+                  onClick={() => updateBlurRegion(shownBlur.id, { start: Math.min(currentTime, shownBlur.end ?? Infinity) })}
                   className="px-1.5 py-0.5 rounded border border-slate-700 hover:bg-slate-800"
                   title="Start showing this area at the playhead"
                 >
-                  from {typeof selectedBlur.start === 'number' ? formatStageClock(selectedBlur.start) : 'start'}
+                  from {typeof shownBlur.start === 'number' ? formatStageClock(shownBlur.start) : 'start'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => updateBlurRegion(selectedBlur.id, { end: Math.max(currentTime, selectedBlur.start ?? 0) })}
+                  onClick={() => updateBlurRegion(shownBlur.id, { end: Math.max(currentTime, shownBlur.start ?? 0) })}
                   className="px-1.5 py-0.5 rounded border border-slate-700 hover:bg-slate-800"
                   title="Stop showing this area at the playhead"
                 >
-                  to {typeof selectedBlur.end === 'number' ? formatStageClock(selectedBlur.end) : 'end'}
+                  to {typeof shownBlur.end === 'number' ? formatStageClock(shownBlur.end) : 'end'}
                 </button>
-                {(typeof selectedBlur.start === 'number' || typeof selectedBlur.end === 'number') && (
+                {(typeof shownBlur.start === 'number' || typeof shownBlur.end === 'number') && (
                   <button
                     type="button"
-                    onClick={() => updateBlurRegion(selectedBlur.id, { start: undefined, end: undefined })}
+                    onClick={() => updateBlurRegion(shownBlur.id, { start: undefined, end: undefined })}
                     className="px-1.5 py-0.5 rounded text-amber-300 hover:text-amber-200"
                   >
                     Whole clip
@@ -1889,13 +1939,14 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               </span>
               <button
                 type="button"
-                onClick={() => removeBlurRegion(selectedBlur.id)}
+                onClick={() => removeBlurRegion(shownBlur.id)}
                 className="ml-auto px-2 py-1 rounded-md border border-red-500/30 text-red-300 hover:bg-red-500/10 flex items-center gap-1"
               >
                 <Trash2 className="w-3 h-3" /> Delete area
               </button>
-            </div>
-          )}
+            </fieldset>
+            );
+          })()}
         </div>
       )}
 
