@@ -36,7 +36,10 @@ export const ProjectsModal: React.FC<{
   onOpen: (jobId: string) => void;
   onDelete: (job: JobRecord) => Promise<void>;
   onClose: () => void;
-}> = ({ jobs, activeJobId, onOpen, onDelete, onClose }) => {
+  /** True while the built-in sample videos are listed in the clip menu. */
+  samplesShown?: boolean;
+  onHideSamples?: () => void;
+}> = ({ jobs, activeJobId, onOpen, onDelete, onClose, samplesShown, onHideSamples }) => {
   const [storage, setStorage] = useState<StorageInfo | null>(null);
   const [clearOnExit, setClearOnExit] = useState<boolean | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -159,6 +162,19 @@ export const ProjectsModal: React.FC<{
               </span>
             </span>
           </label>
+
+          {samplesShown && onHideSamples && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-app px-4 py-3 text-xs text-slate-300">
+              <span>The sample videos are shown in the clip menu.</span>
+              <button
+                type="button"
+                onClick={onHideSamples}
+                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+              >
+                Hide them
+              </button>
+            </div>
+          )}
 
           {myProjects.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-700 p-8 text-center text-xs text-slate-400">

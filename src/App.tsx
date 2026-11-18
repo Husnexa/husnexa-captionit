@@ -16,6 +16,7 @@ import {
   FolderOpen,
   AlertTriangle,
   Clapperboard,
+  X,
 } from 'lucide-react';
 import {
   AsrProviderId,
@@ -174,6 +175,8 @@ export default function App() {
   // Latest unsaved project per clip, so a retry or a window close never loses an edit.
   const pendingSavesRef = useRef<Map<string, CaptionsProject>>(new Map());
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
+  /** "Redo captions" opened: shows the engine, language and Transcribe button for a clip that has captions. */
+  const [redoOpen, setRedoOpen] = useState<boolean>(false);
   const [isProjectsOpen, setIsProjectsOpen] = useState<boolean>(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
   // Share of the workspace width the video takes on wide screens (the rest is the editor).
@@ -206,6 +209,10 @@ export default function App() {
   const activeJobProgress = sseStatus?.jobId === activeJob.id ? sseStatus : null;
   const flowStep: FlowStep = showWelcome ? 1 : flowStage === 'export' ? 3 : 2;
   const hasCaptions = activeJob.project.captions.length > 0;
+  // Fold the transcribe controls again after a run finishes or another clip opens
+  useEffect(() => {
+    setRedoOpen(false);
+  }, [isTranscribing, activeJob.id]);
 
   useEffect(() => {
     Promise.all([
@@ -877,6 +884,18 @@ export default function App() {
             <span className="mx-0.5 h-5 w-px bg-slate-800" />
             <SyncHelper onShift={handleShiftAll} resetKey={activeJob.id} />
           </div>
+          {/* Once a clip has captions, the engine / language / transcribe controls fold into one button */}
+          {hasCaptions && !redoOpen && !isTranscribing ? (
+            <button
+              type="button"
+              onClick={() => setRedoOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-app px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+              title="Listen to the video again and write new captions"
+            >
+              <Mic className="h-3.5 w-3.5 text-amber-400" />
+              Redo captions
+            </button>
+          ) : (
           <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-app p-1">
             <label className="sr-only" htmlFor="asr-engine">Transcription engine</label>
             <select
@@ -941,7 +960,19 @@ export default function App() {
               {isTranscribing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
               <span className="hidden lg:inline">{isTranscribing ? 'Writing…' : activeJob.project.captions.length > 0 ? 'Transcribe again' : 'Transcribe'}</span>
             </button>
+            {hasCaptions && !isTranscribing && (
+              <button
+                type="button"
+                onClick={() => setRedoOpen(false)}
+                className="rounded-md px-1.5 py-1 text-slate-400 hover:bg-slate-800 hover:text-ink"
+                title="Close"
+                aria-label="Close"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
+          )}
         </div>
       </div>
 
@@ -1496,6 +1527,8 @@ export default function App() {
           }}
           onDelete={deleteJob}
           onClose={() => setIsProjectsOpen(false)}
+          samplesShown={!hideSamples}
+          onHideSamples={() => changeHideSamples(true)}
         />
       )}
 

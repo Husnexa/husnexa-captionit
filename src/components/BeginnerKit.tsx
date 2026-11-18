@@ -625,6 +625,9 @@ export const HelpAndMore: React.FC<{
               Keyboard shortcuts
               <kbd className="ml-auto rounded border border-slate-600 bg-slate-800 px-1 font-mono text-[10px]">?</kbd>
             </button>
+            <p className="mt-1 border-t border-slate-800 px-3 pt-2 pb-1 text-[10px] text-slate-500">
+              Captionit · version {typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'}
+            </p>
           </div>
         )}
       </div>

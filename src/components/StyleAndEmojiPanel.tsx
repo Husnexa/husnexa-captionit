@@ -266,10 +266,10 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-100">
-                5 Hz Emoji Blink Cluster (Silent Intervals)
+                Emojis in quiet parts
               </h3>
               <p className="text-xs text-slate-400">
-                Verified 30fps cadence: 0.2s cycle = 0.1s ON (100%) · 0.033s (70%) · 0.067s OFF (0%)
+                Shown on the video while nobody is speaking.
               </p>
             </div>
 
@@ -280,7 +280,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 onChange={(e) => updateStyle({ emojiBlink: e.target.checked })}
                 className="rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-amber-500"
               />
-              Enable 5 Hz Blink
+              Blink
             </label>
           </div>
 
@@ -306,10 +306,10 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 }
                 className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-on-accent"
               >
-                Use this on all {project.emojiSegments.length} emoji gaps
+                Use on all {project.emojiSegments.length} quiet parts
               </button>
               <span className="text-[11px] text-slate-500">
-                New gaps use your pick automatically. This button also changes the gaps already on the timeline.
+                New quiet parts get these emojis on their own.
               </span>
             </div>
           </div>
@@ -320,10 +320,10 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-100">
-                AI Poetic Sentiment Emoji Suggestions
+                Emoji ideas from your captions
               </h3>
               <p className="text-xs text-slate-400">
-                Analyzes your Urdu lines and suggests 3-emoji clusters. Never auto-applied silently.
+                Gemini reads your lines and suggests emojis that fit. Nothing changes until you pick one.
               </p>
             </div>
 
@@ -333,7 +333,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 onClick={handleAutoDetectGaps}
                 className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
-                Auto-Find Silent Gaps
+                Find quiet parts
               </button>
 
               <button
@@ -343,7 +343,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 className="px-3 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-on-accent rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Wand2 className="w-3.5 h-3.5" />
-                {isSuggesting ? 'Analyzing Urdu Verse...' : 'Suggest Emoji Clusters'}
+                {isSuggesting ? 'Reading your lines…' : 'Suggest emojis'}
               </button>
             </div>
           </div>
@@ -386,7 +386,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                     }}
                     className="px-2.5 py-1 text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded-md transition-colors whitespace-nowrap shrink-0"
                   >
-                    Apply Cluster
+                    Use these
                   </button>
                 </div>
               ))}
@@ -398,7 +398,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold text-slate-300">
-              Active Emoji Segments ({project.emojiSegments.length})
+              Quiet parts with emojis ({project.emojiSegments.length})
             </h3>
             <button
               type="button"
@@ -406,7 +406,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
               className="px-2.5 py-1 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg transition-colors flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
-              Add Segment
+              Add
             </button>
           </div>
 
