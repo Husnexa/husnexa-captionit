@@ -228,6 +228,18 @@ export function clampCaptionPos(v: number): number {
   return clamp(Number.isFinite(v) ? v : 0.5, CAPTION_POS_MIN, CAPTION_POS_MAX);
 }
 
+/** Where the credit line sits when the person has not moved it: centred, near the bottom. */
+export const CREDIT_DEFAULT_X = 0.5;
+export const CREDIT_DEFAULT_Y = 0.92;
+
+/** The credit line's centre as frame fractions; it has its own spot and never follows the captions. */
+export function creditSpot(style: { creditX?: number; creditY?: number }): { x: number; y: number } {
+  return {
+    x: clampCaptionPos(style.creditX ?? CREDIT_DEFAULT_X),
+    y: clampCaptionPos(style.creditY ?? CREDIT_DEFAULT_Y),
+  };
+}
+
 /** Whether a point lies in a rectangle grown by `pad` on every side. */
 export function pointInRect(px: number, py: number, r: FrameRect, pad = 0): boolean {
   return px >= r.x - pad && px <= r.x + r.w + pad && py >= r.y - pad && py <= r.y + r.h + pad;

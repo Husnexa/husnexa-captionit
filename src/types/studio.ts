@@ -102,6 +102,10 @@ export interface StyleConfig {
   emojiBlink: boolean;
   emojis: string;
   credit: string;
+  /** Where the credit line sits, as fractions of the frame (its centre). It does not follow the
+   *  captions; left out = centred near the bottom (CREDIT_DEFAULT_X / CREDIT_DEFAULT_Y). */
+  creditX?: number;
+  creditY?: number;
   playLabel: boolean;
   roundedFrame: boolean;
   position: number; // caption height: 0.05 to 0.95 of the frame (styles use 0.15 to 0.80), default 0.58

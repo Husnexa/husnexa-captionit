@@ -554,7 +554,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-slate-300">
-              Credit Line Under Caption (User Handle)
+              Credit Line (User Handle)
             </label>
             <input
               type="text"
@@ -563,6 +563,21 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
               placeholder="✨TIKTOK •@HANDLE✨"
               className="w-full px-3 py-2 text-xs font-mono bg-panel border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-amber-500"
             />
+            <p className="text-[10px] text-slate-500">
+              Drag it on the video to place it. It stays put when you move the captions.
+              {(project.style.creditX !== undefined || project.style.creditY !== undefined) && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    onClick={() => updateStyle({ creditX: undefined, creditY: undefined })}
+                    className="font-medium text-amber-400 hover:text-amber-300"
+                  >
+                    Put back at the bottom
+                  </button>
+                </>
+              )}
+            </p>
           </div>
 
           <div className="space-y-1.5">

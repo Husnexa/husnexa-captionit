@@ -209,6 +209,12 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
     emojiBlink: rawStyle.emojiBlink !== false,
     emojis: asString(rawStyle.emojis, '😭💔🥀'),
     credit: asString(rawStyle.credit),
+    ...(typeof rawStyle.creditX === 'number' && Number.isFinite(rawStyle.creditX)
+      ? { creditX: Math.min(0.95, Math.max(0.05, rawStyle.creditX)) }
+      : {}),
+    ...(typeof rawStyle.creditY === 'number' && Number.isFinite(rawStyle.creditY)
+      ? { creditY: Math.min(0.95, Math.max(0.05, rawStyle.creditY)) }
+      : {}),
     playLabel: rawStyle.playLabel !== false,
     roundedFrame: rawStyle.roundedFrame !== false,
     position: Math.min(0.95, Math.max(0.05, asNumber(rawStyle.position, 0.58))),

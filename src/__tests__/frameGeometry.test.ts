@@ -6,6 +6,9 @@ import {
   computeVideoBox,
   cropForAspect,
   croppedSize,
+  creditSpot,
+  CREDIT_DEFAULT_X,
+  CREDIT_DEFAULT_Y,
   dragRect,
   FULL_RECT,
   isBlurRegionActive,
@@ -149,5 +152,19 @@ describe('blur areas and captions', () => {
     assert.deepEqual(snapTo(0.6, 0.5, 0.02), { value: 0.6, snapped: false });
     assert.equal(pointInRect(5, 5, { x: 10, y: 10, w: 10, h: 10 }, 6), true);
     assert.equal(pointInRect(5, 5, { x: 10, y: 10, w: 10, h: 10 }), false);
+  });
+});
+
+describe('creditSpot', () => {
+  it('has its own spot that does not depend on the caption position', () => {
+    const placedCaption: { position: number; positionX: number; creditX?: number; creditY?: number } = {
+      position: 0.2,
+      positionX: 0.3,
+    };
+    assert.deepEqual(creditSpot(placedCaption), { x: CREDIT_DEFAULT_X, y: CREDIT_DEFAULT_Y });
+    assert.deepEqual(creditSpot({ ...placedCaption, creditX: 0.7, creditY: 0.1 }), { x: 0.7, y: 0.1 });
+  });
+  it('keeps the credit line inside the frame', () => {
+    assert.deepEqual(creditSpot({ creditX: -1, creditY: 4 }), { x: 0.05, y: 0.95 });
   });
 });

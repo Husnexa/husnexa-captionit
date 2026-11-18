@@ -37,6 +37,7 @@ import { useMediaEngine, Visual } from './useMediaEngine';
 import { drawTransition } from '../utils/transitionDraw';
 import {
   clampCaptionPos,
+  creditSpot,
   clampCenter,
   computeVideoBox,
   cropForAspect,
@@ -491,11 +492,17 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const animFrameRef = useRef<number | null>(null);
   const lastTickRef = useRef<number>(performance.now());
   const dragStateRef = useRef<{ startX: number; startY: number; initPanX: number; initPanY: number } | null>(null);
-  const captionDragRef = useRef<{ startX: number; startY: number; initX: number; initY: number } | null>(null);
+  /** Dragging the captions or the credit line (each has its own spot). */
+  const captionDragRef = useRef<
+    { target: 'caption' | 'credit'; startX: number; startY: number; initX: number; initY: number } | null
+  >(null);
   /** Where the caption (or emoji) was last drawn, in frame pixels, for dragging it. */
   const captionBoxRef = useRef<FrameRect | null>(null);
+  /** Where the credit line was last drawn, in frame pixels. */
+  const creditBoxRef = useRef<FrameRect | null>(null);
   const captionOutlineRef = useRef<HTMLDivElement | null>(null);
-  const captionHoverRef = useRef<boolean>(false);
+  /** What the pointer is over: the captions, the credit line, or neither. */
+  const captionHoverRef = useRef<'caption' | 'credit' | null>(null);
   /** Moving or resizing a crop or blur box: what was grabbed and where it started. */
   const boxDragRef = useRef<
     | {
@@ -520,7 +527,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const [cropDraft, setCropDraft] = useState<FrameRect>(FULL_RECT);
   const [cropRatioId, setCropRatioId] = useState<string>('free');
   const [selectedBlurId, setSelectedBlurId] = useState<string | null>(null);
-  const [captionHover, setCaptionHover] = useState<boolean>(false);
+  const [captionHover, setCaptionHover] = useState<'caption' | 'credit' | null>(null);
   const [captionGuides, setCaptionGuides] = useState<{ v: boolean; h: boolean } | null>(null);
   // Bumped when the hidden video has a new picture ready, so a paused stage redraws after a seek.
   const [frameTick, setFrameTick] = useState<number>(0);
@@ -791,6 +798,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       }
 
       captionBoxRef.current = null;
+      creditBoxRef.current = null;
       if (cropEditing && !transparentMode) {
         if (captionOutlineRef.current) captionOutlineRef.current.style.display = 'none';
         return;
@@ -980,22 +988,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         captionBoxRef.current = { x: ex - emojiBoxW / 2, y: ey - emojiBoxH / 2, w: emojiBoxW, h: emojiBoxH };
       }
 
-      // Dashed outline on the stage while the caption is pointed at or dragged (never part of the video)
-      const outline = captionOutlineRef.current;
-      if (outline) {
-        const cap = captionBoxRef.current;
-        if (cap && !transparentMode && (captionHoverRef.current || captionDragRef.current)) {
-          outline.style.display = 'block';
-          outline.style.left = `${(cap.x / W) * 100}%`;
-          outline.style.top = `${(cap.y / H) * 100}%`;
-          outline.style.width = `${(cap.w / W) * 100}%`;
-          outline.style.height = `${(cap.h / H) * 100}%`;
-        } else {
-          outline.style.display = 'none';
-        }
-      }
-
-      // 3. Credit Handle Line
+      // 3. Credit Handle Line: its own spot, so moving the captions never moves it
       if (style.credit) {
         ctx.save();
         ctx.textAlign = 'center';
@@ -1005,10 +998,29 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         ctx.shadowBlur = 8 * scale;
         ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
         const creditW = ctx.measureText(style.credit).width;
-        const creditX = clampCenter(anchorX, creditW, W, edgeMargin);
-        const creditY = Math.min(H - edgeMargin - creditFontSize / 2, anchorY + captionFontSize * 1.55);
+        const creditH = creditFontSize * 1.4;
+        const spot = creditSpot(style);
+        const creditX = clampCenter(W * spot.x, creditW, W, edgeMargin);
+        const creditY = clampCenter(H * spot.y, creditH, H, edgeMargin);
         ctx.fillText(style.credit, creditX, creditY);
         ctx.restore();
+        creditBoxRef.current = { x: creditX - creditW / 2, y: creditY - creditH / 2, w: creditW, h: creditH };
+      }
+
+      // Dashed outline on the stage while the caption or credit line is pointed at or dragged (never part of the video)
+      const outline = captionOutlineRef.current;
+      if (outline) {
+        const target = captionDragRef.current?.target ?? captionHoverRef.current;
+        const box = target === 'credit' ? creditBoxRef.current : target === 'caption' ? captionBoxRef.current : null;
+        if (box && !transparentMode) {
+          outline.style.display = 'block';
+          outline.style.left = `${(box.x / W) * 100}%`;
+          outline.style.top = `${(box.y / H) * 100}%`;
+          outline.style.width = `${(box.w / W) * 100}%`;
+          outline.style.height = `${(box.h / H) * 100}%`;
+        } else {
+          outline.style.display = 'none';
+        }
       }
 
       // 4. PLAY ▶ Top-Right Chrome
@@ -1129,24 +1141,40 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     return pointInRect(x, y, cap, (8 * dims.width) / Math.max(1, rectWidth));
   };
 
-  const setHover = (over: boolean) => {
+  const isOverCredit = (x: number, y: number, rectWidth: number) => {
+    const box = creditBoxRef.current;
+    return !!box && pointInRect(x, y, box, (8 * dims.width) / Math.max(1, rectWidth));
+  };
+
+  /** Which draggable text is under the pointer; the captions win where the two overlap. */
+  const textUnder = (x: number, y: number, rectWidth: number): 'caption' | 'credit' | null => {
+    if (!onUpdateStyle) return null;
+    if (isOverCaption(x, y, rectWidth)) return 'caption';
+    if (isOverCredit(x, y, rectWidth)) return 'credit';
+    return null;
+  };
+
+  const setHover = (over: 'caption' | 'credit' | null) => {
     if (captionHoverRef.current === over) return;
     captionHoverRef.current = over;
     setCaptionHover(over);
   };
 
-  // Move tool: drag the caption to place every caption, or drag anywhere else to move the picture
+  // Move tool: drag the caption to place every caption, drag the credit line to place it on its own,
+  // or drag anywhere else to move the picture
   const handleStagePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0 || isRecordingBrowser) return;
     const p = toFramePoint(e);
-    const cap = captionBoxRef.current;
-    if (onUpdateStyle && cap && isOverCaption(p.x, p.y, p.rect.width)) {
+    const target = textUnder(p.x, p.y, p.rect.width);
+    const box = target === 'credit' ? creditBoxRef.current : target === 'caption' ? captionBoxRef.current : null;
+    if (target && box) {
       captionDragRef.current = {
+        target,
         startX: e.clientX,
         startY: e.clientY,
         // Start from where it is drawn (it may have been nudged in from an edge)
-        initX: (cap.x + cap.w / 2) / dims.width,
-        initY: (cap.y + cap.h / 2) / dims.height,
+        initX: (box.x + box.w / 2) / dims.width,
+        initY: (box.y + box.h / 2) / dims.height,
       };
     } else {
       dragStateRef.current = { startX: e.clientX, startY: e.clientY, initPanX: panX, initPanY: panY };
@@ -1171,11 +1199,15 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         h = sy.snapped;
       }
       if (!captionGuides || captionGuides.v !== v || captionGuides.h !== h) setCaptionGuides({ v, h });
-      onUpdateStyle?.({
-        positionX: Math.round(nx * 1000) / 1000,
-        position: Math.round(ny * 1000) / 1000,
-        positionLocked: true,
-      });
+      if (capDrag.target === 'credit') {
+        onUpdateStyle?.({ creditX: Math.round(nx * 1000) / 1000, creditY: Math.round(ny * 1000) / 1000 });
+      } else {
+        onUpdateStyle?.({
+          positionX: Math.round(nx * 1000) / 1000,
+          position: Math.round(ny * 1000) / 1000,
+          positionLocked: true,
+        });
+      }
       return;
     }
     if (dragStateRef.current) {
@@ -1188,7 +1220,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       return;
     }
     const p = toFramePoint(e);
-    setHover(!!onUpdateStyle && isOverCaption(p.x, p.y, rect.width));
+    setHover(textUnder(p.x, p.y, rect.width));
   };
 
   const handleStagePointerUp = () => {
@@ -1231,7 +1263,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
   const openTool = (tool: StageTool) => {
     setFramingOpen(false);
-    setHover(false);
+    setHover(null);
     if (tool === 'crop') {
       setCropDraft(savedCrop);
       setCropRatioId('free');
@@ -1889,11 +1921,17 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             onPointerMove={handleStagePointerMove}
             onPointerUp={handleStagePointerUp}
             onPointerCancel={handleStagePointerUp}
-            onPointerLeave={() => setHover(false)}
+            onPointerLeave={() => setHover(null)}
             className={`w-full h-full object-contain block touch-none ${
               captionGuides || captionHover ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'
             }`}
-            title={captionHover ? 'Drag to move the captions' : 'Drag to move the picture'}
+            title={
+              captionHover === 'caption'
+                ? 'Drag to move the captions'
+                : captionHover === 'credit'
+                  ? 'Drag to move the credit line (it stays put when you move the captions)'
+                  : 'Drag to move the picture'
+            }
           />
 
           {/* Caption outline and centre guides while placing captions (not part of the video) */}

@@ -171,6 +171,8 @@ export function applyCustomPreset(project: CaptionsProject, preset: StyleConfig)
       ...preset,
       ...placement(project, preset),
       credit: project.style.credit,
+      creditX: project.style.creditX,
+      creditY: project.style.creditY,
       grading: preset.grading ?? NO_GRADING,
       overlay: { ...(preset.overlay || {}) },
     },
