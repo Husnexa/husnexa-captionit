@@ -15,8 +15,9 @@ import {
   BookMarked,
 } from 'lucide-react';
 import { MyWordsPanel } from './MyWordsPanel';
+import { TightenClipPanel } from './TightenClipPanel';
 import { addMyWord } from '../utils/myWords';
-import { Caption, Word } from '../types/studio';
+import { Caption, CaptionsProject, Word } from '../types/studio';
 import {
   clampNonOverlappingCaptions,
   mergeCaptionWithNext,
@@ -49,6 +50,9 @@ interface CaptionEditorPanelProps {
   currentTime: number;
   onUpdateCaptions: (next: Caption[]) => void;
   onSeek: (timeSec: number) => void;
+  /** Whole project plus a way to replace it in one undo step (enables "Tighten clip"). */
+  project?: CaptionsProject;
+  onApplyProject?: (next: CaptionsProject) => void;
 }
 
 /** Character pad groups: the whole Urdu alphabet, vowel marks, Punjabi/Saraiki letters, punctuation and digits. */
@@ -109,6 +113,8 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
   currentTime,
   onUpdateCaptions,
   onSeek,
+  project,
+  onApplyProject,
 }) => {
   const cursorMapRef = useRef<Record<string, number>>({});
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -118,6 +124,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
   const [showTypingHelper, setShowTypingHelper] = useState<boolean>(false);
   const [showFindReplace, setShowFindReplace] = useState<boolean>(false);
   const [showMyWords, setShowMyWords] = useState<boolean>(false);
+  const [showTighten, setShowTighten] = useState<boolean>(false);
   const [padGroup, setPadGroup] = useState<string>('letters');
   /** Feedback for the word chip's "My words" button: the word last added, or a problem. */
   const [myWordNote, setMyWordNote] = useState<string>('');
@@ -520,6 +527,22 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             Find &amp; replace
           </button>
 
+          {project && onApplyProject && (
+            <button
+              type="button"
+              onClick={() => setShowTighten((v) => !v)}
+              className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 ${
+                showTighten
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                  : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-ink'
+              }`}
+              title="Cut silent gaps and filler words out of the video"
+            >
+              <Scissors className="w-3.5 h-3.5" />
+              Tighten clip
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setShowMyWords((v) => !v)}
@@ -643,6 +666,10 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
       )}
 
       {showMyWords && <MyWordsPanel />}
+
+      {showTighten && project && onApplyProject && (
+        <TightenClipPanel project={project} onSeek={onSeek} onApplyProject={onApplyProject} />
+      )}
 
       {/* Collapsible Bar 2: Batch Find & Replace Word Across All Captions */}
       {showFindReplace && (

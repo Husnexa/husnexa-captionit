@@ -1316,6 +1316,8 @@ export default function App() {
                       })
                     }
                     onSeek={(t) => setCurrentTime(t)}
+                    project={activeJob.project}
+                    onApplyProject={(next) => handleUpdateProject(withTimelineLength(next))}
                   />
                 )}
 

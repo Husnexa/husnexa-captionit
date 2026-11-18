@@ -81,6 +81,7 @@ npm run eval
     │   ├── transitionDraw.ts        # Draws one moment of a clip transition (crossfade, dips, slides, wipe, zoom, blur)
     │   ├── timelineMath.ts          # Pure timeline maths: group drag/trim with snapping, nudge, duplicate, box select, zoom slider (tested)
     │   ├── frameGeometry.ts         # Pure framing maths: crop, where the picture lands, blur areas, caption placement (tested)
+    │   ├── tightenClip.ts           # "Tighten clip": findCuts (silent gaps + filler words from word timings) and applyCuts (ripple-cuts footage, optional voice-over, captions, words, emoji; music untouched; tested). UI: TightenClipPanel.tsx from the caption tool row
     │   ├── chunkPlan.ts             # Silence-based parts for Gemini (planChunks) and merging their phrases
     │   ├── myWords.ts               # "My words" list: sanitize, cache tag, load/save from the browser
     │   └── samplePresets.ts         # Built-in reference clips/captions
