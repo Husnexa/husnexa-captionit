@@ -9,6 +9,7 @@ import {
   OverlayTint,
   resolveOverlay,
 } from '../types/studio';
+import { cssFilterString, filterRecipe, FILTERS, FRAMES, PARTICLES } from '../utils/overlayFx';
 
 interface OverlayPanelProps {
   project: CaptionsProject;
@@ -67,6 +68,31 @@ const QUICK_LOOKS: { name: string; hint: string; patch: Partial<OverlayConfig> }
     patch: { captionLook: 'neon', accentColor: '#38BDF8', glow: 0.35, tint: 'cool', tintAmount: 0.22, vignette: 0.3 },
   },
   {
+    name: 'Golden film',
+    hint: 'Warm filter, dust and grain',
+    patch: { filter: 'golden', filterAmount: 0.8, particles: 'dust', particleAmount: 0.4, grain: 0.3, vignette: 0.35 },
+  },
+  {
+    name: 'Love story',
+    hint: 'Pastel colour and floating hearts',
+    patch: { filter: 'pastel', filterAmount: 0.8, particles: 'hearts', particleAmount: 0.45, glow: 0.3 },
+  },
+  {
+    name: 'Winter',
+    hint: 'Cold colour and falling snow',
+    patch: { filter: 'cold', filterAmount: 0.85, particles: 'snow', particleAmount: 0.6, vignette: 0.25 },
+  },
+  {
+    name: 'Vlog camera',
+    hint: 'REC frame, vivid colour',
+    patch: { frameOverlay: 'rec', filter: 'vivid', filterAmount: 0.6 },
+  },
+  {
+    name: 'Night city',
+    hint: 'Teal & orange with bokeh lights',
+    patch: { filter: 'teal-orange', filterAmount: 0.9, particles: 'bokeh', particleAmount: 0.6, vignette: 0.3 },
+  },
+  {
     name: 'Karaoke',
     hint: 'Highlights each spoken word',
     patch: { wordHighlight: true, captionLook: 'outline', accentColor: '#FACC15', progressBar: true },
@@ -108,6 +134,9 @@ const Slider: React.FC<{
     </span>
   </label>
 );
+
+/** -1..1 shown as -100..+100. */
+const signed = (v: number) => (Math.abs(v) < 0.005 ? '0' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}`);
 
 const Swatches: React.FC<{ value: string; onChange: (hex: string) => void }> = ({ value, onChange }) => (
   <div className="flex flex-wrap items-center gap-1.5">
@@ -198,6 +227,92 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
               <span className="block text-[11px] text-slate-500 mt-0.5">{q.hint}</span>
             </button>
           ))}
+        </div>
+      </Section>
+
+      {/* Colour filters */}
+      <Section title="Filters" hint="A colour look for the whole video, then fine-tune it.">
+        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+          {FILTERS.map((f) => {
+            const on = ov.filter === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => patch({ filter: f.id })}
+                title={f.hint}
+                aria-pressed={on}
+                className={`overflow-hidden rounded-lg border text-left ${
+                  on ? 'border-amber-500 ring-1 ring-amber-500' : 'border-slate-700 hover:border-slate-500'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="block h-9"
+                  style={{
+                    background: 'linear-gradient(135deg, #f4b183 0%, #e86f5b 30%, #3f8fb0 62%, #1d2b3a 100%)',
+                    filter: cssFilterString(filterRecipe({ filter: f.id })),
+                  }}
+                />
+                <span className={`block px-1.5 py-1 text-[11px] font-medium ${on ? 'text-amber-100 bg-amber-500/15' : 'text-slate-300 bg-panel'}`}>
+                  {f.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {ov.filter !== 'none' && (
+          <Slider label="Filter strength" value={ov.filterAmount} onChange={(v) => patch({ filterAmount: v })} />
+        )}
+        <div className="pt-1 space-y-2">
+          <Slider label="Brightness" value={ov.brightness} min={-1} max={1} format={signed} onChange={(v) => patch({ brightness: v })} />
+          <Slider label="Contrast" value={ov.contrast} min={-1} max={1} format={signed} onChange={(v) => patch({ contrast: v })} />
+          <Slider label="Saturation" value={ov.saturation} min={-1} max={1} format={signed} onChange={(v) => patch({ saturation: v })} />
+          <Slider label="Warmth" value={ov.warmth} min={-1} max={1} format={signed} onChange={(v) => patch({ warmth: v })} />
+          <Slider label="Fade" value={ov.fade} onChange={(v) => patch({ fade: v })} />
+          {(ov.brightness || ov.contrast || ov.saturation || ov.warmth || ov.fade) ? (
+            <button
+              type="button"
+              onClick={() => patch({ brightness: 0, contrast: 0, saturation: 0, warmth: 0, fade: 0 })}
+              className="text-[11px] font-medium text-amber-300 hover:text-amber-200"
+            >
+              Reset adjustments
+            </button>
+          ) : null}
+        </div>
+      </Section>
+
+      {/* Moving overlays and frames */}
+      <Section title="Overlays" hint="Moving layers and frames on top of the video.">
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Moving overlay">
+          {PARTICLES.map((p) => {
+            const on = ov.particles === p.id;
+            return (
+              <button key={p.id} type="button" role="radio" aria-checked={on} title={p.hint} onClick={() => patch({ particles: p.id })}
+                className={`px-2.5 py-1.5 rounded-lg border text-xs ${
+                  on ? 'border-amber-500 bg-amber-500/15 text-amber-100' : 'border-slate-700 bg-panel text-slate-300 hover:bg-slate-800'
+                }`}>
+                {p.label}
+              </button>
+            );
+          })}
+        </div>
+        {ov.particles !== 'none' && (
+          <Slider label="How much" value={ov.particleAmount} onChange={(v) => patch({ particleAmount: v })} />
+        )}
+        <p className="pt-1 text-xs text-slate-400">Frame</p>
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Frame">
+          {FRAMES.map((f) => {
+            const on = ov.frameOverlay === f.id;
+            return (
+              <button key={f.id} type="button" role="radio" aria-checked={on} title={f.hint} onClick={() => patch({ frameOverlay: f.id })}
+                className={`px-2.5 py-1.5 rounded-lg border text-xs ${
+                  on ? 'border-amber-500 bg-amber-500/15 text-amber-100' : 'border-slate-700 bg-panel text-slate-300 hover:bg-slate-800'
+                }`}>
+                {f.label}
+              </button>
+            );
+          })}
         </div>
       </Section>
 

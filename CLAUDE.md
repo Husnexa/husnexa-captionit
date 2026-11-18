@@ -82,6 +82,7 @@ npm run eval
     │   ├── accuracyScore.ts         # Word error rate + timing error against a reference (used by npm run eval)
     │   ├── stylePacks.ts            # One-click styles (caption look + colours + position + effects + grade) and applyStylePack()
     │   ├── stylePreview.ts          # Draws a style preview onto a canvas (shares drawVideoEffects with the stage)
+    │   ├── overlayFx.ts             # Filters (FILTERS, filterRecipe, cssFilterString), moving overlays (particleAt, deterministic in t) and frames (recTimecode) (tested)
     │   ├── clipTimeline.ts          # Footage/picture/voice/music clips: defaults for old projects, add/split/trim, fades, music lowered while speaking, speech-mix plan (tested)
     │   ├── transitionDraw.ts        # Draws one moment of a clip transition (crossfade, dips, slides, wipe, zoom, blur)
     │   ├── timelineMath.ts          # Pure timeline maths: group drag/trim with snapping, nudge, duplicate, box select, zoom slider (tested)
@@ -104,7 +105,7 @@ npm run eval
         ├── CaptionEditorPanel.tsx   # RTL Nastaliq line editor, clickable word chips, tool row (Urdu keyboard = Roman-to-Urdu converter + character pad, Find & replace, My words, Add caption), Split/Merge; the list follows the playhead
         ├── MyWordsPanel.tsx         # Editor for the "My words" list
         ├── StyleAndEmojiPanel.tsx   # Typography presets, font scale (70%–160%), custom .ttf/.otf font upload, caption height/across, 5 Hz emojis, VHS sliders
-        ├── OverlayPanel.tsx         # Caption look, tint, grain, light leaks, progress bar, title card
+        ├── OverlayPanel.tsx         # Quick looks, Filters (12 looks + Brightness/Contrast/Saturation/Warmth/Fade), Overlays (snow, rain, hearts, sparkles, bokeh, film dust; Camcorder / Film strip frames), caption look, tint, grain, light leaks, progress bar, title card
         ├── TimelineScrubber.tsx     # Layered timeline: Captions, Emojis, Video clips (frame strips), Clip sound, Voice-over, Music; multi-select, snapping, clip inspector
         ├── useAutoReframe.ts        # Runs face finding for Auto-reframe / Follow face with progress and Cancel, writes the tracks
         ├── useMediaEngine.tsx       # Plays every clip (one hidden <video>/<audio> per file) and mixes the sound with Web Audio for preview and Save Video
@@ -158,6 +159,9 @@ npm run eval
 
 ### A4. Karaoke
 `style.overlay.wordHighlight` colours the spoken word with `accentColor`, from the per-word times. The canvas preview and Save Video draw it directly.
+
+### A4b. Filters and overlays (`style.overlay`)
+`OverlayConfig` also holds `filter` (`FilterId`) + `filterAmount`, adjustments `brightness`/`contrast`/`saturation`/`warmth` (-1..1) and `fade` (0..1), `particles` (`ParticleKind`) + `particleAmount`, and `frameOverlay` (`'none' | 'rec' | 'film'`); old projects get the defaults (all off) from `DEFAULT_OVERLAY`. `drawVideoEffects` draws, in order: filter (the picture redrawn through a canvas `filter` string, then soft-light/multiply colour layers and lifted blacks), tint, glow, light leaks, moving overlay, grain, vignette, cinema bars, frame; captions come after. Particle positions and the REC blink/timecode are pure functions of t, so the preview, Save Video and style previews match frame for frame. To add a filter, add an entry to `FILTERS` (a partial `FilterRecipe`).
 
 ### A5. Styles
 A style is a `StylePack` in `src/utils/stylePacks.ts`. `applyStylePack()` (and `applyCustomPreset()` for My presets) *replaces* overlay and grading (never merges) so styles don't stack; the person's font, credit line and captions are untouched. To add a style, add an entry to `NEW_PACKS` (keep `position` within 0.15-0.8). The gallery draws previews with `drawStylePreview` over the picture at the playhead (`pictureAt` + `useVideoFrame` in `StyleGallery.tsx`: whichever clip or picture is on the Video layer, updated in 1 s steps by a hidden player of its own); its caption rules mirror `renderFrame` in `VideoStageCompositor.tsx`, so change both together. Everything (effects, caption looks, grading, karaoke) is drawn by the canvas, so the preview and Save Video always match.
