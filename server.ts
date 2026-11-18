@@ -41,7 +41,7 @@ import {
   upgradeLegacyConfidence,
   wordsToPhrases,
 } from './src/server/asr';
-import { leadingSilence, mergeChunkPhrases, parseSilenceLog, planChunks, Silence } from './src/utils/chunkPlan';
+import { leadingSilence, loudnessEnvelope, mergeChunkPhrases, parseSilenceLog, planChunks, readWavPcm16, Silence } from './src/utils/chunkPlan';
 
 const envPath = process.env.UCS_ENV_PATH || path.resolve(process.env.UCS_USER_DATA_DIR || process.cwd(), '.env');
 dotenv.config({ path: envPath });
@@ -1397,7 +1397,15 @@ ${transcribed}`;
     const audioExists = !!audioOrVideoPath && fs.existsSync(audioOrVideoPath);
     // Parts are cut from the lossless copy when there is one, so each part is encoded only once.
     const partSource = opts.timingAudioPath && fs.existsSync(opts.timingAudioPath) ? opts.timingAudioPath : audioOrVideoPath;
-    const plan = audioExists ? planChunks(opts.durationSec, opts.silences ?? []) : [];
+    let plan = audioExists ? planChunks(opts.durationSec, opts.silences ?? []) : [];
+    // A cut with no silence near it (music under the voice): move it to the quietest moment, measured
+    // from the lossless copy, so it falls between words more often
+    if (plan.some((p) => !p.cleanCut) && opts.timingAudioPath && fs.existsSync(opts.timingAudioPath)) {
+      try {
+        const wav = readWavPcm16(await fs.promises.readFile(opts.timingAudioPath));
+        if (wav) plan = planChunks(opts.durationSec, opts.silences ?? [], 30, 18, 40, loudnessEnvelope(wav.samples, wav.rate));
+      } catch {}
+    }
     const phrases: RawPhrase[] = [];
     let fallbackWords: Word[] | null = null;
     let complete = true;
@@ -3462,7 +3470,12 @@ async function startServer() {
   const PORT = Number(process.env.PORT || 3000);
   const HOST = process.env.HOST || '127.0.0.1';
   const distPath = process.env.UCS_DIST_DIR || path.resolve(process.cwd(), 'dist');
-  const isDev = process.env.NODE_ENV === 'development';
+  // `npm run dev` always uses the live source (Vite), even when an old dist/ build is lying around;
+  // the desktop app (NODE_ENV=production) and `npm start` serve dist/.
+  const isDev =
+    process.env.NODE_ENV === 'development' ||
+    (process.env.NODE_ENV !== 'production' && process.env.npm_lifecycle_event === 'dev');
+  console.log(isDev || !fs.existsSync(distPath) ? 'Serving the live source (Vite).' : `Serving the build in ${distPath}.`);
 
   if (!isDev && fs.existsSync(distPath)) {
     // 1. Explicitly serve hashed assets in /assets with fallthrough: false so missing files return 404, never index.html

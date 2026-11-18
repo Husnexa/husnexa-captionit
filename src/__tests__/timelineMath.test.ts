@@ -1,6 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  dragWordBoundary,
+  setWordBoundary,
+  wordBoundaryLimits,
   computeDrag,
   duplicateAfter,
   findActiveIndex,
@@ -132,5 +135,43 @@ describe('selection and playback helpers', () => {
       14
     );
     assert.deepEqual(c.words!.map((w) => [w.start, w.end]), [[10, 12], [12, 14]]);
+  });
+});
+
+describe('word boundary drag', () => {
+  const cap = (id: string) => ({
+    id,
+    start: 1,
+    end: 3,
+    text: 'a b c',
+    fadeOut: false,
+    words: [
+      { text: 'a', start: 1, end: 1.5, confidence: 0.5 },
+      { text: 'b', start: 1.5, end: 2.2, confidence: 0.5 },
+      { text: 'c', start: 2.2, end: 3, confidence: 0.5 },
+    ],
+  });
+
+  it('keeps both words at least 0.05 s long', () => {
+    const lim = wordBoundaryLimits(cap('x'), 1)!;
+    assert.ok(Math.abs(lim.lo - 1.05) < 1e-9 && Math.abs(lim.hi - 2.15) < 1e-9);
+    assert.equal(dragWordBoundary(cap('x'), 1, 0), 1.05);
+    assert.equal(dragWordBoundary(cap('x'), 1, 9), 2.15);
+    assert.equal(dragWordBoundary(cap('x'), 1, 1.7234), 1.72);
+    assert.equal(wordBoundaryLimits(cap('x'), 0), null);
+    assert.equal(wordBoundaryLimits(cap('x'), 3), null);
+  });
+
+  it('moves the boundary and marks both words checked', () => {
+    const caps = [cap('x'), cap('y')];
+    const next = setWordBoundary(caps, 'x', 2, 2.5);
+    assert.deepEqual(next[0].words!.map((w) => [w.start, w.end, w.confidence]), [[1, 1.5, 0.5], [1.5, 2.5, 0.95], [2.5, 3, 0.95]]);
+    assert.equal(next[1], caps[1]);
+  });
+
+  it('a click without a move changes nothing', () => {
+    const caps = [cap('x')];
+    assert.equal(setWordBoundary(caps, 'x', 1, 1.5), caps);
+    assert.equal(setWordBoundary(caps, 'nope', 1, 1.7), caps);
   });
 });
