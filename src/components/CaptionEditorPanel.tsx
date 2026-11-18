@@ -13,10 +13,21 @@ import {
   Loader2,
   ChevronUp,
   BookMarked,
+  Languages,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { MyWordsPanel } from './MyWordsPanel';
 import { TightenClipPanel } from './TightenClipPanel';
 import { addMyWord } from '../utils/myWords';
+import {
+  DEFAULT_TRANSLATION_LANGUAGE,
+  TRANSLATION_LANGUAGES,
+  countTranslated,
+  mergeTranslations,
+  setTranslation,
+  type TranslationItem,
+} from '../utils/translation';
 import { Caption, CaptionsProject, Word } from '../types/studio';
 import {
   clampNonOverlappingCaptions,
@@ -53,6 +64,8 @@ interface CaptionEditorPanelProps {
   /** Whole project plus a way to replace it in one undo step (enables "Tighten clip"). */
   project?: CaptionsProject;
   onApplyProject?: (next: CaptionsProject) => void;
+  /** The open clip's id (needed to translate its captions). */
+  jobId?: string;
 }
 
 /** Character pad groups: the whole Urdu alphabet, vowel marks, Punjabi/Saraiki letters, punctuation and digits. */
@@ -115,6 +128,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
   onSeek,
   project,
   onApplyProject,
+  jobId,
 }) => {
   const cursorMapRef = useRef<Record<string, number>>({});
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -139,6 +153,55 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
     const next = rough.find((c) => c.start > currentTime + 0.05) ?? rough[0];
     setFocusedCapId(next.id);
     onSeek(next.start);
+  };
+
+  // Bilingual captions: translate every line, show/hide the second line, edit each translation
+  const [translateLanguage, setTranslateLanguage] = useState<string>(project?.style.translationLanguage || DEFAULT_TRANSLATION_LANGUAGE);
+  const [isTranslating, setIsTranslating] = useState<boolean>(false);
+  const [translateNote, setTranslateNote] = useState<{ text: string; error: boolean } | null>(null);
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const translatedCount = countTranslated(captions);
+  const translationShown = project?.style.showTranslation !== false;
+
+  const handleTranslate = async () => {
+    if (!jobId || !onApplyProject || isTranslating) return;
+    setIsTranslating(true);
+    setTranslateNote(null);
+    try {
+      const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/translate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          language: translateLanguage,
+          lines: captions.map((c) => ({ id: c.id, text: c.text })),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not translate the captions.');
+      const items: TranslationItem[] = Array.isArray(data.translations) ? data.translations : [];
+      // Merge into the newest project: the person may have kept editing while this ran
+      const latest = projectRef.current;
+      if (!latest) return;
+      onApplyProject({
+        ...latest,
+        captions: mergeTranslations(latest.captions, items),
+        style: { ...latest.style, showTranslation: true, translationLanguage: translateLanguage },
+      });
+      setTranslateNote({
+        text: data.missing > 0 ? `Translated ${items.length} lines; ${data.missing} could not be translated.` : `Translated ${items.length} lines into ${translateLanguage}.`,
+        error: false,
+      });
+    } catch (err) {
+      setTranslateNote({ text: err instanceof Error ? err.message : String(err), error: true });
+    } finally {
+      setIsTranslating(false);
+    }
+  };
+
+  const handleToggleTranslation = () => {
+    if (!project || !onApplyProject) return;
+    onApplyProject({ ...project, style: { ...project.style, showTranslation: !translationShown } });
   };
 
   // Roman-to-Urdu helper state
@@ -543,6 +606,50 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             </button>
           )}
 
+          {project && onApplyProject && jobId && (
+            <div className="flex items-center gap-1">
+              <select
+                value={translateLanguage}
+                onChange={(e) => setTranslateLanguage(e.target.value)}
+                aria-label="Translate into"
+                disabled={isTranslating}
+                className="px-1.5 py-1 text-xs rounded-lg border border-slate-700 bg-slate-800/70 text-slate-300 focus:outline-none focus:border-amber-500"
+              >
+                {TRANSLATION_LANGUAGES.map((l) => (
+                  <option key={l} value={l}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleTranslate}
+                disabled={isTranslating || captions.length === 0}
+                className="px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 bg-slate-800/70 text-slate-300 border-slate-700 hover:text-ink disabled:opacity-50"
+                title="Translate every line and show it as a smaller second line under the caption"
+              >
+                {isTranslating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Languages className="w-3.5 h-3.5" />}
+                {isTranslating ? 'Translating…' : translatedCount > 0 ? 'Translate again' : 'Translate'}
+              </button>
+              {translatedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleToggleTranslation}
+                  aria-pressed={translationShown}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 ${
+                    translationShown
+                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                      : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-ink'
+                  }`}
+                  title={translationShown ? 'Hide the translation in the video' : 'Show the translation in the video'}
+                >
+                  {translationShown ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                  {translationShown ? 'Shown' : 'Hidden'}
+                </button>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => setShowMyWords((v) => !v)}
@@ -663,6 +770,12 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             </span>
           </div>
         </div>
+      )}
+
+      {translateNote && (
+        <p className={`shrink-0 px-3 sm:px-4 py-1.5 text-xs border-b border-slate-800 ${translateNote.error ? 'text-amber-300' : 'text-slate-400'}`}>
+          {translateNote.text}
+        </p>
       )}
 
       {showMyWords && <MyWordsPanel />}
@@ -1003,6 +1116,21 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                     placeholder="اردو یا پنجابی مصرعہ یہاں ٹائپ کریں..."
                   />
                 </div>
+
+                {/* Translation (second line in the video); shown for every line once any line has one */}
+                {(translatedCount > 0 || !!cap.translation) && (
+                  <div className="mt-2" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="text"
+                      dir="auto"
+                      value={cap.translation ?? ''}
+                      onChange={(e) => onUpdateCaptions(setTranslation(captions, cap.id, e.target.value))}
+                      aria-label={`Translation (${project?.style.translationLanguage || translateLanguage})`}
+                      placeholder={`Translation (${project?.style.translationLanguage || translateLanguage})`}
+                      className="w-full px-3 py-1.5 bg-app border border-slate-800 focus:border-amber-500/70 rounded-lg text-sm text-ink placeholder-slate-600 focus:outline-none transition-colors"
+                    />
+                  </div>
+                )}
 
                 {/* Row 3: Interactive Word Chips — Click ANY word to correct it or replace across all lines */}
                 {tokens.length > 0 && (

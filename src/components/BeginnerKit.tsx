@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { BATCH_RATIOS, EXPORT_PRESETS, type ExportPreset } from '../utils/exportPresets';
 
 /* ------------------------------------------------------------------ */
 /* Step bar: 1 Upload -> 2 Check captions -> 3 Export                   */
@@ -344,11 +345,23 @@ export const ExportStep: React.FC<{
   progress?: number;
   phase?: string;
   onSave: (mode: 'composite' | 'overlay', format: 'mp4' | 'webm') => void;
+  /** Current shape and framing, to mark the matching preset. */
+  currentAspect?: string;
+  currentFit?: string;
+  onApplyPreset?: (preset: ExportPreset) => void;
+  /** Saves one MP4 per aspect ratio, one after the other. */
+  onBatchExport?: (ratios: string[]) => void;
+  /** True when some captions have a translation (offers the bilingual caption file). */
+  hasTranslation?: boolean;
+  onDownloadBilingualSrt?: () => void;
   cleanVoice?: boolean;
   onCleanVoiceChange?: (on: boolean) => void;
   onBack: () => void;
-}> = ({ captionCount, srtHref, srtName, recording, converting, error, progress, phase, onSave, cleanVoice, onCleanVoiceChange, onBack }) => {
+}> = ({ captionCount, srtHref, srtName, recording, converting, error, progress, phase, onSave, currentAspect, currentFit, onApplyPreset, onBatchExport, hasTranslation, onDownloadBilingualSrt, cleanVoice, onCleanVoiceChange, onBack }) => {
   const busy = recording || converting;
+  const [batchRatios, setBatchRatios] = useState<string[]>(['9:16', '16:9']);
+  const toggleRatio = (ratio: string) =>
+    setBatchRatios((cur) => (cur.includes(ratio) ? cur.filter((r) => r !== ratio) : [...cur, ratio]));
   const framed = recording && typeof progress === 'number';
   return (
     <div className="h-full overflow-y-auto p-5 sm:p-8">
@@ -375,6 +388,35 @@ export const ExportStep: React.FC<{
             ? 'Making your MP4...'
             : 'Download video (MP4)'}
         </button>
+
+        {onApplyPreset && (
+          <div className="mt-6 text-left">
+            <p className="text-xs font-semibold text-slate-300">Made for</p>
+            <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2" role="group" aria-label="Export presets">
+              {EXPORT_PRESETS.map((preset) => {
+                const selected = currentAspect === preset.aspect && currentFit === preset.fitMode;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={selected}
+                    onClick={() => onApplyPreset(preset)}
+                    title={`Sets the video shape to ${preset.aspect} (${preset.hint})`}
+                    className={`px-2 py-2 text-xs rounded-lg border transition-colors disabled:opacity-50 ${
+                      selected
+                        ? 'border-amber-500/60 bg-amber-500/10 text-amber-200'
+                        : 'border-slate-700 bg-panel hover:bg-slate-800 text-slate-200'
+                    }`}
+                  >
+                    <span className="block font-semibold">{preset.label}</span>
+                    <span className="block text-[10px] text-slate-500 mt-0.5">{preset.hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {onCleanVoiceChange && (
           <label className="mt-4 inline-flex items-start gap-2 text-left text-sm text-slate-300 cursor-pointer select-none">
@@ -416,6 +458,50 @@ export const ExportStep: React.FC<{
         </button>
 
         <div className="mt-8 space-y-3 text-left">
+          {onBatchExport && (
+            <details className="rounded-xl border border-slate-800 bg-app/60 group">
+              <summary className="px-4 py-3 text-sm text-slate-300 cursor-pointer select-none">
+                Save several sizes at once
+              </summary>
+              <div className="px-4 pb-4">
+                <p className="text-xs text-slate-500">
+                  Saves one MP4 for each size you tick, one after the other, then puts your video back the way it was.
+                  Your browser may ask to allow several downloads.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {BATCH_RATIOS.map((ratio) => (
+                    <label
+                      key={ratio}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border cursor-pointer select-none ${
+                        batchRatios.includes(ratio)
+                          ? 'border-amber-500/60 bg-amber-500/10 text-amber-200'
+                          : 'border-slate-700 bg-panel text-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="accent-amber-500"
+                        checked={batchRatios.includes(ratio)}
+                        disabled={busy}
+                        onChange={() => toggleRatio(ratio)}
+                      />
+                      {ratio}
+                    </label>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={busy || captionCount === 0 || batchRatios.length === 0}
+                  onClick={() => onBatchExport(batchRatios)}
+                  className="mt-3 px-4 py-2 text-xs font-semibold text-on-accent bg-amber-500 hover:bg-amber-400 disabled:opacity-60 rounded-lg inline-flex items-center gap-2"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Save {batchRatios.length} {batchRatios.length === 1 ? 'video' : 'videos'}
+                </button>
+              </div>
+            </details>
+          )}
+
           <details className="rounded-xl border border-slate-800 bg-app/60 group">
             <summary className="px-4 py-3 text-sm text-slate-300 cursor-pointer select-none">
               Other formats
@@ -450,6 +536,19 @@ export const ExportStep: React.FC<{
                 </span>
                 <span className="block text-[10px] text-slate-500 mt-0.5">Text and timing only</span>
               </a>
+              {hasTranslation && onDownloadBilingualSrt && (
+                <button
+                  type="button"
+                  onClick={onDownloadBilingualSrt}
+                  className="px-3 py-2.5 text-xs text-left rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 text-slate-200"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    <FileText className="w-3.5 h-3.5 text-amber-400" />
+                    Two-language file (.srt)
+                  </span>
+                  <span className="block text-[10px] text-slate-500 mt-0.5">Urdu line plus its translation</span>
+                </button>
+              )}
             </div>
           </details>
 

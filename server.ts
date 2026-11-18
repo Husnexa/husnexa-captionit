@@ -30,6 +30,7 @@ import {
 import { createInitialSampleJobs, REFERENCE_PUNJABI_WORDS } from './src/utils/samplePresets';
 import { geminiQuotaResetsAt, isGeminiDailyLimitError, quotaDateKey } from './src/utils/geminiQuota';
 import { myWordsTag, sanitizeMyWords } from './src/utils/myWords';
+import { batchLines, normalizeTargetLanguage, parseTranslationReply, TranslationItem } from './src/utils/translation';
 import {
   clampTime,
   parsePipePhrases,
@@ -2954,6 +2955,62 @@ app.post('/api/transliterate', async (req, res) => {
   } catch {}
 
   res.status(503).json({ error: 'AI transliteration temporarily busy, using local phonetic converter.' });
+});
+
+// Translate every caption line (text only) into another language; the app merges the result by caption id.
+app.post('/api/jobs/:id/translate', async (req, res) => {
+  const job = jobsMap.get(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: 'Job not found' });
+    return;
+  }
+  if (!process.env.GEMINI_API_KEY) {
+    res.status(400).json({ error: 'Translating needs a Gemini key. Add one in System Setup.' });
+    return;
+  }
+
+  const language = normalizeTargetLanguage(req.body?.language ?? req.body?.target);
+  // The app sends its current lines (edits may not be saved yet); otherwise the saved captions are used.
+  const sent = Array.isArray(req.body?.lines) ? req.body.lines : null;
+  const source: { id: string; text: string }[] = (sent ?? job.project.captions)
+    .map((c: any) => ({ id: String(c?.id ?? ''), text: normalizeUrduText(String(c?.text ?? '')).trim() }))
+    .filter((c: { id: string; text: string }) => c.id && c.text);
+  if (source.length === 0) {
+    res.status(400).json({ error: 'There are no captions to translate.' });
+    return;
+  }
+
+  try {
+    const translations: TranslationItem[] = [];
+    for (const batch of batchLines(source)) {
+      const raw = await generateWithFallback(DEFAULT_GEMINI_MODELS, (modelName) => ({
+        model: modelName,
+        contents: `Translate each of these Urdu / Punjabi video caption lines into natural, short ${language} suitable for subtitles. Keep the meaning, tone and any names. Translate every line on its own and return one item per line with the same id.\n\n${JSON.stringify(batch)}`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING, description: 'The id of the line, unchanged' },
+                translation: { type: Type.STRING, description: `The line in ${language}` },
+              },
+              required: ['id', 'translation'],
+            },
+          },
+        },
+      }));
+      translations.push(...parseTranslationReply(raw, batch.map((b) => b.id)));
+    }
+    if (translations.length === 0) {
+      res.status(502).json({ error: 'The translation came back empty. Please try again.' });
+      return;
+    }
+    res.json({ language, translations, missing: source.length - translations.length });
+  } catch (err: any) {
+    res.status(500).json({ error: cleanErrorMessage(err) });
+  }
 });
 
 app.post('/api/jobs', upload.single('video'), async (req, res) => {

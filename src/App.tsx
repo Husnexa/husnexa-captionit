@@ -25,7 +25,9 @@ import {
   RenderStatusEvent,
 } from './types/studio';
 import { createInitialSampleJobs } from './utils/samplePresets';
-import { detectSilentGapsForEmojis, parseSrtOrVtt } from './utils/urduSegmenter';
+import { detectSilentGapsForEmojis, generateSrtContent, parseSrtOrVtt } from './utils/urduSegmenter';
+import { normalizeBatchRatios, presetPatch } from './utils/exportPresets';
+import { countTranslated } from './utils/translation';
 import { VideoStageCompositor } from './components/VideoStageCompositor';
 import { CaptionEditorPanel } from './components/CaptionEditorPanel';
 import { StyleAndEmojiPanel } from './components/StyleAndEmojiPanel';
@@ -154,6 +156,7 @@ export default function App() {
     nonce: number;
     mode: 'composite' | 'overlay';
     format: 'mp4' | 'webm';
+    batch?: string[];
   }>({ nonce: 0, mode: 'composite', format: 'mp4' });
   const [exportState, setExportState] = useState<{
     recording: boolean;
@@ -1318,6 +1321,7 @@ export default function App() {
                     onSeek={(t) => setCurrentTime(t)}
                     project={activeJob.project}
                     onApplyProject={(next) => handleUpdateProject(withTimelineLength(next))}
+                    jobId={activeJob.id}
                   />
                 )}
 
@@ -1393,6 +1397,28 @@ export default function App() {
               onSave={(mode, format) => {
                 setExportState({ recording: false, converting: false });
                 setExportRequest((r) => ({ nonce: r.nonce + 1, mode, format }));
+              }}
+              currentAspect={activeJob.project.video.aspect}
+              currentFit={activeJob.project.video.fitMode}
+              onApplyPreset={(preset) =>
+                handleUpdateProject({
+                  ...activeJob.project,
+                  video: { ...activeJob.project.video, ...presetPatch(preset) },
+                })
+              }
+              onBatchExport={(ratios) => {
+                setExportState({ recording: false, converting: false });
+                setExportRequest((r) => ({ nonce: r.nonce + 1, mode: 'composite', format: 'mp4', batch: normalizeBatchRatios(ratios) }));
+              }}
+              hasTranslation={countTranslated(activeJob.project.captions) > 0}
+              onDownloadBilingualSrt={() => {
+                const blob = new Blob([generateSrtContent(activeJob.project.captions, { bilingual: true })], { type: 'application/x-subrip' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${activeJob.id}-bilingual.srt`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
               }}
               cleanVoice={!!activeJob.project.cleanVoice}
               onCleanVoiceChange={(on) => handleUpdateProject({ ...activeJob.project, cleanVoice: on })}

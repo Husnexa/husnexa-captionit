@@ -2,6 +2,7 @@ import { resolveOverlay, StyleConfig } from '../types/studio';
 import { drawVideoEffects } from '../components/VideoStageCompositor';
 import { normalizeUrduText } from './urduSegmenter';
 import { clampCaptionPos, clampCenter } from './frameGeometry';
+import { wrapTranslation } from './translation';
 import { ENTRY_SECONDS, WORD_POP_SECONDS, captionPoseAt, clampSpeed, wordPopScale } from './captionAnimation';
 
 export const PREVIEW_WIDTH = 520;
@@ -14,7 +15,7 @@ export const PREVIEW_HEIGHT = 293;
  */
 export function drawStylePreview(
   ctx: CanvasRenderingContext2D,
-  o: { frame: HTMLCanvasElement | null; style: Partial<StyleConfig>; text: string; fontFamily: string }
+  o: { frame: HTMLCanvasElement | null; style: Partial<StyleConfig>; text: string; fontFamily: string; translation?: string }
 ) {
   const W = PREVIEW_WIDTH;
   const H = PREVIEW_HEIGHT;
@@ -72,8 +73,29 @@ export function drawStylePreview(
     const tokens = text.split(/\s+/).filter(Boolean);
     // Same rule as the stage: keep the caption inside the frame
     const margin = 14 * scale;
-    const anchorX = clampCenter(wantX, fullW * fit + 60 * scale, W, margin);
-    const anchorY = clampCenter(wantY, fontSize * 1.5, H, margin);
+
+    // Bilingual captions: smaller second line under the caption (same layout as the stage)
+    const transText = style.showTranslation === false ? '' : (o.translation ?? '').trim();
+    const transSize = Math.round(fontSize * 0.5);
+    const transLineH = transSize * 1.3;
+    const transFont = `600 ${transSize}px "Plus Jakarta Sans", "Segoe UI", "Noto Sans", sans-serif`;
+    let transLines: string[] = [];
+    let transWidth = 0;
+    if (transText) {
+      ctx.save();
+      ctx.direction = 'ltr';
+      ctx.font = transFont;
+      transLines = wrapTranslation(transText, (str) => ctx.measureText(str).width, maxW);
+      transWidth = Math.min(maxW, Math.max(0, ...transLines.map((l) => ctx.measureText(l).width)));
+      ctx.restore();
+    }
+    const mainBottom = fontSize * 0.6;
+    const transBottom = transLines.length ? mainBottom + transLines.length * transLineH + transSize * 0.3 : 0;
+    const hitH0 = fontSize * 1.5;
+    const hitH = hitH0 + Math.max(0, transBottom - hitH0 / 2) * 2;
+
+    const anchorX = clampCenter(wantX, Math.max(fullW * fit, transWidth) + 60 * scale, W, margin);
+    const anchorY = clampCenter(wantY, hitH, H, margin);
 
     // A still can't move, so show the animation part-way through (same maths as the stage)
     const speed = clampSpeed(ov.animationSpeed);
@@ -93,31 +115,32 @@ export function drawStylePreview(
 
     if (ov.captionLook === 'box') {
       const padX = 30 * scale;
-      const boxW = fullW + padX * 2;
+      const boxW = Math.max(fullW, transWidth / fit) + padX * 2;
       const boxH = fontSize * 1.5;
+      const boxBottom = Math.max(boxH / 2, (transBottom + 6 * scale) / fit);
       ctx.fillStyle = 'rgba(0, 0, 0, 0.64)';
       ctx.beginPath();
-      ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, 18 * scale);
+      ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH / 2 + boxBottom, 18 * scale);
       ctx.fill();
     }
 
-    const paint = (str: string, x: number, align: CanvasTextAlign, color: string) => {
+    const paint = (str: string, x: number, align: CanvasTextAlign, color: string, y = 0, size = fontSize) => {
       ctx.textAlign = align;
       if (ov.captionLook === 'outline') {
         ctx.save();
         ctx.shadowColor = 'transparent';
         ctx.lineJoin = 'round';
-        ctx.lineWidth = fontSize * 0.16;
+        ctx.lineWidth = size * 0.16;
         ctx.strokeStyle = 'rgba(0, 0, 0, 0.95)';
-        ctx.strokeText(str, x, 0);
+        ctx.strokeText(str, x, y);
         ctx.restore();
       }
       ctx.shadowColor = ov.captionLook === 'neon' ? ov.accentColor : ov.captionLook === 'box' ? 'rgba(0,0,0,0.35)' : 'rgba(0, 0, 0, 0.94)';
       ctx.shadowBlur = (ov.captionLook === 'neon' ? 26 : ov.captionLook === 'box' ? 6 : 16) * scale;
       ctx.shadowOffsetY = (ov.captionLook === 'neon' ? 0 : 3) * scale;
       ctx.fillStyle = color;
-      ctx.fillText(str, x, 0);
-      if (ov.captionLook === 'neon') ctx.fillText(str, x, 0);
+      ctx.fillText(str, x, y);
+      if (ov.captionLook === 'neon') ctx.fillText(str, x, y);
     };
 
     const wordPop = ov.animation === 'word-pop';
@@ -142,6 +165,15 @@ export function drawStylePreview(
       });
     } else {
       paint(text, 0, 'center', ov.captionColor);
+    }
+    if (transLines.length > 0) {
+      ctx.save();
+      ctx.direction = 'ltr';
+      ctx.font = transFont;
+      // Undo the caption's fit so the second line keeps its own size
+      ctx.scale(1 / fit, 1 / fit);
+      transLines.forEach((tl, i) => paint(tl, 0, 'center', 'rgba(255, 255, 255, 0.95)', mainBottom + transSize * 0.7 + i * transLineH, transSize));
+      ctx.restore();
     }
     ctx.restore();
   }
