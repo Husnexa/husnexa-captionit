@@ -245,3 +245,51 @@ export function findActiveIndex(sorted: TimedItem[], t: number): number {
   }
   return found >= 0 && t <= sorted[found].end ? found : -1;
 }
+
+/* ------------------------------------------------------------------ */
+/* Word boundaries (the ticks inside a caption block)                   */
+/* ------------------------------------------------------------------ */
+
+/** Keeps every word at least this long when a boundary is dragged. */
+export const MIN_WORD_SEC = 0.05;
+
+/**
+ * Where the boundary before word `idx` (between word idx-1 and word idx) may go: after the start of
+ * the word before it and before the end of word idx, each kept at least MIN_WORD_SEC long.
+ */
+export function wordBoundaryLimits(caption: Pick<Caption, 'start' | 'end' | 'words'>, idx: number): { lo: number; hi: number } | null {
+  const words = caption.words;
+  if (!words || idx < 1 || idx >= words.length) return null;
+  const lo = (words[idx - 1]?.start ?? caption.start) + MIN_WORD_SEC;
+  const hi = (words[idx]?.end ?? caption.end) - MIN_WORD_SEC;
+  return { lo, hi: Math.max(lo, hi) };
+}
+
+/** The boundary time for a drag to time t (rounded to 0.01 s, inside the limits). */
+export function dragWordBoundary(caption: Pick<Caption, 'start' | 'end' | 'words'>, idx: number, t: number): number | null {
+  const lim = wordBoundaryLimits(caption, idx);
+  return lim ? round2(clamp(t, lim.lo, lim.hi)) : null;
+}
+
+/**
+ * Moves the boundary before word `idx` of caption `capId` to t: the word before ends there, word idx
+ * starts there, and both count as checked against the audio (confidence 0.95). A boundary that did
+ * not move (a click on the tick) changes nothing and returns the same array.
+ */
+export function setWordBoundary<C extends Caption>(captions: C[], capId: string, idx: number, t: number): C[] {
+  const c = captions.find((x) => x.id === capId);
+  const at = c ? dragWordBoundary(c, idx, t) : null;
+  if (!c || at === null || !c.words) return captions;
+  if (Math.abs(c.words[idx].start - at) < 0.005 && Math.abs(c.words[idx - 1].end - at) < 0.005) return captions;
+  const checked = (conf: number | undefined) => Math.max(conf ?? 0, 0.95);
+  return captions.map((x) =>
+    x.id !== capId || !x.words
+      ? x
+      : {
+          ...x,
+          words: x.words.map((w, i) =>
+            i === idx - 1 ? { ...w, end: at, confidence: checked(w.confidence) } : i === idx ? { ...w, start: at, confidence: checked(w.confidence) } : w
+          ),
+        }
+  );
+}

@@ -46,6 +46,8 @@ import {
   TrackId,
   Tracks,
   zoomToSlider,
+  dragWordBoundary,
+  setWordBoundary,
 } from '../utils/timelineMath';
 import {
   clipEnd,
@@ -860,10 +862,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       setRowH((prev) => (prev[drag.row] === h ? prev : { ...prev, [drag.row]: h }));
     } else if (drag.type === 'tick') {
       const c = captions.find((x) => x.id === drag.capId);
-      if (!c?.words) return;
-      const lo = (c.words[drag.idx - 1]?.start ?? c.start) + 0.05;
-      const hi = (c.words[drag.idx]?.end ?? c.end) - 0.05;
-      setWordDrag({ capId: drag.capId, idx: drag.idx, t: round2(clamp(timeFromClientX(e.clientX), lo, Math.max(lo, hi))) });
+      const t = c ? dragWordBoundary(c, drag.idx, timeFromClientX(e.clientX)) : null;
+      if (t !== null) setWordDrag({ capId: drag.capId, idx: drag.idx, t });
     } else if (drag.type === 'block') {
       if (!drag.moved && Math.abs(e.clientX - drag.startX) < 3) return;
       drag.moved = true;
@@ -914,22 +914,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       const d = wordDrag;
       setWordDrag(null);
       if (!d) return;
-      onUpdateTimeline({
-        captions: captions.map((x) =>
-          x.id !== d.capId || !x.words
-            ? x
-            : {
-                ...x,
-                words: x.words.map((w, i) =>
-                  i === d.idx - 1
-                    ? { ...w, end: d.t, confidence: Math.max(w.confidence ?? 0, 0.95) }
-                    : i === d.idx
-                    ? { ...w, start: d.t, confidence: Math.max(w.confidence ?? 0, 0.95) }
-                    : w
-                ),
-              }
-        ),
-      });
+      const next = setWordBoundary(captions, d.capId, d.idx, d.t);
+      if (next !== captions) onUpdateTimeline({ captions: next });
     } else if (drag.type === 'block') {
       const ranges = draft;
       setDraft(null);
