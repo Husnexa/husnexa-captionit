@@ -3462,7 +3462,12 @@ async function startServer() {
   const PORT = Number(process.env.PORT || 3000);
   const HOST = process.env.HOST || '127.0.0.1';
   const distPath = process.env.UCS_DIST_DIR || path.resolve(process.cwd(), 'dist');
-  const isDev = process.env.NODE_ENV === 'development';
+  // `npm run dev` always uses the live source (Vite), even when an old dist/ build is lying around;
+  // the desktop app (NODE_ENV=production) and `npm start` serve dist/.
+  const isDev =
+    process.env.NODE_ENV === 'development' ||
+    (process.env.NODE_ENV !== 'production' && process.env.npm_lifecycle_event === 'dev');
+  console.log(isDev || !fs.existsSync(distPath) ? 'Serving the live source (Vite).' : `Serving the build in ${distPath}.`);
 
   if (!isDev && fs.existsSync(distPath)) {
     // 1. Explicitly serve hashed assets in /assets with fallthrough: false so missing files return 404, never index.html
