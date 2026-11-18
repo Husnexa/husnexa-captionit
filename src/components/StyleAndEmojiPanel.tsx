@@ -13,6 +13,7 @@ import {
   ASPECT_DIMENSIONS,
   AspectRatioPreset,
   CaptionsProject,
+  DEFAULT_RETRO_GRADING,
   EmojiSegment,
   EmojiSuggestion,
   RetroGrading,
@@ -21,7 +22,7 @@ import {
 import { detectSilentGapsForEmojis } from '../utils/urduSegmenter';
 import { EmojiPicker } from './EmojiPicker';
 import { StyleGallery } from './StyleGallery';
-import { applyStylePack, applyCustomPreset } from '../utils/stylePacks';
+import { applyStylePack, applyCustomPreset, STYLE_PACKS } from '../utils/stylePacks';
 
 interface StyleAndEmojiPanelProps {
   jobId: string;
@@ -56,6 +57,20 @@ const POPULAR_EMOJI_CLUSTERS = [
   '🍂☕📖',
 ];
 
+/** The tape effects the VHS "Amount" slider moves together. */
+const VHS_FIELDS = ['scanlines', 'tapeDamage', 'tapeTracking', 'tapeNoise', 'chromaBleed', 'chromaticAberration', 'filmArtifacts', 'vignette'] as const;
+
+/** How strong the VHS look is: 1 = the normal look (DEFAULT_RETRO_GRADING), 0 = none, up to 2. */
+function vhsAmount(g: RetroGrading): number {
+  const ratios = VHS_FIELDS.map((k) => (g[k] ?? 0) / DEFAULT_RETRO_GRADING[k]);
+  return Math.min(2, Math.max(0, ratios.reduce((a, b) => a + b, 0) / ratios.length));
+}
+
+/** Every tape effect at the given amount of the normal look. */
+function vhsAtAmount(amount: number): Partial<RetroGrading> {
+  return Object.fromEntries(VHS_FIELDS.map((k) => [k, Math.min(1, Math.round(DEFAULT_RETRO_GRADING[k] * amount * 100) / 100)]));
+}
+
 export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
   jobId,
   mode,
@@ -77,7 +92,6 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
   });
   const [newPresetName, setNewPresetName] = useState('');
   const [pickerOpenId, setPickerOpenId] = useState<string | null>(null);
-  const [showAdvancedVhs, setShowAdvancedVhs] = useState<boolean>(false);
 
   const updateStyle = (patch: Partial<StyleConfig>) => {
     onUpdateProject({
@@ -544,152 +558,47 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
         </div>
       </div>
 
-      {/* Nastaliq Font, Credit Handle & Frame Position */}
+      {/* Text: font, size, the name line, caption spot and two small extras */}
       <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-4">
         <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
           <TypeIcon className="w-4 h-4 text-amber-400" />
-          Nastaliq Typography, Credit Handle & Chrome
+          Text
         </h3>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-slate-300">
-              Credit Line (User Handle)
-            </label>
-            <input
-              type="text"
-              value={project.style.credit}
-              onChange={(e) => updateStyle({ credit: e.target.value })}
-              placeholder="✨TIKTOK •@HANDLE✨"
-              className="w-full px-3 py-2 text-xs font-mono bg-panel border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-amber-500"
-            />
-            <p className="text-[10px] text-slate-500">
-              Drag it on the video to place it. It stays put when you move the captions.
-              {(project.style.creditX !== undefined || project.style.creditY !== undefined) && (
-                <>
-                  {' '}
-                  <button
-                    type="button"
-                    onClick={() => updateStyle({ creditX: undefined, creditY: undefined })}
-                    className="font-medium text-amber-400 hover:text-amber-300"
-                  >
-                    Put back at the bottom
-                  </button>
-                </>
-              )}
-            </p>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-slate-300">
-              Nastaliq Font Family (or Drop Custom .ttf)
-            </label>
+            <label htmlFor="caption-font" className="block text-xs font-medium text-slate-300">Font</label>
             <div className="flex items-center gap-2">
               <select
+                id="caption-font"
                 value={project.style.fontFamily}
                 onChange={(e) => updateStyle({ fontFamily: e.target.value })}
-                className="flex-1 px-3 py-2 text-xs bg-panel border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-amber-500"
+                className="min-w-0 flex-1 px-3 py-2 text-xs bg-panel border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-amber-500"
               >
-                <option value="Noto Nastaliq Urdu">Noto Nastaliq Urdu (Bundled Verified)</option>
-                <option value="Jameel Noori Nastaleeq">Jameel Noori Nastaleeq (Local System)</option>
+                <option value="Noto Nastaliq Urdu">Noto Nastaliq</option>
+                <option value="Jameel Noori Nastaleeq">Jameel Noori (if installed)</option>
                 {project.style.customFontName && (
-                  <option value={project.style.fontFamily}>
-                    Custom: {project.style.customFontName}
-                  </option>
+                  <option value={project.style.fontFamily}>{project.style.customFontName}</option>
                 )}
               </select>
-
-              <label className="px-3 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0">
+              <label
+                className="px-2.5 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+                title="Use your own font file (.ttf, .otf or .woff2)"
+              >
                 <Upload className="w-3.5 h-3.5 text-amber-400" />
-                Load .TTF
-                <input
-                  type="file"
-                  accept=".ttf,.otf,.woff2"
-                  onChange={handleCustomFontUpload}
-                  className="hidden"
-                />
+                Add font
+                <input type="file" accept=".ttf,.otf,.woff2" onChange={handleCustomFontUpload} className="hidden" />
               </label>
             </div>
           </div>
-        </div>
 
-        {/* Caption Position & Font Size Sliders */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-300 font-medium">
-                Caption Height
-              </span>
-              <span className="font-mono tabular-nums text-amber-300">
-                {Math.round(project.style.position * 100)}% down frame
-              </span>
+              <label htmlFor="caption-size" className="font-medium text-slate-300">Size</label>
+              <span className="font-mono tabular-nums text-slate-400">{Math.round((project.style.fontScale ?? 1) * 100)}%</span>
             </div>
             <input
-              type="range"
-              min="0.05"
-              max="0.95"
-              step="0.01"
-              value={project.style.position}
-              onChange={(e) => updateStyle({ position: parseFloat(e.target.value), positionLocked: true })}
-              className="w-full accent-amber-500"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-300 font-medium">
-                Caption Across
-              </span>
-              <span className="font-mono tabular-nums text-amber-300">
-                {Math.abs((project.style.positionX ?? 0.5) - 0.5) < 0.005
-                  ? 'centre'
-                  : `${Math.round((project.style.positionX ?? 0.5) * 100)}% from left`}
-              </span>
-            </div>
-            <input
-              type="range"
-              min="0.05"
-              max="0.95"
-              step="0.01"
-              value={project.style.positionX ?? 0.5}
-              onChange={(e) => updateStyle({ positionX: parseFloat(e.target.value), positionLocked: true })}
-              className="w-full accent-amber-500"
-            />
-          </div>
-
-          <div className="sm:col-span-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-            <span>Tip: drag a caption on the video to place all of them.</span>
-            {Math.abs((project.style.positionX ?? 0.5) - 0.5) >= 0.005 && (
-              <button
-                type="button"
-                onClick={() => updateStyle({ positionX: 0.5, positionLocked: true })}
-                className="px-2 py-0.5 rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800"
-              >
-                Centre across
-              </button>
-            )}
-            {project.style.positionLocked && (
-              <button
-                type="button"
-                onClick={() => updateStyle({ positionLocked: false })}
-                className="px-2 py-0.5 rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800"
-                title="Right now picking a style keeps your caption spot. Click to let styles place captions again."
-              >
-                Let styles place captions
-              </button>
-            )}
-          </div>
-
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-300 font-medium">
-                Urdu Caption Size Scale
-              </span>
-              <span className="font-mono tabular-nums text-amber-300">
-                {Math.round((project.style.fontScale ?? 1) * 100)}%
-              </span>
-            </div>
-            <input
+              id="caption-size"
               type="range"
               min="0.70"
               max="1.60"
@@ -699,99 +608,117 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
               className="w-full accent-amber-500"
             />
           </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="credit-line" className="block text-xs font-medium text-slate-300">Your name on the video</label>
+            <input
+              id="credit-line"
+              type="text"
+              value={project.style.credit}
+              onChange={(e) => updateStyle({ credit: e.target.value })}
+              placeholder="@yourname (leave empty for none)"
+              className="w-full px-3 py-2 text-xs bg-panel border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-amber-500"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-slate-300">Position</span>
+            <p className="text-[11px] leading-relaxed text-slate-500">
+              Drag the captions or your name on the video to move them.
+            </p>
+            {(project.style.positionLocked ||
+              project.style.creditX !== undefined ||
+              project.style.creditY !== undefined) && (
+              <div className="flex flex-wrap gap-1.5">
+                {project.style.positionLocked && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateStyle({
+                        positionLocked: false,
+                        positionX: 0.5,
+                        position: STYLE_PACKS.find((p) => p.id === project.style.preset)?.style.position ?? 0.58,
+                      })
+                    }
+                    className="px-2 py-0.5 text-[11px] rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800"
+                    title="Put the captions back where the chosen style places them"
+                  >
+                    Reset captions
+                  </button>
+                )}
+                {(project.style.creditX !== undefined || project.style.creditY !== undefined) && (
+                  <button
+                    type="button"
+                    onClick={() => updateStyle({ creditX: undefined, creditY: undefined })}
+                    className="px-2 py-0.5 text-[11px] rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800"
+                    title="Put your name back at the bottom centre"
+                  >
+                    Reset name
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* UI Chrome Toggles */}
-        <div className="flex flex-wrap items-center gap-6 pt-1">
-          <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-slate-800 pt-3">
+          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer" title="A small “PLAY ▶” label in the top-right corner">
             <input
               type="checkbox"
               checked={project.style.playLabel}
               onChange={(e) => updateStyle({ playLabel: e.target.checked })}
               className="rounded border-slate-700 bg-slate-900 text-amber-500"
             />
-            Show &ldquo;PLAY ▶&rdquo; Top-Right Chrome
+            “PLAY ▶” label
           </label>
-
-          <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer" title="A thin black frame with rounded corners around the video">
             <input
               type="checkbox"
               checked={project.style.roundedFrame}
               onChange={(e) => updateStyle({ roundedFrame: e.target.checked })}
               className="rounded border-slate-700 bg-slate-900 text-amber-500"
             />
-            Rounded Black Frame Inset (28px radius, 14px inset)
+            Rounded corners
           </label>
         </div>
       </div>
 
-      {/* Retro VHS / CRT sliders */}
-      <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-100">
-              Retro VHS look
-            </h3>
-            <p className="text-xs text-slate-400">
-              Old-tape scanlines, colour bleed and noise on the video.
-            </p>
-          </div>
-
-          <label className="inline-flex items-center gap-2 text-xs font-semibold text-amber-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={project.style.retro}
-              onChange={(e) => updateStyle({ retro: e.target.checked })}
-              className="rounded border-slate-700 bg-slate-900 text-amber-500"
-            />
-            Retro VHS Active
-          </label>
-        </div>
+      {/* Old VHS tape look: one switch and one amount (all the tape effects move together) */}
+      <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3">
+        <label className="flex items-center justify-between gap-3 cursor-pointer">
+          <span>
+            <span className="block text-sm font-semibold text-slate-100">Old VHS tape look</span>
+            <span className="block text-xs text-slate-400">Lines, colour bleed and noise, like an old video tape.</span>
+          </span>
+          <input
+            type="checkbox"
+            checked={project.style.retro}
+            onChange={(e) => {
+              const on = e.target.checked;
+              // Styles without VHS keep every effect at 0; switching it on then starts from the normal amount
+              if (on && vhsAmount(project.style.grading) < 0.05) updateStyle({ retro: true, grading: { ...project.style.grading, ...vhsAtAmount(1) } });
+              else updateStyle({ retro: on });
+            }}
+            className="h-4 w-4 shrink-0 rounded border-slate-700 bg-slate-900 text-amber-500"
+          />
+        </label>
 
         {project.style.retro && (
-          <button
-            type="button"
-            onClick={() => setShowAdvancedVhs((v) => !v)}
-            aria-expanded={showAdvancedVhs}
-            className="text-xs font-medium text-slate-300 hover:text-ink underline-offset-2 hover:underline"
-          >
-            {showAdvancedVhs ? 'Hide advanced sliders' : 'Advanced sliders…'}
-          </button>
-        )}
-
-        {project.style.retro && showAdvancedVhs && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-            {(
-              [
-                ['scanlines', 'Scanlines Intensity', project.style.grading.scanlines],
-                ['tapeTracking', 'Tape Tracking Noise', project.style.grading.tapeTracking],
-                ['tapeDamage', 'Tape Crease Damage', project.style.grading.tapeDamage],
-                ['chromaBleed', 'VHS Chroma Bleed', project.style.grading.chromaBleed],
-                ['chromaticAberration', 'RGB Channel Separation', project.style.grading.chromaticAberration],
-                ['filmArtifacts', 'Film Dust & Scratches', project.style.grading.filmArtifacts],
-                ['vignette', 'CRT Corner Vignette', project.style.grading.vignette],
-              ] as const
-            ).map(([field, label, val]) => (
-              <div key={field} className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">{label}</span>
-                  <span className="font-mono tabular-nums text-slate-400">
-                    {val.toFixed(2)}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.01"
-                  value={val}
-                  onChange={(e) =>
-                    updateGrading({ [field]: parseFloat(e.target.value) })
-                  }
-                  className="w-full accent-amber-500"
-                />
-              </div>
-            ))}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="vhs-amount" className="font-medium text-slate-300">Amount</label>
+              <span className="font-mono tabular-nums text-slate-400">{Math.round(vhsAmount(project.style.grading) * 100)}%</span>
+            </div>
+            <input
+              id="vhs-amount"
+              type="range"
+              min="0.1"
+              max="2"
+              step="0.05"
+              value={Math.max(0.1, vhsAmount(project.style.grading))}
+              onChange={(e) => updateGrading(vhsAtAmount(parseFloat(e.target.value)))}
+              className="w-full accent-amber-500"
+            />
           </div>
         )}
       </div>
