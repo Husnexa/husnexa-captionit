@@ -177,6 +177,7 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
       end,
       text: asString(caption.text),
       fadeOut: Boolean(caption.fadeOut),
+      ...(asString(caption.translation).trim() ? { translation: asString(caption.translation) } : {}),
       ...(words && words.length > 0 ? { words } : {}),
     };
   });
@@ -226,6 +227,8 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
     grading,
     ...(asString(rawStyle.customFontUrl) ? { customFontUrl: asString(rawStyle.customFontUrl) } : {}),
     ...(asString(rawStyle.customFontName) ? { customFontName: asString(rawStyle.customFontName) } : {}),
+    ...(typeof rawStyle.showTranslation === 'boolean' ? { showTranslation: rawStyle.showTranslation } : {}),
+    ...(asString(rawStyle.translationLanguage) ? { translationLanguage: asString(rawStyle.translationLanguage).slice(0, 40) } : {}),
   };
 
   const emojiSegments: EmojiSegment[] = (Array.isArray(raw.emojiSegments) ? raw.emojiSegments : [])

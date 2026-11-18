@@ -69,6 +69,14 @@ function useFontReady(family: string): number {
 }
 
 /** Shortens the caption nearest the playhead into sample text for the previews. */
+function pickSampleTranslation(captions: Caption[], time: number): string {
+  if (captions.length === 0) return '';
+  const near =
+    captions.find((c) => time >= c.start && time <= c.end) ??
+    [...captions].sort((a, b) => Math.abs(a.start - time) - Math.abs(b.start - time))[0];
+  return (near.translation ?? '').trim().split(/\s+/).slice(0, 6).join(' ');
+}
+
 function pickSampleText(captions: Caption[], time: number): string {
   if (captions.length === 0) return FALLBACK_TEXT;
   const near =
@@ -84,13 +92,14 @@ const StylePreviewCanvas: React.FC<{
   frame: HTMLCanvasElement | null;
   fontFamily: string;
   fontTick: number;
-}> = ({ style, text, frame, fontFamily, fontTick }) => {
+  translation?: string;
+}> = ({ style, text, frame, fontFamily, fontTick, translation }) => {
   const ref = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d');
     if (!ctx) return;
-    drawStylePreview(ctx, { frame, style, text, fontFamily });
-  }, [style, text, frame, fontFamily, fontTick]);
+    drawStylePreview(ctx, { frame, style, text, fontFamily, translation });
+  }, [style, text, frame, fontFamily, fontTick, translation]);
   return (
     <canvas
       ref={ref}
@@ -120,6 +129,12 @@ export const StyleGallery: React.FC<{
     () => pickSampleText(project.captions, currentTime),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [project.video.videoUrl, project.captions.length]
+  );
+
+  const translation = useMemo(
+    () => pickSampleTranslation(project.captions, currentTime),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project.video.videoUrl, project.captions.length, project.style.showTranslation]
   );
 
   const packs = STYLE_PACKS.filter((pack) => category === 'All' || pack.category === category);
@@ -165,6 +180,7 @@ export const StyleGallery: React.FC<{
                 frame={frame}
                 fontFamily={fontFamily}
                 fontTick={fontTick}
+                translation={translation}
               />
               <div className="mt-1.5 flex items-center justify-between gap-2">
                 <span className="truncate text-xs font-semibold text-ink">{pack.name}</span>
@@ -187,7 +203,7 @@ export const StyleGallery: React.FC<{
                   onClick={() => onApplyCustom(name)}
                   className="w-full rounded-lg border border-amber-500/30 bg-amber-500/[0.06] p-2 text-left transition-colors hover:bg-amber-500/10"
                 >
-                  <StylePreviewCanvas style={customPresets[name]} text={text} frame={frame} fontFamily={fontFamily} fontTick={fontTick} />
+                  <StylePreviewCanvas style={customPresets[name]} text={text} frame={frame} fontFamily={fontFamily} fontTick={fontTick} translation={translation} />
                   <div className="mt-1.5 truncate pr-6 text-xs font-semibold text-amber-200">{name}</div>
                 </button>
                 <button

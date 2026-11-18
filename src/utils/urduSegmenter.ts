@@ -299,6 +299,8 @@ export function mergeCaptionWithNext(captions: Caption[], index: number, videoDu
     fadeOut: nextCap.fadeOut,
     words: current.words && nextCap.words ? [...current.words, ...nextCap.words] : undefined,
   };
+  const joinedTranslation = [current.translation, nextCap.translation].map((t) => t?.trim()).filter(Boolean).join(' ');
+  if (joinedTranslation) merged.translation = joinedTranslation;
   const nextList = [...captions];
   nextList.splice(index, 2, merged);
   return clampNonOverlappingCaptions(nextList, videoDuration).map((c, idx) => ({ ...c, id: `c${idx + 1}` }));
@@ -443,7 +445,7 @@ export function getEmojiBlinkOpacity(timeSec: number, blinkEnabled = true): numb
 /**
  * Generates SRT subtitle file content from captions.json
  */
-export function generateSrtContent(captions: Caption[]): string {
+export function generateSrtContent(captions: Caption[], opts: { bilingual?: boolean } = {}): string {
   const formatSrtTime = (sec: number): string => {
     const hrs = Math.floor(sec / 3600);
     const mins = Math.floor((sec % 3600) / 60);
@@ -454,7 +456,8 @@ export function generateSrtContent(captions: Caption[]): string {
 
   return captions
     .map((cap, i) => {
-      return `${i + 1}\n${formatSrtTime(cap.start)} --> ${formatSrtTime(cap.end)}\n\u202B${normalizeUrduText(cap.text)}\u202C\n`;
+      const translation = opts.bilingual ? cap.translation?.replace(/\s*\r?\n\s*/g, ' ').trim() : '';
+      return `${i + 1}\n${formatSrtTime(cap.start)} --> ${formatSrtTime(cap.end)}\n\u202B${normalizeUrduText(cap.text)}\u202C\n${translation ? `${translation}\n` : ''}`;
     })
     .join('\n');
 }

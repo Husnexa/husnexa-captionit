@@ -36,6 +36,8 @@ import {
 import { useMediaEngine, Visual, TransitionFrame } from './useMediaEngine';
 import { drawTransition } from '../utils/transitionDraw';
 import { captionPoseAt, wordPopScale } from '../utils/captionAnimation';
+import { translationToShow, wrapTranslation } from '../utils/translation';
+import { batchFileName, batchPatch, framingSnapshot } from '../utils/exportPresets';
 import { clipAt, clipEnd, mediaTimeAt, transitionAt as findTransition } from '../utils/clipTimeline';
 import { EncodedVideoSink, EXPORT_FPS, pickVideoEncoder, renderSoundMix } from '../utils/exportRender';
 import type { VideoClip } from '../types/studio';
@@ -479,7 +481,8 @@ interface VideoStageCompositorProps {
   sampleType?: 'reference-punjabi' | 'clean-ghazal' | 'noisy-street';
   onExportBrowserVideo?: (blobUrl: string, mode: 'composite' | 'overlay') => void;
   /** Start an export from outside (e.g. the Export step). A new nonce starts a new export. */
-  exportRequest?: { nonce: number; mode: 'composite' | 'overlay'; format: 'mp4' | 'webm' };
+  /** `batch` = aspect ratios to save one after the other (MP4, frame by frame); the project's own shape is put back after. */
+  exportRequest?: { nonce: number; mode: 'composite' | 'overlay'; format: 'mp4' | 'webm'; batch?: string[] };
   onExportStateChange?: (state: { recording: boolean; converting: boolean; error?: string; progress?: number; phase?: string }) => void;
 }
 
@@ -548,6 +551,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const recorderRef = useRef<MediaRecorder | null>(null);
   /** Set by Cancel while a frame-by-frame save runs. */
   const exportCancelRef = useRef<boolean>(false);
+  /** How the last frame-by-frame save ended (a batch export stops on anything but 'ok'). */
+  const exportOutcomeRef = useRef<'ok' | 'error' | 'cancelled'>('error');
+  /** "Video 2 of 3 (1:1): " while a batch export runs. */
+  const batchPhasePrefixRef = useRef<string>('');
+  const renderWaitersRef = useRef<(() => void)[]>([]);
+  const frameExportRef = useRef<(fileName?: string) => Promise<boolean>>(async () => false);
   /** Progress of a frame-by-frame save (null when none is running). */
   const [frameExport, setFrameExport] = useState<{ progress: number; phase: string } | null>(null);
   const recordStopTimerRef = useRef<number | null>(null);
@@ -591,6 +600,15 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   }, []);
 
   const { video } = project;
+  // Latest values for the batch export, which changes the shape and then waits for the new render
+  const videoNowRef = useRef(video);
+  videoNowRef.current = video;
+  const updateMetaRef = useRef(onUpdateVideoMeta);
+  updateMetaRef.current = onUpdateVideoMeta;
+  useEffect(() => {
+    const waiters = renderWaitersRef.current.splice(0);
+    waiters.forEach((resolve) => resolve());
+  });
   const fitMode: VideoFitMode = video.fitMode || 'contain';
   const zoom = video.zoom ?? 1;
   const panX = video.panX ?? 0;
@@ -921,8 +939,29 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         const totalHeight = lines.length === 1 ? captionFontSize : lineHeight + captionFontSize * 0.4;
         const maxLineWidth = Math.max(...lines.map((l) => l.width));
         const overallFit = Math.min(1, maxTextWidth / Math.max(1, maxLineWidth));
-        const hitW = maxLineWidth * overallFit + 30 * scale * 2;
-        const hitH = totalHeight * 1.5;
+        // Bilingual captions: the translation is a smaller second line under the main caption. Keep it in
+        // step with drawStylePreview (stylePreview.ts).
+        const transText = translationToShow(activeCaption, style.showTranslation);
+        const transSize = Math.round(captionFontSize * 0.5);
+        const transLineH = transSize * 1.3;
+        const transFont = `600 ${transSize}px "Plus Jakarta Sans", "Segoe UI", "Noto Sans", sans-serif`;
+        let transLines: string[] = [];
+        let transWidth = 0;
+        if (transText) {
+          ctx.save();
+          ctx.direction = 'ltr';
+          ctx.font = transFont;
+          transLines = wrapTranslation(transText, (str) => ctx.measureText(str).width, maxTextWidth);
+          transWidth = Math.min(maxTextWidth, Math.max(0, ...transLines.map((l) => ctx.measureText(l).width)));
+          ctx.restore();
+        }
+        // Where the main lines end (below their centre), and where the translation ends
+        const mainBottom = lines.length === 1 ? captionFontSize * 0.6 : lineHeight * 0.55 + captionFontSize * 0.45;
+        const transBottom = transLines.length ? mainBottom + transLines.length * transLineH + transSize * 0.3 : 0;
+
+        const hitW = Math.max(maxLineWidth * overallFit, transWidth) + 30 * scale * 2;
+        const hitH0 = totalHeight * 1.5;
+        const hitH = hitH0 + Math.max(0, transBottom - hitH0 / 2) * 2;
         anchorX = clampCenter(wantX, hitW, W, edgeMargin);
         anchorY = clampCenter(wantY, hitH, H, edgeMargin);
         captionBoxRef.current = { x: anchorX - hitW / 2, y: anchorY - hitH / 2, w: hitW, h: hitH };
@@ -942,24 +981,25 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         // "Box" look: a rounded dark plate behind the text
         if (ov.captionLook === 'box') {
           const padX = 30 * scale;
-          const boxW = maxLineWidth * overallFit + padX * 2;
+          const boxW = Math.max(maxLineWidth * overallFit, transWidth) + padX * 2;
           const boxH = totalHeight * 1.5;
+          const boxBottom = Math.max(boxH / 2, transBottom + 6 * scale);
           ctx.save();
           ctx.fillStyle = 'rgba(0, 0, 0, 0.64)';
           ctx.beginPath();
-          ctx.roundRect(anchorX - boxW / 2, anchorY - boxH / 2, boxW, boxH, 18 * scale);
+          ctx.roundRect(anchorX - boxW / 2, anchorY - boxH / 2, boxW, boxH / 2 + boxBottom, 18 * scale);
           ctx.fill();
           ctx.restore();
         }
 
         const baseColor = ov.captionColor;
-        const paint = (str: string, x: number, y: number, align: CanvasTextAlign, color: string) => {
+        const paint = (str: string, x: number, y: number, align: CanvasTextAlign, color: string, size = captionFontSize) => {
           ctx.textAlign = align;
           if (ov.captionLook === 'outline') {
             ctx.save();
             ctx.shadowColor = 'transparent';
             ctx.lineJoin = 'round';
-            ctx.lineWidth = captionFontSize * 0.16;
+            ctx.lineWidth = size * 0.16;
             ctx.strokeStyle = 'rgba(0, 0, 0, 0.95)';
             ctx.strokeText(str, x, y);
             ctx.restore();
@@ -1015,6 +1055,19 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           }
           ctx.restore();
         });
+
+        if (transLines.length > 0) {
+          // Moves and fades with the caption (same pose), but is never highlighted word by word
+          ctx.save();
+          ctx.direction = 'ltr';
+          ctx.font = transFont;
+          ctx.translate(anchorX + pose.dx * captionFontSize, anchorY + pose.dy * captionFontSize);
+          ctx.scale(pose.scale, pose.scale);
+          transLines.forEach((tl, i) => {
+            paint(tl, 0, mainBottom + transSize * 0.7 + i * transLineH, 'center', 'rgba(255, 255, 255, 0.95)', transSize);
+          });
+          ctx.restore();
+        }
 
         ctx.restore();
       } else if (activeEmojiSeg) {
@@ -1595,7 +1648,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
    * Returns false when this way is not possible here (old browser, no ffmpeg, sample backdrop...),
    * so the caller can fall back to recording in real time.
    */
-  const handleFrameExport = async (): Promise<boolean> => {
+  const handleFrameExport = async (fileName = 'urdu_captioned_video.mp4'): Promise<boolean> => {
+    exportOutcomeRef.current = 'error';
     const W = dims.width;
     const H = dims.height;
     const clips: VideoClip[] = engine.videoClips;
@@ -1612,8 +1666,9 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     setRecordingMode('composite');
     setIsRecordingBrowser(true);
     const report = (progress: number, phase: string) => {
-      setFrameExport({ progress, phase });
-      onExportStateChange?.({ recording: true, converting: false, progress, phase });
+      const shownPhase = `${batchPhasePrefixRef.current}${phase}`;
+      setFrameExport({ progress, phase: shownPhase });
+      onExportStateChange?.({ recording: true, converting: false, progress, phase: shownPhase });
     };
     report(0, 'Getting the video ready…');
 
@@ -1766,11 +1821,13 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       onExportBrowserVideo?.(mp4Url, 'composite');
       const a = document.createElement('a');
       a.href = mp4Url;
-      a.download = 'urdu_captioned_video.mp4';
+      a.download = fileName;
       a.click();
+      exportOutcomeRef.current = 'ok';
       return true;
     } catch (err) {
       if (err instanceof ExportCancelled) {
+        exportOutcomeRef.current = 'cancelled';
         onExportStateChange?.({ recording: false, converting: false });
         return true;
       }
@@ -1793,6 +1850,55 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     }
   };
 
+  frameExportRef.current = handleFrameExport;
+
+  /**
+   * Saves several aspect ratios one after the other with the frame-by-frame saver: each ratio is applied to
+   * the project, the stage re-renders, one MP4 is saved, and the project's own shape is restored at the end.
+   */
+  const runBatchExport = async (ratios: string[]) => {
+    const targets = ratios.filter((r): r is '9:16' | '1:1' | '4:5' | '16:9' => r in ASPECT_DIMENSIONS && r !== 'original');
+    if (targets.length === 0) return;
+    const original = framingSnapshot(videoNowRef.current);
+    const waitFor = async (ready: () => boolean) => {
+      const until = Date.now() + 3000;
+      while (!ready() && Date.now() < until) {
+        await new Promise<void>((resolve) => {
+          renderWaitersRef.current.push(resolve);
+          setTimeout(resolve, 250);
+        });
+      }
+      // Let the canvas settle at its new size
+      await new Promise((r) => setTimeout(r, 60));
+    };
+    let saved = 0;
+    let failed = '';
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const ratio = targets[i];
+        const patch = batchPatch(ratio);
+        updateMetaRef.current?.(patch);
+        await waitFor(() => videoNowRef.current.aspect === ratio && videoNowRef.current.width === patch.width && videoNowRef.current.height === patch.height);
+        batchPhasePrefixRef.current = `Video ${i + 1} of ${targets.length} (${ratio}): `;
+        const done = await frameExportRef.current(batchFileName(ratio));
+        const outcome = exportOutcomeRef.current;
+        if (outcome === 'ok') {
+          saved++;
+          continue;
+        }
+        if (outcome === 'error' && !done) failed = 'The one-by-one saver is not available here, so several sizes cannot be saved at once.';
+        break;
+      }
+    } finally {
+      batchPhasePrefixRef.current = '';
+      updateMetaRef.current?.(original);
+      if (failed) onExportStateChange?.({ recording: false, converting: false, error: failed });
+      else if (saved > 0 && saved < targets.length) {
+        onExportStateChange?.({ recording: false, converting: false, error: `Saved ${saved} of ${targets.length} videos.` });
+      }
+    }
+  };
+
   // Start an export asked for from the Export step. The MP4 is saved frame by frame; the overlay
   // (transparent WebM) and plain WebM keep the real-time recorder.
   const lastExportNonceRef = useRef<number>(exportRequest?.nonce ?? 0);
@@ -1801,7 +1907,9 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     lastExportNonceRef.current = exportRequest.nonce;
     exportFormatRef.current = exportRequest.format;
     const { mode: wanted, format } = exportRequest;
-    if (wanted === 'composite' && format === 'mp4') {
+    if (wanted === 'composite' && format === 'mp4' && exportRequest.batch && exportRequest.batch.length > 0) {
+      void runBatchExport(exportRequest.batch);
+    } else if (wanted === 'composite' && format === 'mp4') {
       void handleFrameExport().then((done) => {
         if (!done) handleBrowserExport('composite');
       });

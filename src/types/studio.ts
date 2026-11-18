@@ -18,6 +18,8 @@ export interface Caption {
   text: string;
   fadeOut: boolean;
   words?: Word[];
+  /** The line translated into another language (bilingual captions); drawn smaller under the main line. */
+  translation?: string;
 }
 
 export interface EmojiSegment {
@@ -121,6 +123,10 @@ export interface StyleConfig {
   positionX?: number;
   /** True once the person placed the captions by hand; picking a style then keeps their spot. */
   positionLocked?: boolean;
+  /** Draw each caption's translation under it. Left out = shown whenever a caption has one. */
+  showTranslation?: boolean;
+  /** Language the translations were made in (for the editor label). */
+  translationLanguage?: string;
   fontScale?: number; // 0.7 to 1.6, default 1.0
   fontFamily: string;
   customFontUrl?: string;

@@ -81,6 +81,8 @@ npm run eval
     │   ├── transitionDraw.ts        # Draws one moment of a clip transition (crossfade, dips, slides, wipe, zoom, blur)
     │   ├── timelineMath.ts          # Pure timeline maths: group drag/trim with snapping, nudge, duplicate, box select, zoom slider (tested)
     │   ├── frameGeometry.ts         # Pure framing maths: crop, where the picture lands, blur areas, caption placement (tested)
+    │   ├── translation.ts           # Bilingual captions: language list, parse the model's JSON reply, mergeTranslations / setTranslation by caption id, wrapTranslation (tested)
+    │   ├── exportPresets.ts         # One-click export presets (TikTok, Reels, Shorts, YouTube 16:9), batch ratios, framingSnapshot / batchPatch / batchFileName (tested)
     │   ├── tightenClip.ts           # "Tighten clip": findCuts (silent gaps + filler words from word timings) and applyCuts (ripple-cuts footage, optional voice-over, captions, words, emoji; music untouched; tested). UI: TightenClipPanel.tsx from the caption tool row
     │   ├── chunkPlan.ts             # Silence-based parts for Gemini (planChunks) and merging their phrases
     │   ├── myWords.ts               # "My words" list: sanitize, cache tag, load/save from the browser
@@ -116,7 +118,8 @@ npm run eval
     - `blurAll`: 0 (off) to 1. `blurRegions`: `{ id, x, y, w, h, shape ('rect' | 'ellipse'), mode ('blur' | 'pixelate'), strength, start?, end? }`, placed in picture fractions so they stay on the same spot when crop/zoom/pan change.
   - `style`: `{ preset ('Yellow Pop' | 'White Clean' | 'Cyan Glow' | 'Red Alert'), fontFamily, customFontUrl, customFontName, fontSize, fontScale (0.7–1.6), position (caption height 0.05–0.95), positionX (across, default 0.5), positionLocked, showEmojis, emojis[], vhs: { scanlines, rgbShift, noise, vignette, warmTint } }`
   - `words`: `Word[]` (`{ text, start, end, confidence }`)
-  - `captions`: `Caption[]` (`{ id, index, text, start, end, words[], activeWordHighlight }`)
+  - `captions`: `Caption[]` (`{ id, index, text, start, end, words[], activeWordHighlight, translation? }`). `translation` is the line in another language (bilingual captions); old projects simply lack it.
+  - `style.showTranslation?` (default shown whenever a caption has a translation) and `style.translationLanguage?` (label only) belong to the same feature.
   - `emojiSegments`: `EmojiSegment[]` (`{ id, emoji, start, end, frequencyHz: 5 }`)
   - `layers?`: `{ captions?, emojis?: { hidden, locked }, audio? (footage sound): { muted, volume }, video?: { locked }, voice?: { muted, volume, locked }, music?: { muted, volume, locked, duck, duckLevel } }`. Hidden layers are not drawn in the preview or Save Video.
   - `media?`: `MediaItem[]` (`{ id, kind: 'video'|'image'|'audio', file, url, name, duration, width?, height?, hasAudio?, source, credit?, pageUrl? }`); the uploaded clip is `id: 'main'`.
@@ -175,6 +178,15 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 - **Captions from the edit**: when the project is not just its uploaded file, the transcribe route builds `speech-mix.wav` with ffmpeg from the footage's sound and the voice-over at their places (`speechMixPlan`, music left out) and runs the usual pipeline on it. The app saves any waiting edit before it asks for captions.
 - Deleting a project deletes every file it uses unless another project uses it (`jobMediaFiles`). Per-file waveforms are cached in `data/waveforms`.
 
+### A10. Bilingual captions
+- **Translate** (caption tool row: language menu + Translate, then a Shown/Hidden switch): `CaptionEditorPanel` posts the current lines to `/api/jobs/:id/translate` and merges the reply into the *newest* project by caption id (`mergeTranslations`), setting `style.showTranslation` and `style.translationLanguage`. Once any line has a translation, every expanded line shows an editable translation field. Splitting a line drops the translation of both halves; merging joins them (`mergeCaptionWithNext`).
+- **Drawing**: `renderFrame` draws the translation as a smaller (50%) left-to-right second line under the main caption (up to two lines via `wrapTranslation`, within the same 88% width clamp), using the caption's animation pose, alpha, look (outline/neon/box; the box grows to hold it) and the frame clamp; it is never karaoke-highlighted. `drawStylePreview` mirrors it (A5: change both together); the style gallery previews the sample caption's translation.
+- **Files**: `.ucs.json` import keeps `translation` (`normaliseImportedProject`). `generateSrtContent(captions, { bilingual: true })` adds the translation line under each Urdu line; the export step's "Two-language file (.srt)" button builds it in the browser. The server's own `captions.srt` stays Urdu only.
+
+### A11. Export presets and batch export
+- **Presets** (`exportPresets.ts`, export step "Made for"): TikTok / Instagram Reels / YouTube Shorts (9:16, Fill + blur bars) and YouTube 16:9 (Fit); `presetPatch` sets shape, size, fit and blur bars and resets zoom/pan.
+- **Batch** ("Save several sizes at once", ticks from 9:16 / 1:1 / 4:5 / 16:9): `exportRequest.batch` makes `VideoStageCompositor.runBatchExport` apply each ratio (`batchPatch`), wait for the stage to re-render with the new size, run `handleFrameExport(fileName)` (via `frameExportRef`, so it uses the fresh closure) and download `urdu_captioned_video_<ratio>.mp4`; afterwards `framingSnapshot` puts the original shape and framing back. It stops at the first failure or Cancel (`exportOutcomeRef`) and needs the frame-by-frame saver (no real-time fallback). Progress text is prefixed "Video 2 of 3 (1:1): ".
+
 ### B. Manual Video Aspect Ratio & Framing (`VideoStageCompositor.tsx` & `StyleAndEmojiPanel.tsx`)
 - Uploaded videos default to **`original`** (preserving their exact native width & height without forced 9:16 cropping).
 - Users can switch at any time between `Original`, `9:16`, `1:1`, `4:5`, and `16:9`.
@@ -219,6 +231,7 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 | `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) / `hideSamples` (default `true`: the built-in sample clips are left out of the clip menu; "Try a sample video" on the start screen turns them on) / `customWords` (My words) |
 | `POST` | `/api/fonts/upload` | Upload custom `.ttf` / `.otf` / `.woff2` Urdu font |
 | `POST` | `/api/transliterate` | Convert Roman Urdu/Punjabi text into Urdu Nastaliq script |
+| `POST` | `/api/jobs/:id/translate` | Translate caption lines (`{ language?, lines?: {id,text}[] }`, language from `TRANSLATION_LANGUAGES`, default English; `lines` falls back to the saved captions). Text-only Gemini call via `generateWithFallback` (same quota tracking and daily-limit handling), 40 lines per request. Returns `{ language, translations: {id, translation}[], missing }`; the app merges by id and saves with the project |
 | `GET` | `/api/jobs/:id/events` | SSE stream for live job progress updates |
 | `GET` | `/api/jobs/:id/download/:file` | Download `captions.json`, `transcript.json` or `captions.srt` |
 
