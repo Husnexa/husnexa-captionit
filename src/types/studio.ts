@@ -175,6 +175,8 @@ export interface CaptionsProject {
   clips?: VideoClip[];
   /** Voice-over and music pieces. Left out = none (or the uploaded file, when it is sound only). */
   audioClips?: AudioClip[];
+  /** Save Video: reduce background noise and even out the loudness of the sound (default off). */
+  cleanVoice?: boolean;
 }
 
 /** Per-layer switches set from the timeline. Hidden layers are left out of the preview and Save Video. */

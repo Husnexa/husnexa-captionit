@@ -1392,6 +1392,8 @@ export default function App() {
                 setExportState({ recording: false, converting: false });
                 setExportRequest((r) => ({ nonce: r.nonce + 1, mode, format }));
               }}
+              cleanVoice={!!activeJob.project.cleanVoice}
+              onCleanVoiceChange={(on) => handleUpdateProject({ ...activeJob.project, cleanVoice: on })}
               onBack={() => setFlowStage('edit')}
             />
           )}

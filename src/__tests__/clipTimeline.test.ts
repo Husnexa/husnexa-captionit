@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {
   addMediaToTimeline,
   cutsOf,
+  crossfadeGainAt,
+  footageClipAt,
+  footageGainAt,
+  footageReach,
   previousAtCut,
   setClipTransition,
   transitionAt,
@@ -216,5 +220,50 @@ describe('transitions', () => {
     const halves = splitClip(b, 5, 'b2')!;
     assert.equal(halves[0].transition?.type, 'crossfade');
     assert.equal(halves[1].transition, undefined);
+  });
+});
+
+describe('sound across transitions', () => {
+  const a = { id: 'a', mediaId: 'm', start: 0, inPoint: 0, outPoint: 4 };
+  const b = { id: 'b', mediaId: 'n', start: 4, inPoint: 1, outPoint: 3, transition: { type: 'crossfade' as const, duration: 1 } };
+  const near = (x: number, y: number) => assert.ok(Math.abs(x - y) < 1e-9, `${x} vs ${y}`);
+
+  it('reaches half the transition past the cut into another file', () => {
+    assert.deepEqual(footageReach([a, b], a), { lead: 0, tail: 0.5 });
+    assert.deepEqual(footageReach([a, b], b), { lead: 0.5, tail: 0 });
+    assert.equal(footageReach([a, { ...b, inPoint: 0.2, outPoint: 2.2 }], { ...b, inPoint: 0.2, outPoint: 2.2 }).lead, 0.2);
+  });
+
+  it('finds the clip heard around the cut', () => {
+    assert.equal(footageClipAt([a, b], 'm', 4.3)?.id, 'a');
+    assert.equal(footageClipAt([a, b], 'n', 3.7)?.id, 'b');
+    assert.equal(footageClipAt([a, b], 'n', 3.4), null);
+    assert.equal(footageClipAt([a, b], 'm', 4.6), null);
+  });
+
+  it('blends with equal power, centred on the cut', () => {
+    near(crossfadeGainAt([a, b], a, 3.5), 1);
+    near(crossfadeGainAt([a, b], b, 3.5), 0);
+    near(crossfadeGainAt([a, b], a, 4), Math.SQRT1_2);
+    near(crossfadeGainAt([a, b], b, 4), Math.SQRT1_2);
+    near(crossfadeGainAt([a, b], a, 4.5), 0);
+    near(crossfadeGainAt([a, b], b, 4.5), 1);
+    near(crossfadeGainAt([a, b], b, 6), 1);
+    near(crossfadeGainAt([a, { ...b, transition: undefined }], a, 3.9), 1);
+  });
+
+  it('leaves a split clip alone and fades inside the clip for the same file', () => {
+    const left = { id: 'l', mediaId: 'm', start: 0, inPoint: 0, outPoint: 4 };
+    const right = { id: 'r', mediaId: 'm', start: 4, inPoint: 4, outPoint: 6, transition: { type: 'crossfade' as const, duration: 1 } };
+    near(crossfadeGainAt([left, right], left, 3.9), 1);
+    const jump = { ...right, inPoint: 10, outPoint: 12 };
+    near(crossfadeGainAt([left, jump], jump, 4), 0);
+    near(crossfadeGainAt([left, jump], jump, 4.5), 1);
+    near(crossfadeGainAt([left, jump], left, 3.5), 1);
+    assert.deepEqual(footageReach([left, jump], jump), { lead: 0, tail: 0 });
+  });
+
+  it('applies the clip volume and layer too', () => {
+    near(footageGainAt([a, { ...b, volume: 0.5 }], { ...b, volume: 0.5 }, 4.5, { audio: { volume: 0.5 } }), 0.25);
   });
 });

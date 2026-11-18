@@ -11,7 +11,8 @@ import {
   resolveAudioClips,
   resolveMedia,
   resolveVideoClips,
-  videoClipGainAt,
+  footageGainAt,
+  footageReach,
 } from './clipTimeline';
 
 export const EXPORT_FPS = 30;
@@ -97,12 +98,19 @@ export async function renderSoundMix(project: CaptionsProject, duration: number)
   const captions = [...project.captions].sort((a, b) => a.start - b.start);
   const layers = project.layers;
   const footageMuted = layers?.audio?.muted;
+  const videoClips = resolveVideoClips(project);
   const jobs = [
-    ...resolveVideoClips(project)
+    ...videoClips
       .filter(() => !footageMuted)
-      .map((c) => ({ clip: c, gainAt: (_t: number) => videoClipGainAt(c, layers) })),
+      .map((c) => {
+        // Sound reaches half a transition over each cut into another file, as in the preview
+        const { lead, tail } = footageReach(videoClips, c);
+        return { clip: c, lead, tail, gainAt: (t: number) => footageGainAt(videoClips, c, t, layers) };
+      }),
     ...resolveAudioClips(project).map((c) => ({
       clip: c,
+      lead: 0,
+      tail: 0,
       gainAt: (t: number) => audioClipGainAt(c, t, layers, isSpeakingAt(captions, t)),
     })),
   ].filter(({ clip }) => {
@@ -135,11 +143,11 @@ export async function renderSoundMix(project: CaptionsProject, duration: number)
   }
 
   let scheduled = 0;
-  for (const { clip, gainAt } of jobs) {
+  for (const { clip, lead, tail, gainAt } of jobs) {
     const buffer = buffers.get(media.get(clip.mediaId)!.url);
     if (!buffer) continue;
-    const start = Math.max(0, clip.start);
-    const end = Math.min(duration, clipEnd(clip));
+    const start = Math.max(0, clip.start - lead);
+    const end = Math.min(duration, clipEnd(clip) + tail);
     const length = end - start;
     if (length <= 0.01) continue;
     const src = ctx.createBufferSource();
