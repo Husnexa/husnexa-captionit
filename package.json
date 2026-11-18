@@ -13,7 +13,7 @@
     "start": "tsx server.ts",
     "predesktop": "npm run build && npm run build:server",
     "desktop": "electron electron-main.cjs",
-    "desktop:exe": "node scripts/bump-version.mjs && npm run build && npm run build:server && electron-builder --win --config electron-builder.json && node scripts/clean-old-desktop-builds.mjs",
+    "desktop:exe": "tsx scripts/bump-version.ts && npm run build && npm run build:server && electron-builder --win --config electron-builder.json && node scripts/clean-old-desktop-builds.mjs",
     "preview": "vite preview",
     "clean": "node -e \"['dist','dist-server','server.js'].forEach(d=>{try{fs.rmSync(d,{recursive:true,force:true})}catch{}})\"",
     "lint": "tsc --noEmit",

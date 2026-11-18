@@ -25,8 +25,10 @@ npm run build:server
 # Build frontend/backend bundles and run the native Electron desktop window
 npm run desktop
 
-# Package a Windows installer into dist-desktop/. If an installer for the current version is
-# already there, scripts/bump-version.mjs first raises the patch number (1.2.0 -> 1.2.1).
+# Package a Windows installer into dist-desktop/. scripts/bump-version.ts first raises the patch number
+# (1.2.0 -> 1.2.1) when an installer for the current version is already there, or when the app installed
+# on this PC already has this version or a newer one (built from another folder/branch), so every
+# install is an upgrade (logic in src/utils/versioning.ts, tested).
 # For a bigger step set it yourself first: npm version 1.3.0 --no-git-tag-version
 npm run desktop:exe
 
