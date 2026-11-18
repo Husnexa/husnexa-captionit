@@ -34,6 +34,7 @@ import { MediaPanel } from './components/MediaPanel';
 import { resolveAudioClips, resolveMedia, resolveVideoClips, withTimelineLength } from './utils/clipTimeline';
 import { SystemSetupModal } from './components/SystemSetupModal';
 import { ProjectsModal } from './components/ProjectsModal';
+import { HomeScreen } from './components/HomeScreen';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { OfflineIndicator, ProjectFileModal } from './components/ProjectFileModal';
 import {
@@ -141,10 +142,10 @@ export default function App() {
   const [welcomePreview, setWelcomePreview] = useState<boolean>(() =>
     new URLSearchParams(window.location.search).has('welcome')
   );
-  const [forceWelcome, setForceWelcome] = useState<boolean>(false);
+  // The app starts on the Upload screen (new video + recent projects); opening or uploading a project closes it
+  const [forceWelcome, setForceWelcome] = useState<boolean>(true);
   // The built-in sample clips are hidden unless turned on in More (remembered in the app's settings)
   const [hideSamples, setHideSamples] = useState<boolean>(true);
-  const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [flowStage, setFlowStage] = useState<'edit' | 'export'>('edit');
   const [tourOpen, setTourOpen] = useState<boolean>(false);
   const [exportRequest, setExportRequest] = useState<{
@@ -192,7 +193,7 @@ export default function App() {
   const timelineMedia = React.useMemo(() => (activeProject ? resolveMedia(activeProject) : []), [activeProject]);
   const timelineVideoClips = React.useMemo(() => (activeProject ? resolveVideoClips(activeProject) : []), [activeProject]);
   const timelineAudioClips = React.useMemo(() => (activeProject ? resolveAudioClips(activeProject) : []), [activeProject]);
-  // Shown on first open (no uploaded clips yet); add ?welcome to the URL to preview it any time
+  // Shown on start, from step 1 in the step bar, and whenever there are no uploaded clips yet
   const showWelcome =
     jobsLoaded &&
     (forceWelcome ||
@@ -983,67 +984,34 @@ export default function App() {
       )}
 
       {showWelcome && (
-        <main className="flex-1 min-h-0 flex items-center justify-center p-4 sm:p-8 overflow-auto">
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragOver(true);
-            }}
-            onDragLeave={() => setIsDragOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDragOver(false);
-              processFiles(
-                Array.from(e.dataTransfer.files).filter(
-                  (f) => f.type.startsWith('video/') || f.type.startsWith('audio/')
-                )
-              );
-            }}
-            className={`w-full max-w-2xl text-center rounded-2xl border-2 border-dashed px-6 py-12 sm:py-16 transition-colors ${
-              isDragOver
-                ? 'border-amber-400 bg-amber-500/10'
-                : 'border-slate-700 bg-[#111827]'
-            }`}
-          >
-            <div className="mx-auto w-14 h-14 rounded-full bg-amber-500/15 flex items-center justify-center mb-5">
-              <Upload className="w-7 h-7 text-amber-400" />
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-white font-display">
-              Add Urdu captions to your video
-            </h1>
-            <p className="mt-2 text-sm text-slate-400">
-              Drop a video here, or choose a file. We listen to it and write the Urdu / Punjabi
-              captions for you.
-            </p>
-
-            <label className="mt-7 inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-xl cursor-pointer transition-colors">
-              <Upload className="w-4 h-4" />
-              Choose video
-              <input
-                type="file"
-                accept="video/mp4,video/webm,video/quicktime,audio/*"
-                multiple
-                onChange={handleFileUpload}
-                className="hidden"
-              />
-            </label>
-
-            <p className="mt-6 text-xs text-slate-500">MP4, MOV, WebM or audio · Up to 3 minutes</p>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (!forceWelcome && hideSamples) changeHideSamples(false);
-                setWelcomeDismissed(true);
-                setWelcomePreview(false);
-                setForceWelcome(false);
-              }}
-              className="mt-5 rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800"
-            >
-              {forceWelcome ? 'Back to my video' : 'Try a sample video'}
-            </button>
-          </div>
-        </main>
+        <HomeScreen
+          jobs={jobs}
+          lastOpenId={activeJob.id}
+          isUploading={isUploading}
+          onFilesChosen={handleFileUpload}
+          onFilesDropped={(files) => void processFiles(files)}
+          onOpen={(jobId) => {
+            setActiveJobId(jobId);
+            setCurrentTime(0);
+            setIsPlaying(false);
+            setWelcomeDismissed(true);
+            setWelcomePreview(false);
+            setForceWelcome(false);
+            setFlowStage('edit');
+          }}
+          onShowAll={() => setIsProjectsOpen(true)}
+          onTrySample={() => {
+            if (hideSamples) changeHideSamples(false);
+            const sample = jobs.find((j) => j.sampleType);
+            if (sample) setActiveJobId(sample.id);
+            setCurrentTime(0);
+            setIsPlaying(false);
+            setWelcomeDismissed(true);
+            setWelcomePreview(false);
+            setForceWelcome(false);
+            setFlowStage('edit');
+          }}
+        />
       )}
 
       {/* Main 2-Column Workspace: Strictly viewport-bounded on desktop (min-h-0).
