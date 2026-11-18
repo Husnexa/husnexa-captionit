@@ -2751,6 +2751,194 @@ app.delete('/api/jobs/:id', (req, res) => {
   res.json({ deleted: jobId });
 });
 
+/* ------------------------------------------------------------------------------------------------
+ * Save Video, frame by frame (faster than real time and never drops frames).
+ * 1. POST /api/render/start: ffmpeg pulls 30 fps JPEG frames out of every footage clip once.
+ * 2. The page fetches them (GET .../frame/:clip/:n), draws each frame with the same code as the
+ *    preview and encodes it with the browser's own encoder (WebCodecs).
+ * 3. It uploads the encoded picture and the sound mix (rendered offline), and POST .../finish joins
+ *    them into an MP4. Sessions live in data/tmp/render/<id> and are removed when done.
+ * ------------------------------------------------------------------------------------------------ */
+const RENDER_FPS = 30;
+const RENDER_ROOT = path.join(STORAGE_BASE, 'data', 'tmp', 'render');
+const renderSessions = new Map<string, { dir: string; created: number }>();
+try {
+  fs.rmSync(RENDER_ROOT, { recursive: true, force: true });
+} catch {}
+
+function renderSessionDir(id: string): string | null {
+  return /^[a-z0-9-]{6,40}$/.test(id) ? (renderSessions.get(id)?.dir ?? null) : null;
+}
+
+function removeRenderSession(id: string) {
+  const s = renderSessions.get(id);
+  renderSessions.delete(id);
+  if (s) {
+    try {
+      fs.rmSync(s.dir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+// Sessions left behind by a closed window are removed after two hours
+setInterval(() => {
+  for (const [id, s] of renderSessions) if (Date.now() - s.created > 2 * 60 * 60 * 1000) removeRenderSession(id);
+}, 10 * 60 * 1000).unref?.();
+
+app.post('/api/render/start', express.json({ limit: '1mb' }), async (req, res) => {
+  const clips: unknown[] = Array.isArray(req.body?.clips) ? req.body.clips.slice(0, 300) : [];
+  const parsed: { file: string; inPoint: number; outPoint: number }[] = [];
+  for (const c of clips) {
+    const r = (c ?? {}) as Record<string, unknown>;
+    const file = path.basename(String(r.file || ''));
+    const inPoint = Number(r.inPoint);
+    const outPoint = Number(r.outPoint);
+    if (!file || !fs.existsSync(path.join(UPLOAD_ROOT, file)) || !(outPoint > inPoint) || inPoint < 0) {
+      res.status(400).json({ error: `A clip's video file is missing: ${file || 'unknown'}` });
+      return;
+    }
+    parsed.push({ file, inPoint, outPoint });
+  }
+  const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const dir = path.join(RENDER_ROOT, id);
+  fs.mkdirSync(dir, { recursive: true });
+  renderSessions.set(id, { dir, created: Date.now() });
+  try {
+    const frames: number[] = [];
+    for (let i = 0; i < parsed.length; i++) {
+      const c = parsed[i];
+      // Longest side at most 1920 px: plenty for the frame, and quick to load
+      const scale = "scale='if(gt(iw,ih),min(1920,iw),-2)':'if(gt(iw,ih),-2,min(1920,ih))'";
+      await execFileAsync(
+        process.env.FFMPEG_PATH || 'ffmpeg',
+        [
+          '-v', 'error', '-y',
+          '-ss', c.inPoint.toFixed(3),
+          '-i', path.join(UPLOAD_ROOT, c.file),
+          '-t', (c.outPoint - c.inPoint + 1 / RENDER_FPS).toFixed(3),
+          '-an', '-vf', `fps=${RENDER_FPS},${scale}`,
+          '-q:v', '3', '-start_number', '0',
+          path.join(dir, `c${i}_%06d.jpg`),
+        ],
+        { windowsHide: true, maxBuffer: 1024 * 1024 * 16, timeout: 15 * 60 * 1000 }
+      );
+      frames.push(fs.readdirSync(dir).filter((n) => n.startsWith(`c${i}_`)).length);
+    }
+    res.json({ id, fps: RENDER_FPS, frames });
+  } catch (err: any) {
+    removeRenderSession(id);
+    res.status(500).json({ error: `Could not read the video frames (${cleanErrorMessage(err)}). Is ffmpeg installed?` });
+  }
+});
+
+app.get('/api/render/:id/frame/:clip/:n', (req, res) => {
+  const dir = renderSessionDir(req.params.id);
+  const clip = Number(req.params.clip);
+  const n = Number(req.params.n);
+  if (!dir || !Number.isInteger(clip) || !Number.isInteger(n) || clip < 0 || n < 0) {
+    res.status(404).end();
+    return;
+  }
+  const file = path.join(dir, `c${clip}_${String(n).padStart(6, '0')}.jpg`);
+  if (!fs.existsSync(file)) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(file);
+});
+
+// The encoded picture (kind=video) or the sound mix (kind=audio), streamed straight to disk
+app.post('/api/render/:id/upload/:kind', (req, res) => {
+  const dir = renderSessionDir(req.params.id);
+  const kind = req.params.kind;
+  if (!dir || (kind !== 'video' && kind !== 'audio')) {
+    res.status(404).json({ error: 'Unknown render' });
+    return;
+  }
+  const out = fs.createWriteStream(path.join(dir, kind === 'video' ? 'video.bin' : 'audio.wav'));
+  req.pipe(out);
+  out.on('finish', () => res.json({ ok: true }));
+  out.on('error', () => res.status(500).json({ error: 'Could not save the upload' }));
+  req.on('error', () => out.destroy());
+});
+
+app.post('/api/render/:id/finish', express.json(), async (req, res) => {
+  const id = req.params.id;
+  const dir = renderSessionDir(id);
+  const codec = String(req.body?.codec || '');
+  if (!dir || !['h264', 'vp8', 'vp9'].includes(codec) || !fs.existsSync(path.join(dir, 'video.bin'))) {
+    res.status(400).json({ error: 'Nothing to finish' });
+    return;
+  }
+  const hasAudio = fs.existsSync(path.join(dir, 'audio.wav'));
+  const outPath = path.join(dir, 'out.mp4');
+  // Raw H.264 has no timestamps of its own: -framerate gives every frame its time. (No -shortest:
+  // with copied raw H.264 it cuts the sound to nothing, and picture and sound are equally long.)
+  const videoIn =
+    codec === 'h264'
+      ? ['-fflags', '+genpts', '-f', 'h264', '-framerate', String(RENDER_FPS), '-i', path.join(dir, 'video.bin')]
+      : ['-f', 'ivf', '-i', path.join(dir, 'video.bin')];
+  const videoOut =
+    codec === 'h264'
+      ? ['-c:v', 'copy']
+      : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p'];
+  try {
+    await execFileAsync(
+      process.env.FFMPEG_PATH || 'ffmpeg',
+      [
+        '-v', 'error', '-y',
+        ...videoIn,
+        ...(hasAudio ? ['-i', path.join(dir, 'audio.wav')] : []),
+        '-map', '0:v:0',
+        ...(hasAudio ? ['-map', '1:a:0', '-c:a', 'aac', '-b:a', '160k'] : []),
+        ...videoOut,
+        '-movflags', '+faststart',
+        outPath,
+      ],
+      { windowsHide: true, maxBuffer: 1024 * 1024 * 16, timeout: 15 * 60 * 1000 }
+    );
+    res.setHeader('Content-Type', 'video/mp4');
+    res.sendFile(outPath, () => removeRenderSession(id));
+  } catch (err: any) {
+    removeRenderSession(id);
+    res.status(500).json({ error: `Could not make the MP4 (${cleanErrorMessage(err)})` });
+  }
+});
+
+// A file's sound as 48 kHz stereo WAV, so the page can mix it whatever the container or codec
+// (the browser itself cannot read every format, e.g. sound inside an HEVC .mp4). 204 = no sound.
+app.get('/api/media-audio/:file', async (req, res) => {
+  const name = path.basename(String(req.params.file || ''));
+  const mediaPath = path.join(UPLOAD_ROOT, name);
+  if (!name || !fs.existsSync(mediaPath)) {
+    res.status(404).end();
+    return;
+  }
+  try {
+    const { stdout } = (await execFileAsync(
+      process.env.FFMPEG_PATH || 'ffmpeg',
+      ['-v', 'error', '-i', mediaPath, '-map', '0:a:0?', '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 'wav', '-'],
+      { encoding: 'buffer', maxBuffer: 1024 * 1024 * 1024, timeout: 5 * 60 * 1000, windowsHide: true } as any
+    )) as unknown as { stdout: Buffer };
+    // A WAV header alone (no samples) means the file has no sound track
+    if (stdout.length <= 44) {
+      res.status(204).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'audio/wav');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(stdout);
+  } catch (err: any) {
+    res.status(500).json({ error: `Could not read the sound of ${name} (${cleanErrorMessage(err)})` });
+  }
+});
+
+app.delete('/api/render/:id', (req, res) => {
+  removeRenderSession(req.params.id);
+  res.json({ ok: true });
+});
+
 // Convert a browser-recorded .webm into a widely supported .mp4 (H.264 + AAC) using local ffmpeg
 app.post(
   '/api/convert-mp4',

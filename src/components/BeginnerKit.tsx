@@ -340,17 +340,21 @@ export const ExportStep: React.FC<{
   recording: boolean;
   converting: boolean;
   error?: string;
+  /** 0-1 while the MP4 is saved frame by frame (undefined while recording in real time). */
+  progress?: number;
+  phase?: string;
   onSave: (mode: 'composite' | 'overlay', format: 'mp4' | 'webm') => void;
   onBack: () => void;
-}> = ({ captionCount, srtHref, srtName, recording, converting, error, onSave, onBack }) => {
+}> = ({ captionCount, srtHref, srtName, recording, converting, error, progress, phase, onSave, onBack }) => {
   const busy = recording || converting;
+  const framed = recording && typeof progress === 'number';
   return (
     <div className="h-full overflow-y-auto p-5 sm:p-8">
       <div className="max-w-lg mx-auto text-center">
         <h2 className="text-xl sm:text-2xl font-bold text-ink font-display">Save your captioned video</h2>
         <p className="mt-2 text-sm text-slate-400">
           {captionCount > 0
-            ? `${captionCount} captions are ready. Press the button and the video plays through once while it is saved.`
+            ? `${captionCount} captions are ready. Press the button to save the video as an MP4.`
             : 'There are no captions yet. Go back and add some first.'}
         </p>
 
@@ -361,12 +365,23 @@ export const ExportStep: React.FC<{
           className="mt-6 w-full sm:w-auto px-8 py-4 text-base font-semibold text-on-accent bg-amber-500 hover:bg-amber-400 disabled:opacity-60 rounded-xl transition-colors inline-flex items-center justify-center gap-2.5"
         >
           {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
-          {recording
+          {framed
+            ? `Saving… ${Math.round((progress ?? 0) * 100)}%`
+            : recording
             ? 'Saving... keep this window open'
             : converting
             ? 'Making your MP4...'
             : 'Download video (MP4)'}
         </button>
+
+        {framed && (
+          <div className="mx-auto mt-4 max-w-sm text-left">
+            <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+              <div className="h-full bg-amber-500 transition-[width]" style={{ width: `${Math.round((progress ?? 0) * 100)}%` }} />
+            </div>
+            <p className="mt-1.5 text-xs text-slate-500">{phase} You can use other windows meanwhile.</p>
+          </div>
+        )}
 
         {error && <p className="mt-3 text-xs text-amber-300">{error}</p>}
         <p className="mt-3 text-xs text-slate-500">
@@ -395,7 +410,7 @@ export const ExportStep: React.FC<{
                 className="px-3 py-2.5 text-xs rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 disabled:opacity-50 text-slate-200"
               >
                 Video as WebM
-                <span className="block text-[10px] text-slate-500 mt-0.5">Faster, no conversion</span>
+                <span className="block text-[10px] text-slate-500 mt-0.5">Plays through once while saving</span>
               </button>
               <button
                 type="button"

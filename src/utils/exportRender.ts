@@ -1,0 +1,192 @@
+/**
+ * Helpers for saving a video frame by frame (see the render routes in server.ts):
+ * picking the browser's video encoder, packing its output for ffmpeg, and rendering the sound mix
+ * offline with the same volumes, fades and ducking as the preview.
+ */
+import type { CaptionsProject } from '../types/studio';
+import {
+  audioClipGainAt,
+  clipEnd,
+  isSpeakingAt,
+  resolveAudioClips,
+  resolveMedia,
+  resolveVideoClips,
+  videoClipGainAt,
+} from './clipTimeline';
+
+export const EXPORT_FPS = 30;
+
+export type EncodedCodec = 'h264' | 'vp9' | 'vp8';
+
+/** The best encoder this browser has for the frame size: H.264 (no re-encode needed), else VP9 / VP8. */
+export async function pickVideoEncoder(width: number, height: number): Promise<{ codec: EncodedCodec; config: VideoEncoderConfig } | null> {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
+  const pixels = width * height;
+  // About 4.4 Mbit/s for 1080x1350 and 6.2 Mbit/s for 1080x1920: sharp, and small enough for WhatsApp
+  const bitrate = Math.round(Math.min(12_000_000, Math.max(2_500_000, pixels * 3)));
+  const base = { width, height, bitrate, framerate: EXPORT_FPS, latencyMode: 'quality' as const };
+  // Level 5.1 covers frames up to 4096x2304
+  const options: { codec: EncodedCodec; config: VideoEncoderConfig }[] = [
+    { codec: 'h264', config: { ...base, codec: 'avc1.640033', avc: { format: 'annexb' } } },
+    { codec: 'h264', config: { ...base, codec: 'avc1.4d0033', avc: { format: 'annexb' } } },
+    { codec: 'vp9', config: { ...base, codec: 'vp09.00.51.08' } },
+    { codec: 'vp8', config: { ...base, codec: 'vp8' } },
+  ];
+  // For testing the fallbacks: localStorage['ucs.exportCodec'] = 'vp9' (or 'vp8') skips the others
+  let forced: string | null = null;
+  try {
+    forced = localStorage.getItem('ucs.exportCodec');
+  } catch {}
+  for (const option of options) {
+    if (forced && option.codec !== forced) continue;
+    try {
+      const { supported } = await VideoEncoder.isConfigSupported(option.config);
+      if (supported) return option;
+    } catch {}
+  }
+  return null;
+}
+
+/** Collects encoded frames: raw H.264 (Annex B) as is, VP8/VP9 wrapped in an IVF file for ffmpeg. */
+export class EncodedVideoSink {
+  private parts: BlobPart[] = [];
+  private frames = 0;
+  constructor(private codec: EncodedCodec, private width: number, private height: number) {}
+
+  add(chunk: EncodedVideoChunk) {
+    const data = new Uint8Array(chunk.byteLength);
+    chunk.copyTo(data);
+    if (this.codec !== 'h264') {
+      const head = new DataView(new ArrayBuffer(12));
+      head.setUint32(0, data.byteLength, true);
+      head.setUint32(4, this.frames, true); // timestamp in frames (time base 1/30)
+      head.setUint32(8, 0, true);
+      this.parts.push(head.buffer);
+    }
+    this.parts.push(data);
+    this.frames++;
+  }
+
+  toBlob(): Blob {
+    if (this.codec === 'h264') return new Blob(this.parts, { type: 'video/h264' });
+    const header = new DataView(new ArrayBuffer(32));
+    'DKIF'.split('').forEach((ch, i) => header.setUint8(i, ch.charCodeAt(0)));
+    header.setUint16(4, 0, true);
+    header.setUint16(6, 32, true);
+    (this.codec === 'vp9' ? 'VP90' : 'VP80').split('').forEach((ch, i) => header.setUint8(8 + i, ch.charCodeAt(0)));
+    header.setUint16(12, this.width, true);
+    header.setUint16(14, this.height, true);
+    header.setUint32(16, EXPORT_FPS, true);
+    header.setUint32(20, 1, true);
+    header.setUint32(24, this.frames, true);
+    return new Blob([header.buffer, ...this.parts], { type: 'video/x-ivf' });
+  }
+}
+
+/** How often the volume of each clip is sampled for the offline mix (the preview eases over ~60 ms). */
+const GAIN_STEPS_PER_SECOND = 50;
+
+/**
+ * The sound of the whole timeline (footage sound, voice-over, music) as a WAV file, mixed offline:
+ * same clip volumes, layer volumes, fades and music ducking as the preview, but in a few seconds
+ * instead of in real time. Null when there is nothing to hear.
+ */
+export async function renderSoundMix(project: CaptionsProject, duration: number): Promise<Blob | null> {
+  if (typeof OfflineAudioContext === 'undefined' || duration <= 0) return null;
+  const media = new Map(resolveMedia(project).map((m) => [m.id, m]));
+  const captions = [...project.captions].sort((a, b) => a.start - b.start);
+  const layers = project.layers;
+  const footageMuted = layers?.audio?.muted;
+  const jobs = [
+    ...resolveVideoClips(project)
+      .filter(() => !footageMuted)
+      .map((c) => ({ clip: c, gainAt: (_t: number) => videoClipGainAt(c, layers) })),
+    ...resolveAudioClips(project).map((c) => ({
+      clip: c,
+      gainAt: (t: number) => audioClipGainAt(c, t, layers, isSpeakingAt(captions, t)),
+    })),
+  ].filter(({ clip }) => {
+    const m = media.get(clip.mediaId);
+    return m && m.kind !== 'image' && m.hasAudio !== false && clip.start < duration;
+  });
+  if (jobs.length === 0) return null;
+
+  const sampleRate = 48000;
+  const ctx = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate);
+  const buffers = new Map<string, AudioBuffer | null>();
+  for (const { clip } of jobs) {
+    const m = media.get(clip.mediaId)!;
+    if (buffers.has(m.url)) continue;
+    // Uploaded files come as WAV from the server (ffmpeg reads every format; the browser does not)
+    const url = m.url.startsWith('/media/') ? `/api/media-audio/${m.url.slice('/media/'.length)}` : m.url;
+    const res = await fetch(url);
+    if (res.status === 204) {
+      buffers.set(m.url, null); // the file has no sound
+      continue;
+    }
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Could not read the sound of ${m.name || 'a clip'}.`);
+    try {
+      buffers.set(m.url, await ctx.decodeAudioData(await res.arrayBuffer()));
+    } catch {
+      // Never save a silent video by mistake when the clip should have sound
+      if (m.hasAudio) throw new Error(`Could not read the sound of ${m.name || 'a clip'}.`);
+      buffers.set(m.url, null);
+    }
+  }
+
+  let scheduled = 0;
+  for (const { clip, gainAt } of jobs) {
+    const buffer = buffers.get(media.get(clip.mediaId)!.url);
+    if (!buffer) continue;
+    const start = Math.max(0, clip.start);
+    const end = Math.min(duration, clipEnd(clip));
+    const length = end - start;
+    if (length <= 0.01) continue;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const gain = ctx.createGain();
+    const steps = Math.max(2, Math.ceil(length * GAIN_STEPS_PER_SECOND));
+    const curve = new Float32Array(steps);
+    for (let i = 0; i < steps; i++) curve[i] = Math.max(0, gainAt(start + (i / (steps - 1)) * length));
+    // (another automation event inside the curve's time span would make the browser refuse the curve)
+    gain.gain.value = curve[0];
+    gain.gain.setValueCurveAtTime(curve, start, length);
+    src.connect(gain).connect(ctx.destination);
+    src.start(start, clip.inPoint + (start - clip.start), length);
+    scheduled++;
+  }
+  if (scheduled === 0) return null;
+  return audioBufferToWav(await ctx.startRendering());
+}
+
+/** 16-bit PCM WAV. */
+export function audioBufferToWav(buffer: AudioBuffer): Blob {
+  const channels = buffer.numberOfChannels;
+  const frames = buffer.length;
+  const bytes = frames * channels * 2;
+  const view = new DataView(new ArrayBuffer(44 + bytes));
+  const text = (offset: number, s: string) => s.split('').forEach((ch, i) => view.setUint8(offset + i, ch.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + bytes, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, buffer.sampleRate, true);
+  view.setUint32(28, buffer.sampleRate * channels * 2, true);
+  view.setUint16(32, channels * 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, bytes, true);
+  const data = Array.from({ length: channels }, (_, c) => buffer.getChannelData(c));
+  let offset = 44;
+  for (let i = 0; i < frames; i++) {
+    for (let c = 0; c < channels; c++) {
+      const s = Math.max(-1, Math.min(1, data[c][i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+  }
+  return new Blob([view.buffer], { type: 'audio/wav' });
+}

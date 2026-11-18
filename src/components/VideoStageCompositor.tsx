@@ -33,8 +33,28 @@ import {
   getEmojiBlinkOpacity,
   normalizeUrduText,
 } from '../utils/urduSegmenter';
-import { useMediaEngine, Visual } from './useMediaEngine';
+import { useMediaEngine, Visual, TransitionFrame } from './useMediaEngine';
 import { drawTransition } from '../utils/transitionDraw';
+import { clipAt, clipEnd, mediaTimeAt, transitionAt as findTransition } from '../utils/clipTimeline';
+import { EncodedVideoSink, EXPORT_FPS, pickVideoEncoder, renderSoundMix } from '../utils/exportRender';
+import type { VideoClip } from '../types/studio';
+
+/** Where renderFrame gets its pictures: the live players (preview) or prepared frames (Save Video). */
+interface FrameSource {
+  visualAt: (t: number) => Visual | null;
+  transitionAt: (t: number) => TransitionFrame | null;
+  hasClipAt: (t: number) => boolean;
+}
+
+/** Lets the page update between frames. Unlike a timer it is not slowed down in a hidden window. */
+const yieldToPage = () =>
+  new Promise<void>((resolve) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => resolve();
+    ch.port2.postMessage(0);
+  });
+
+class ExportCancelled extends Error {}
 import {
   blurBounds,
   clampCaptionPos,
@@ -459,7 +479,7 @@ interface VideoStageCompositorProps {
   onExportBrowserVideo?: (blobUrl: string, mode: 'composite' | 'overlay') => void;
   /** Start an export from outside (e.g. the Export step). A new nonce starts a new export. */
   exportRequest?: { nonce: number; mode: 'composite' | 'overlay'; format: 'mp4' | 'webm' };
-  onExportStateChange?: (state: { recording: boolean; converting: boolean; error?: string }) => void;
+  onExportStateChange?: (state: { recording: boolean; converting: boolean; error?: string; progress?: number; phase?: string }) => void;
 }
 
 const ASPECT_CHOICES: { id: AspectRatioPreset; label: string; hint: string }[] = [
@@ -525,6 +545,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   /** True while a crop/blur box is being drawn or dragged; the blur toolbar holds still meanwhile. */
   const [boxDragging, setBoxDragging] = useState<boolean>(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  /** Set by Cancel while a frame-by-frame save runs. */
+  const exportCancelRef = useRef<boolean>(false);
+  /** Progress of a frame-by-frame save (null when none is running). */
+  const [frameExport, setFrameExport] = useState<{ progress: number; phase: string } | null>(null);
   const recordStopTimerRef = useRef<number | null>(null);
   const exportUrlsRef = useRef<Set<string>>(new Set());
 
@@ -691,7 +715,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   }, [isPlaying, duration, onTimeUpdate, engine.clockFrom, engine.sync]);
 
   const renderFrame = useCallback(
-    (ctx: CanvasRenderingContext2D, t: number, transparentMode: boolean) => {
+    (ctx: CanvasRenderingContext2D, t: number, transparentMode: boolean, source?: FrameSource) => {
+      const pictures: FrameSource = source ?? engine;
       const W = dims.width;
       const H = dims.height;
       // Scale typography & UI chrome relative to shorter dimension so both 16:9 and 9:16 look balanced
@@ -735,8 +760,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         };
 
         // Between two clips with a transition, both pictures are drawn and blended
-        const transition = cropEditing ? null : engine.transitionAt(t);
-        const visual = transition ? null : engine.visualAt(t);
+        const transition = cropEditing ? null : pictures.transitionAt(t);
+        const visual = transition ? null : pictures.visualAt(t);
         if (transition) {
           const a = transitionLayer(0, W, H);
           const b = transitionLayer(1, W, H);
@@ -753,7 +778,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         } else if (visual) {
           drawPicture(ctx, visual);
           rememberPicture(ctx.canvas, W, H);
-        } else if (engine.hasClipAt(t) && lastPicture && lastPicture.width === W && lastPicture.height === H) {
+        } else if (pictures.hasClipAt(t) && lastPicture && lastPicture.width === W && lastPicture.height === H) {
           // The clip's picture is still loading or seeking: keep the previous one on screen
           ctx.drawImage(lastPicture, 0, 0);
         } else if (!engine.hasPicture) {
@@ -1421,6 +1446,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   };
 
   const handleStopBrowserExport = () => {
+    exportCancelRef.current = true;
     if (recordStopTimerRef.current) {
       window.clearTimeout(recordStopTimerRef.current);
       recordStopTimerRef.current = null;
@@ -1540,13 +1566,226 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     }, recordDurationMs);
   };
 
-  // Start an export asked for from the Export step
+  /**
+   * Saves the MP4 frame by frame: ffmpeg prepares the footage frames, each frame is drawn with
+   * renderFrame (same as the preview) and encoded by the browser, the sound is mixed offline, and
+   * ffmpeg joins them. Faster than real time, and no frames are lost if the window is hidden or busy.
+   * Returns false when this way is not possible here (old browser, no ffmpeg, sample backdrop...),
+   * so the caller can fall back to recording in real time.
+   */
+  const handleFrameExport = async (): Promise<boolean> => {
+    const W = dims.width;
+    const H = dims.height;
+    const clips: VideoClip[] = engine.videoClips;
+    const mediaById = new Map(engine.media.map((m) => [m.id, m]));
+    const footage = clips.filter((c) => mediaById.get(c.mediaId)?.kind === 'video');
+    if (!engine.hasPicture || W % 2 || H % 2) return false;
+    if (footage.some((c) => !mediaById.get(c.mediaId)!.url.startsWith('/media/'))) return false;
+    const encoderChoice = await pickVideoEncoder(W, H);
+    if (!encoderChoice) return false;
+
+    exportCancelRef.current = false;
+    setStageTool('move');
+    if (isPlaying) onTogglePlay();
+    setRecordingMode('composite');
+    setIsRecordingBrowser(true);
+    const report = (progress: number, phase: string) => {
+      setFrameExport({ progress, phase });
+      onExportStateChange?.({ recording: true, converting: false, progress, phase });
+    };
+    report(0, 'Getting the video ready…');
+
+    let renderId: string | null = null;
+    let encoder: VideoEncoder | null = null;
+    const bitmaps = new Map<string, Promise<ImageBitmap | null>>();
+    let started = false;
+    try {
+      // 1. Footage frames, prepared once by ffmpeg
+      const startRes = await fetch('/api/render/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clips: footage.map((c) => ({
+            file: decodeURIComponent(mediaById.get(c.mediaId)!.url.slice('/media/'.length)),
+            inPoint: c.inPoint,
+            outPoint: c.outPoint,
+          })),
+        }),
+      });
+      const startData = await startRes.json().catch(() => ({}));
+      if (!startRes.ok || !startData.id) throw new Error(startData.error || 'Could not read the video frames.');
+      renderId = startData.id as string;
+      const frameCounts: number[] = startData.frames ?? [];
+      const clipIndex = new Map(footage.map((c, i) => [c.id, i]));
+
+      /** Key of the prepared frame of a clip at a time in its file (null for pictures). */
+      const frameKey = (c: VideoClip, fileTime: number): string | null => {
+        const i = clipIndex.get(c.id);
+        if (i === undefined || !frameCounts[i]) return null;
+        const n = Math.max(0, Math.min(frameCounts[i] - 1, Math.round((fileTime - c.inPoint) * EXPORT_FPS)));
+        return `${i}/${n}`;
+      };
+      const load = (key: string) => {
+        let p = bitmaps.get(key);
+        if (!p) {
+          p = fetch(`/api/render/${renderId}/frame/${key}`)
+            .then((r) => (r.ok ? r.blob() : null))
+            .then((b) => (b ? createImageBitmap(b) : null))
+            .catch(() => null);
+          bitmaps.set(key, p);
+        }
+        return p;
+      };
+      /** Every prepared frame needed to draw timeline time t. */
+      const keysFor = (t: number): string[] => {
+        const keys: string[] = [];
+        const live = clipAt(clips, t);
+        if (live) keys.push(frameKey(live, mediaTimeAt(live, t)) ?? '');
+        const tr = findTransition(clips, t);
+        if (tr) {
+          keys.push(frameKey(tr.cut.prev, Math.max(tr.cut.prev.inPoint, tr.cut.prev.outPoint - 0.05)) ?? '');
+          keys.push(frameKey(tr.cut.next, tr.cut.next.inPoint + 0.02) ?? '');
+        }
+        return keys.filter(Boolean);
+      };
+
+      const ready = new Map<string, ImageBitmap | null>();
+      const asVisual = (b: ImageBitmap | null | undefined): Visual | null => (b ? { source: b, width: b.width, height: b.height } : null);
+      /** A clip's picture at a time in its file: a prepared frame, or the picture itself. */
+      const clipPicture = (c: VideoClip, fileTime: number, timelineTime: number): Visual | null => {
+        const key = frameKey(c, fileTime);
+        return key ? asVisual(ready.get(key)) : engine.visualAt(timelineTime);
+      };
+      const source: FrameSource = {
+        visualAt: (t) => {
+          const c = clipAt(clips, t);
+          return c ? clipPicture(c, mediaTimeAt(c, t), t) : null;
+        },
+        transitionAt: (t) => {
+          const tr = findTransition(clips, t);
+          if (!tr) return null;
+          const { prev, next, at } = tr.cut;
+          const last = clipPicture(prev, Math.max(prev.inPoint, prev.outPoint - 0.05), clipEnd(prev) - 0.01);
+          const first = clipPicture(next, next.inPoint + 0.02, next.start + 0.01);
+          const live = source.visualAt(t);
+          return t < at
+            ? { type: tr.type, progress: tr.progress, from: live ?? last, to: first }
+            : { type: tr.type, progress: tr.progress, from: last, to: live ?? first };
+        },
+        hasClipAt: (t) => !!clipAt(clips, t),
+      };
+
+      // 2. Draw and encode every frame
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Could not draw the frames.');
+      const sink = new EncodedVideoSink(encoderChoice.codec, W, H);
+      let encodeError: unknown = null;
+      encoder = new VideoEncoder({ output: (chunk) => sink.add(chunk), error: (e) => (encodeError = e) });
+      encoder.configure(encoderChoice.config);
+      const total = Math.max(1, Math.ceil(duration * EXPORT_FPS));
+      const AHEAD = 10;
+      started = true;
+      for (let i = 0; i < total; i++) {
+        if (exportCancelRef.current) throw new ExportCancelled();
+        if (encodeError) throw encodeError;
+        const t = i / EXPORT_FPS;
+        for (let j = i; j < Math.min(total, i + AHEAD); j++) for (const key of keysFor(j / EXPORT_FPS)) void load(key);
+        const needed = keysFor(t);
+        for (const key of needed) ready.set(key, await load(key));
+        renderFrame(ctx, t, false, source);
+        const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / EXPORT_FPS), duration: Math.round(1e6 / EXPORT_FPS) });
+        encoder.encode(frame, { keyFrame: i % (EXPORT_FPS * 2) === 0 });
+        frame.close();
+        // Let go of frames that are behind us
+        const keep = new Set<string>();
+        for (let j = i; j < Math.min(total, i + AHEAD); j++) for (const key of keysFor(j / EXPORT_FPS)) keep.add(key);
+        for (const [key, p] of bitmaps) {
+          if (keep.has(key)) continue;
+          bitmaps.delete(key);
+          ready.delete(key);
+          void p.then((b) => b?.close());
+        }
+        while (encoder.encodeQueueSize > 8) await yieldToPage();
+        if (i % 6 === 0) {
+          report(0.03 + 0.85 * (i / total), 'Saving the frames…');
+          await yieldToPage();
+        }
+      }
+      await encoder.flush();
+      encoder.close();
+      encoder = null;
+      if (encodeError) throw encodeError;
+
+      // 3. Sound, mixed offline
+      report(0.9, 'Mixing the sound…');
+      const wav = await renderSoundMix(project, duration);
+      if (exportCancelRef.current) throw new ExportCancelled();
+
+      // 4. Join picture and sound into the MP4
+      report(0.94, 'Making your MP4…');
+      const up = await fetch(`/api/render/${renderId}/upload/video`, { method: 'POST', body: sink.toBlob() });
+      if (!up.ok) throw new Error('Could not hand over the video.');
+      if (wav) {
+        const upA = await fetch(`/api/render/${renderId}/upload/audio`, { method: 'POST', body: wav });
+        if (!upA.ok) throw new Error('Could not hand over the sound.');
+      }
+      const fin = await fetch(`/api/render/${renderId}/finish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ codec: encoderChoice.codec }),
+      });
+      if (!fin.ok) throw new Error((await fin.json().catch(() => ({}))).error || 'Could not make the MP4.');
+      renderId = null; // the server removes it after sending
+      const mp4Url = trackExportUrl(URL.createObjectURL(await fin.blob()));
+      onExportStateChange?.({ recording: false, converting: false });
+      onExportBrowserVideo?.(mp4Url, 'composite');
+      const a = document.createElement('a');
+      a.href = mp4Url;
+      a.download = 'urdu_captioned_video.mp4';
+      a.click();
+      return true;
+    } catch (err) {
+      if (err instanceof ExportCancelled) {
+        onExportStateChange?.({ recording: false, converting: false });
+        return true;
+      }
+      console.warn('Frame-by-frame save failed:', err);
+      if (!started) return false; // nothing done yet: record in real time instead
+      onExportStateChange?.({
+        recording: false,
+        converting: false,
+        error: `Saving stopped: ${err instanceof Error ? err.message : String(err)}`,
+      });
+      return true;
+    } finally {
+      try {
+        encoder?.close();
+      } catch {}
+      for (const p of bitmaps.values()) void p.then((b) => b?.close());
+      if (renderId) void fetch(`/api/render/${renderId}`, { method: 'DELETE' }).catch(() => {});
+      setFrameExport(null);
+      setIsRecordingBrowser(false);
+    }
+  };
+
+  // Start an export asked for from the Export step. The MP4 is saved frame by frame; the overlay
+  // (transparent WebM) and plain WebM keep the real-time recorder.
   const lastExportNonceRef = useRef<number>(exportRequest?.nonce ?? 0);
   useEffect(() => {
     if (!exportRequest || exportRequest.nonce === lastExportNonceRef.current) return;
     lastExportNonceRef.current = exportRequest.nonce;
     exportFormatRef.current = exportRequest.format;
-    handleBrowserExport(exportRequest.mode);
+    const { mode: wanted, format } = exportRequest;
+    if (wanted === 'composite' && format === 'mp4') {
+      void handleFrameExport().then((done) => {
+        if (!done) handleBrowserExport('composite');
+      });
+    } else {
+      handleBrowserExport(wanted);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exportRequest?.nonce]);
 
@@ -2060,7 +2299,18 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             </div>
           )}
 
-          {isRecordingBrowser && (
+          {frameExport && (
+            <div className="absolute inset-x-3 top-3 rounded-lg bg-panel/95 px-3 py-2 text-xs text-slate-200 shadow-lg">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium">{frameExport.phase}</span>
+                <span className="font-mono tabular-nums text-slate-400">{Math.round(frameExport.progress * 100)}%</span>
+              </div>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-800">
+                <div className="h-full bg-amber-500 transition-[width]" style={{ width: `${Math.round(frameExport.progress * 100)}%` }} />
+              </div>
+            </div>
+          )}
+          {isRecordingBrowser && !frameExport && (
             <div className="absolute top-3 left-3 px-2.5 py-1.5 rounded-lg bg-red-600/95 text-white text-xs font-mono flex items-center gap-2 shadow-lg">
               <span>
                 Recording {recordingMode === 'overlay' ? 'Overlay' : 'Video'} ({currentTime.toFixed(1)}s / {duration.toFixed(1)}s)
@@ -2129,7 +2379,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             onClick={handleStopBrowserExport}
             className="px-3 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-500 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
-            Stop &amp; Download Now
+            {frameExport ? 'Cancel' : 'Stop & Download Now'}
           </button>
         )}
       </div>

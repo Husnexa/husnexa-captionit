@@ -155,7 +155,14 @@ export default function App() {
     mode: 'composite' | 'overlay';
     format: 'mp4' | 'webm';
   }>({ nonce: 0, mode: 'composite', format: 'mp4' });
-  const [exportState, setExportState] = useState<{ recording: boolean; converting: boolean; error?: string }>({
+  const [exportState, setExportState] = useState<{
+    recording: boolean;
+    converting: boolean;
+    error?: string;
+    /** 0-1 while the MP4 is saved frame by frame, with what it is doing. */
+    progress?: number;
+    phase?: string;
+  }>({
     recording: false,
     converting: false,
   });
@@ -1379,6 +1386,8 @@ export default function App() {
               recording={exportState.recording}
               converting={exportState.converting}
               error={exportState.error}
+              progress={exportState.progress}
+              phase={exportState.phase}
               onSave={(mode, format) => {
                 setExportState({ recording: false, converting: false });
                 setExportRequest((r) => ({ nonce: r.nonce + 1, mode, format }));
