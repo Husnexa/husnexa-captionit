@@ -3,53 +3,103 @@ import { X } from 'lucide-react';
 import { Caption, CaptionsProject, StyleConfig } from '../types/studio';
 import { STYLE_CATEGORIES, STYLE_PACKS, StyleCategory, StylePack } from '../utils/stylePacks';
 import { drawStylePreview, PREVIEW_HEIGHT, PREVIEW_WIDTH } from '../utils/stylePreview';
+import { clipAt, mediaTimeAt, resolveMedia, resolveVideoClips } from '../utils/clipTimeline';
 
 const FALLBACK_TEXT = 'اک ویکھ کے ونگ';
 
-/** Grabs one picture of the clip (near `atTime`) to show behind every preview. */
-function useVideoFrame(videoUrl: string | undefined, atTime: number): HTMLCanvasElement | null {
+/** What is on the Video layer at timeline time t: which file and which second of it (null = nothing). */
+export function pictureAt(project: CaptionsProject, t: number): { url: string; kind: 'video' | 'image'; time: number } | null {
+  const clip = clipAt(resolveVideoClips(project), t);
+  if (!clip) return null;
+  const m = resolveMedia(project).find((x) => x.id === clip.mediaId);
+  if (!m?.url || (m.kind !== 'video' && m.kind !== 'image')) return null;
+  return { url: m.url, kind: m.kind, time: m.kind === 'image' ? 0 : mediaTimeAt(clip, t) };
+}
+
+/**
+ * The picture at the playhead, to show behind every preview. It follows the playhead in steps of a
+ * second (so playing the video does not redraw the gallery every frame) and keeps the last picture
+ * while the next one is being found.
+ */
+function useVideoFrame(project: CaptionsProject, atTime: number): HTMLCanvasElement | null {
   const [frame, setFrame] = useState<HTMLCanvasElement | null>(null);
-  const timeRef = useRef(atTime);
-  timeRef.current = atTime;
+  const at = pictureAt(project, atTime);
+  const url = at?.url;
+  const kind = at?.kind;
+  const step = at ? Math.floor(at.time) : -1;
+  const players = useRef(new Map<string, HTMLVideoElement>());
+  const busy = useRef(false);
+  const wanted = useRef<{ url: string; time: number } | null>(null);
+
+  const toCanvas = (src: CanvasImageSource, w: number, h: number) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = PREVIEW_WIDTH;
+    canvas.height = Math.max(1, Math.round((PREVIEW_WIDTH * (h || 9)) / (w || 16)));
+    canvas.getContext('2d')?.drawImage(src, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  };
 
   useEffect(() => {
-    setFrame(null);
-    if (!videoUrl) return;
-    let cancelled = false;
-    const video = document.createElement('video');
-    video.muted = true;
-    video.preload = 'auto';
-    video.playsInline = true;
-    video.src = videoUrl;
-
-    const grab = () => {
-      if (cancelled) return;
+    if (!url) {
+      setFrame(null);
+      return;
+    }
+    if (kind === 'image') {
+      const img = new Image();
+      img.onload = () => setFrame(toCanvas(img, img.naturalWidth, img.naturalHeight));
+      img.src = url;
+      return;
+    }
+    wanted.current = { url, time: step + 0.5 };
+    const run = async () => {
+      if (busy.current) return; // the running grab picks up the newest wish when it is done
+      busy.current = true;
       try {
-        const vw = video.videoWidth || 16;
-        const vh = video.videoHeight || 9;
-        const canvas = document.createElement('canvas');
-        canvas.width = PREVIEW_WIDTH;
-        canvas.height = Math.max(1, Math.round((PREVIEW_WIDTH * vh) / vw));
-        canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
-        setFrame(canvas);
-      } catch {
-        // No picture available; previews fall back to a plain dark background.
+        while (wanted.current) {
+          const want = wanted.current;
+          wanted.current = null;
+          let v = players.current.get(want.url);
+          if (!v) {
+            v = document.createElement('video');
+            v.muted = true;
+            v.preload = 'auto';
+            v.playsInline = true;
+            v.src = want.url;
+            players.current.set(want.url, v);
+          }
+          const video = v;
+          const once = (event: string) =>
+            new Promise<void>((resolve) => {
+              const timer = window.setTimeout(resolve, 5000);
+              video.addEventListener(event, () => { window.clearTimeout(timer); resolve(); }, { once: true });
+            });
+          if (video.readyState < 2) await once('loadeddata');
+          const last = Math.max(0.1, (video.duration || 1) - 0.1);
+          video.currentTime = Math.min(Math.max(0.1, want.time), last);
+          await once('seeked');
+          try {
+            if (video.videoWidth) setFrame(toCanvas(video, video.videoWidth, video.videoHeight));
+          } catch {
+            // No picture available; previews fall back to a plain dark background.
+          }
+        }
+      } finally {
+        busy.current = false;
       }
     };
-    const onLoaded = () => {
-      try {
-        const last = Math.max(0.1, (video.duration || 1) - 0.1);
-        video.currentTime = Math.min(Math.max(0.1, timeRef.current), last);
-      } catch {}
-    };
-    video.addEventListener('loadeddata', onLoaded, { once: true });
-    video.addEventListener('seeked', grab, { once: true });
-    return () => {
-      cancelled = true;
-      video.removeAttribute('src');
-      video.load();
-    };
-  }, [videoUrl]);
+    void run();
+  }, [url, kind, step]);
+
+  useEffect(
+    () => () => {
+      for (const v of players.current.values()) {
+        v.removeAttribute('src');
+        v.load();
+      }
+      players.current.clear();
+    },
+    []
+  );
 
   return frame;
 }
@@ -123,7 +173,7 @@ export const StyleGallery: React.FC<{
   const [category, setCategory] = useState<StyleCategory | 'All'>('All');
   const fontFamily = project.style.fontFamily || 'Noto Nastaliq Urdu';
   const fontTick = useFontReady(fontFamily);
-  const frame = useVideoFrame(project.video.videoUrl, currentTime);
+  const frame = useVideoFrame(project, currentTime);
   // Fixed once per mount, so previews do not flicker while the video plays behind the panel.
   const text = useMemo(
     () => pickSampleText(project.captions, currentTime),
