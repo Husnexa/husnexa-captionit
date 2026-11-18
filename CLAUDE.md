@@ -69,6 +69,7 @@ npm run eval
 ├── docs/accuracy-master-plan.md     # Caption accuracy plan (all 9 phases done; kept for the reasoning)
 ├── docs/auto-reframe-plan.md        # Auto-reframe / face tracking design (detector choice, keyframe model, smoothing, cuts)
 ├── public/models/blaze_face_short_range.tflite  # Face detector model (Apache-2.0, 230 KB) for auto-reframe
+├── public/fonts/                    # Bundled fonts: Noto Nastaliq Urdu (captions) and the UI fonts DM Sans, Plus Jakarta Sans, JetBrains Mono (woff2, Latin; SIL OFL), so nothing loads from Google
 ├── electron-builder.json            # Electron Builder config targeting the Windows NSIS installer
 ├── Start-Urdu-Caption-Studio.bat    # Windows 1-click desktop launcher
 ├── Build-Windows-Desktop-EXE.bat    # Windows 1-click .exe builder
@@ -251,7 +252,7 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 
 When continuing development in Claude Code, common enhancements include:
 1. ~~Smaller installer~~ (checked, not worth it): the installer is ~78 MB, but the app's own files are only ~16 MB of the ~244 MB unpacked; the rest is the Electron runtime (only the `en-US` locale is kept already). asar does not compress, and `"compression": "maximum"` gave the same size, so neither helps; asar would also need `asarUnpack` for the Python scripts.
-3. **Reference clips for `npm run eval`**: add 10–20 hand-corrected clips to `eval/clips/` (see `eval/README.md`) and record a baseline before changing the pipeline again.
-6. **Sound across transitions**: pictures blend at a cut but the footage's sound still cuts; a short audio crossfade would match.
-7. **Start a project from stock footage**: every project begins with an upload today (a voice-over file works as the first upload).
-8. **Auto-reframe for wide shots**: BlazeFace short-range misses small faces (far from the camera); those scenes are centred. A full-range model or a person detector could cover them.
+2. **Reference clips for `npm run eval`** (needs the user's own clips): add 10–20 hand-corrected clips to `eval/clips/` (see `eval/README.md`) and record a baseline before changing the pipeline again.
+3. **Start a project from stock footage**: every project begins with an upload today (a voice-over file works as the first upload).
+4. **Auto-reframe for wide shots**: BlazeFace short-range misses small faces (far from the camera); those scenes are centred. A full-range model or a person detector could cover them.
+5. **Backup remote**: the repository has no git remote; add one (e.g. a private GitHub repo) so the history is not only on this PC.
