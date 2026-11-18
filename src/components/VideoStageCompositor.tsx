@@ -35,6 +35,7 @@ import {
 } from '../utils/urduSegmenter';
 import { useMediaEngine, Visual, TransitionFrame } from './useMediaEngine';
 import { drawTransition } from '../utils/transitionDraw';
+import { captionPoseAt, wordPopScale } from '../utils/captionAnimation';
 import { clipAt, clipEnd, mediaTimeAt, transitionAt as findTransition } from '../utils/clipTimeline';
 import { EncodedVideoSink, EXPORT_FPS, pickVideoEncoder, renderSoundMix } from '../utils/exportRender';
 import type { VideoClip } from '../types/studio';
@@ -866,8 +867,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           alpha = Math.max(0, (activeCaption.end - t) / 0.3);
         }
 
+        // Entry animation: a pure function of the time passed in, so Save Video matches the preview
+        const pose = captionPoseAt(ov.animation, t, activeCaption.start, ov.animationSpeed);
         ctx.save();
-        ctx.globalAlpha = alpha;
+        ctx.globalAlpha = alpha * pose.alpha;
         ctx.direction = 'rtl';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -970,14 +973,18 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           if (ov.captionLook === 'neon') ctx.fillText(str, x, y);
         };
 
-        const spokenIdx = ov.wordHighlight ? activeWordIndex(activeCaption, tokens.length, t) : -1;
+        const wordPop = ov.animation === 'word-pop';
+        const spokenIdx = ov.wordHighlight || wordPop ? activeWordIndex(activeCaption, tokens.length, t) : -1;
 
         lines.forEach((line, lineIdx) => {
           ctx.save();
           const lineY = lines.length === 1 ? anchorY : anchorY - lineHeight * 0.45 + lineIdx * lineHeight;
           const lineFit = Math.min(1, maxTextWidth / Math.max(1, line.width));
 
-          ctx.translate(anchorX, lineY);
+          // Whole-caption animation moves the caption around its centre
+          ctx.translate(anchorX + pose.dx * captionFontSize, anchorY + pose.dy * captionFontSize);
+          ctx.scale(pose.scale, pose.scale);
+          ctx.translate(0, lineY - anchorY);
           ctx.scale(lineFit, lineFit);
 
           if (spokenIdx >= 0 && line.tokens.length > 0) {
@@ -986,7 +993,22 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               const globalWordIdx = line.startWordIdx + i;
               const isWordSpoken = globalWordIdx === spokenIdx;
               const before = i === 0 ? 0 : ctx.measureText(`${line.tokens.slice(0, i).join(' ')} `).width;
-              paint(tok, line.width / 2 - before, 0, 'right', isWordSpoken ? ov.accentColor : baseColor);
+              const wordRight = line.width / 2 - before;
+              const wordStart = activeCaption.words?.length === tokens.length ? activeCaption.words[globalWordIdx].start : activeCaption.start;
+              const popScale = wordPop && isWordSpoken ? wordPopScale(t, wordStart, ov.animationSpeed) : 1;
+              const color = isWordSpoken && ov.wordHighlight ? ov.accentColor : baseColor;
+              if (popScale !== 1) {
+                // Grow around the middle of the word
+                const wordW = ctx.measureText(tok).width;
+                const cx = wordRight - wordW / 2;
+                ctx.save();
+                ctx.translate(cx, 0);
+                ctx.scale(popScale, popScale);
+                paint(tok, wordW / 2, 0, 'right', color);
+                ctx.restore();
+              } else {
+                paint(tok, wordRight, 0, 'right', color);
+              }
             });
           } else {
             paint(line.text, 0, 0, 'center', baseColor);
