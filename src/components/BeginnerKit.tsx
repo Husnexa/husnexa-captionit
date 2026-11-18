@@ -509,9 +509,11 @@ export const TourModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
 export const HelpAndMore: React.FC<{
   onTour: () => void;
   onOpenProjectFile: () => void;
+  /** Load captions from an .srt / .vtt file into the open clip (left out on the start screen). */
+  onImportSubtitles?: () => void;
   onOpenApiSettings: () => void;
   onOpenSystemSetup: () => void;
-}> = ({ onTour, onOpenProjectFile, onOpenApiSettings, onOpenSystemSetup }) => {
+}> = ({ onTour, onOpenProjectFile, onImportSubtitles, onOpenApiSettings, onOpenSystemSetup }) => {
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const { isInstallable, isInstalled, install } = usePWAInstall();
@@ -595,6 +597,20 @@ export const HelpAndMore: React.FC<{
               <Download className="w-3.5 h-3.5 text-emerald-300" />
               Import / export project
             </button>
+            {onImportSubtitles && (
+              <button
+                type="button"
+                className={item}
+                title="Load captions from an existing .srt or .vtt subtitle file"
+                onClick={() => {
+                  setOpen(false);
+                  onImportSubtitles();
+                }}
+              >
+                <FileText className="w-3.5 h-3.5 text-amber-400" />
+                Import subtitles (SRT / VTT)
+              </button>
+            )}
           </div>
         )}
       </div>

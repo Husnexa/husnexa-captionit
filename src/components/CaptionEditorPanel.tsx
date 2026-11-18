@@ -7,13 +7,10 @@ import {
   AlertTriangle,
   Keyboard,
   Replace,
-  Clock,
   Check,
   X,
   Sparkles,
   Loader2,
-  FileText,
-  Zap,
   ChevronUp,
   BookMarked,
 } from 'lucide-react';
@@ -25,8 +22,6 @@ import {
   mergeCaptionWithNext,
   localRomanToUrdu,
   normalizeUrduText,
-  parseSrtOrVtt,
-  segmentWordsToCaptions,
 } from '../utils/urduSegmenter';
 
 /** A line needs a human check when any of its word times were only roughly estimated. */
@@ -54,8 +49,6 @@ interface CaptionEditorPanelProps {
   currentTime: number;
   onUpdateCaptions: (next: Caption[]) => void;
   onSeek: (timeSec: number) => void;
-  words?: Word[];
-  onImportCaptions?: (captions: Caption[]) => void;
 }
 
 /** Character pad groups: the whole Urdu alphabet, vowel marks, Punjabi/Saraiki letters, punctuation and digits. */
@@ -116,23 +109,18 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
   currentTime,
   onUpdateCaptions,
   onSeek,
-  words,
-  onImportCaptions,
 }) => {
   const cursorMapRef = useRef<Record<string, number>>({});
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const srtInputRef = useRef<HTMLInputElement | null>(null);
 
   const [focusedCapId, setFocusedCapId] = useState<string | null>(null);
   const [showTypingHelper, setShowTypingHelper] = useState<boolean>(false);
-  const [showMoreTools, setShowMoreTools] = useState<boolean>(false);
   const [showFindReplace, setShowFindReplace] = useState<boolean>(false);
   const [showMyWords, setShowMyWords] = useState<boolean>(false);
   const [padGroup, setPadGroup] = useState<string>('letters');
   /** Feedback for the word chip's "My words" button: the word last added, or a problem. */
   const [myWordNote, setMyWordNote] = useState<string>('');
-  const [followPlayhead, setFollowPlayhead] = useState<boolean>(true);
   const [onlyNeedsCheck, setOnlyNeedsCheck] = useState<boolean>(false);
   const needsCheckCount = captions.filter(captionNeedsCheck).length;
   const showOnlyRough = onlyNeedsCheck && needsCheckCount > 0;
@@ -144,51 +132,6 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
     const next = rough.find((c) => c.start > currentTime + 0.05) ?? rough[0];
     setFocusedCapId(next.id);
     onSeek(next.start);
-  };
-
-  const handleSrtUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = parseSrtOrVtt(text, videoDuration);
-      if (parsed.length === 0) {
-        alert('Could not find any usable subtitles in this file. Please verify it is a valid .srt or .vtt file.');
-        return;
-      }
-      if (onImportCaptions) {
-        onImportCaptions(parsed);
-      } else {
-        onUpdateCaptions(parsed);
-      }
-    } catch {
-      alert('Failed to read subtitle file.');
-    } finally {
-      if (srtInputRef.current) srtInputRef.current.value = '';
-    }
-  };
-
-  const handleRechunk = (mode: 'punchy' | 'classic') => {
-    // Use the words attached to the current captions first. project.words is the original
-    // transcript, so relying on it would silently undo text edits made in this panel.
-    const wordsFromCaptions = captions.flatMap((c) => {
-      if (c.words && c.words.length > 0) return c.words;
-      const tokens = c.text.split(/\s+/).filter(Boolean);
-      const step = (c.end - c.start) / Math.max(1, tokens.length);
-      return tokens.map((text, idx) => ({
-        text,
-        start: Number((c.start + idx * step).toFixed(2)),
-        end: Number((c.start + (idx + 0.9) * step).toFixed(2)),
-      }));
-    });
-    const allWords = wordsFromCaptions.length > 0 ? wordsFromCaptions : words ?? [];
-    if (allWords.length === 0) return;
-    const rechunked = segmentWordsToCaptions(allWords, videoDuration, { mode });
-    if (onImportCaptions) {
-      onImportCaptions(rechunked);
-    } else {
-      onUpdateCaptions(rechunked);
-    }
   };
 
   // Roman-to-Urdu helper state
@@ -210,14 +153,14 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
 
   const activeCaption = captions.find((c) => currentTime >= c.start && currentTime <= c.end);
 
-  // Auto-scroll active caption into view during playback when Follow Playhead is enabled
+  // Keep the line being spoken in view while the video plays
   useEffect(() => {
-    if (!followPlayhead || !activeCaption) return;
+    if (!activeCaption) return;
     const el = rowRefs.current[activeCaption.id];
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-  }, [activeCaption?.id, followPlayhead]);
+  }, [activeCaption?.id]);
 
   // When a collapsed line is opened for editing it grows; make sure all of it is visible.
   useEffect(() => {
@@ -419,15 +362,6 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
     onUpdateCaptions(clampNonOverlappingCaptions(next, videoDuration));
   };
 
-  const handleGlobalShift = (deltaSec: number) => {
-    const next = captions.map((c) => ({
-      ...c,
-      start: Number(Math.max(0, Math.min(videoDuration - 0.3, c.start + deltaSec)).toFixed(2)),
-      end: Number(Math.max(0.3, Math.min(videoDuration, c.end + deltaSec)).toFixed(2)),
-    }));
-    onUpdateCaptions(clampNonOverlappingCaptions(next, videoDuration));
-  };
-
   const handleTimeInput = (id: string, field: 'start' | 'end', rawValue: string) => {
     const parsed = parseFloat(rawValue);
     if (Number.isNaN(parsed)) return;
@@ -560,14 +494,6 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setShowMoreTools((value) => !value)}
-            className="rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-xs text-slate-300 hover:text-ink"
-          >
-            {showMoreTools ? 'Hide tools' : 'More editing tools'}
-          </button>
-          {showMoreTools && <>
-          <button
-            type="button"
             onClick={() => setShowTypingHelper((v) => !v)}
             className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 ${
               showTypingHelper
@@ -577,7 +503,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             title="Type Roman Urdu/Punjabi in English letters or click Urdu characters"
           >
             <Keyboard className="w-3.5 h-3.5" />
-            Roman-to-Urdu &amp; Letters
+            Urdu keyboard
           </button>
 
           <button
@@ -591,7 +517,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             title="Find and replace a word across all lines"
           >
             <Replace className="w-3.5 h-3.5" />
-            Find &amp; Replace Word
+            Find &amp; replace
           </button>
 
           <button
@@ -608,75 +534,6 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             My words
           </button>
 
-          <div className="hidden sm:flex items-center gap-1 bg-app border border-slate-800 rounded-lg px-2 py-0.5 text-[11px] text-slate-400">
-            <Clock className="w-3 h-3 text-amber-400" />
-            <span>Shift All:</span>
-            <button
-              type="button"
-              onClick={() => handleGlobalShift(-0.2)}
-              className="px-1.5 py-0.5 hover:text-ink hover:bg-slate-800 rounded font-mono"
-              title="Move all captions 0.2s earlier"
-            >
-              -0.2s
-            </button>
-            <button
-              type="button"
-              onClick={() => handleGlobalShift(0.2)}
-              className="px-1.5 py-0.5 hover:text-ink hover:bg-slate-800 rounded font-mono"
-              title="Move all captions 0.2s later"
-            >
-              +0.2s
-            </button>
-          </div>
-          {/* Subtitle (SRT / VTT) Import */}
-          <label
-            className="px-2.5 py-1 text-xs font-medium bg-slate-800/70 hover:bg-slate-700/80 text-slate-300 border border-slate-700 rounded-lg cursor-pointer transition-colors flex items-center gap-1.5 whitespace-nowrap"
-            title="Import an existing .srt or .vtt subtitle file"
-          >
-            <FileText className="w-3.5 h-3.5 text-amber-400" />
-            Import SRT / VTT
-            <input
-              ref={srtInputRef}
-              type="file"
-              accept=".srt,.vtt,text/plain"
-              onChange={handleSrtUpload}
-              className="hidden"
-            />
-          </label>
-
-          {/* Chunking Presets */}
-          <div className="flex items-center gap-1 bg-app border border-slate-800 rounded-lg p-0.5 text-[11px]">
-            <span className="text-slate-400 px-1.5 flex items-center gap-1">
-              <Zap className="w-3 h-3 text-amber-400" /> Style:
-            </span>
-            <button
-              type="button"
-              onClick={() => handleRechunk('punchy')}
-              className="px-2 py-0.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/25 rounded transition-colors whitespace-nowrap"
-              title="Re-segment captions into rapid 2-4 word lines (ideal for TikTok & Reels)"
-            >
-              Shorts (2-3 words)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleRechunk('classic')}
-              className="px-2 py-0.5 bg-slate-800/70 hover:bg-slate-700 text-slate-300 rounded transition-colors whitespace-nowrap"
-              title="Re-segment captions into standard poetic 5-7 word lines"
-            >
-              Classic (5-7 words)
-            </button>
-          </div>
-
-          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={followPlayhead}
-              onChange={(e) => setFollowPlayhead(e.target.checked)}
-              className="rounded border-slate-700 bg-slate-900 text-amber-500"
-            />
-            Follow video
-          </label>
-          </>}
         </div>
 
         <div className="flex items-center gap-2">

@@ -24,7 +24,7 @@ import {
   RenderStatusEvent,
 } from './types/studio';
 import { createInitialSampleJobs } from './utils/samplePresets';
-import { detectSilentGapsForEmojis } from './utils/urduSegmenter';
+import { detectSilentGapsForEmojis, parseSrtOrVtt } from './utils/urduSegmenter';
 import { VideoStageCompositor } from './components/VideoStageCompositor';
 import { CaptionEditorPanel } from './components/CaptionEditorPanel';
 import { StyleAndEmojiPanel } from './components/StyleAndEmojiPanel';
@@ -386,6 +386,34 @@ export default function App() {
       setFlowStage('edit');
       setCurrentTime(0);
       setIsPlaying(false);
+    }
+  };
+
+  /** Replaces the open clip's captions with ones from a subtitle file (⋯ menu → Import subtitles). */
+  const subtitleInputRef = useRef<HTMLInputElement | null>(null);
+  const handleSubtitleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const project = activeJob.project;
+      const imported = parseSrtOrVtt(await file.text(), project.video.duration);
+      if (imported.length === 0) {
+        showMessage('No usable subtitles found in that file. Choose a valid .srt or .vtt file.', 'error');
+        return;
+      }
+      if (project.captions.length > 0 && !window.confirm(`Replace the ${project.captions.length} current captions with the ${imported.length} from "${file.name}"?`)) return;
+      const allWords = imported.flatMap((c) => c.words || []);
+      handleUpdateProject({
+        ...project,
+        captions: imported,
+        emojiSegments: detectSilentGapsForEmojis(imported, project.video.duration, project.style.emojis),
+        words: allWords.length > 0 ? allWords : project.words,
+      });
+      setActiveTab('captions');
+      showMessage(`Loaded ${imported.length} captions from ${file.name}.`);
+    } catch {
+      showMessage('Could not read that subtitle file.', 'error');
     }
   };
 
@@ -766,12 +794,22 @@ export default function App() {
           <HelpAndMore
             onTour={() => setTourOpen(true)}
             onOpenProjectFile={() => setIsProjectFileOpen(true)}
+            onImportSubtitles={showWelcome ? undefined : () => subtitleInputRef.current?.click()}
             onOpenApiSettings={() => {
               setApiKeyDraft('');
               setApiKeyMessage('');
               setIsApiKeySettingsOpen(true);
             }}
             onOpenSystemSetup={() => setIsSystemSetupOpen(true)}
+          />
+          <input
+            ref={subtitleInputRef}
+            type="file"
+            accept=".srt,.vtt,text/plain"
+            onChange={handleSubtitleFile}
+            className="hidden"
+            aria-hidden="true"
+            tabIndex={-1}
           />
 
           {!showWelcome && <label className="px-3.5 sm:px-4 py-2 text-xs font-semibold text-on-accent bg-amber-500 hover:bg-amber-400 rounded-lg cursor-pointer transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5">
@@ -1275,7 +1313,6 @@ export default function App() {
                 {activeTab === 'captions' && (
                   <CaptionEditorPanel
                     captions={activeJob.project.captions}
-                    words={activeJob.project.words}
                     videoDuration={activeJob.project.video.duration}
                     currentTime={currentTime}
                     onUpdateCaptions={(nextCaptions) =>
@@ -1284,21 +1321,6 @@ export default function App() {
                         captions: nextCaptions,
                       })
                     }
-                    onImportCaptions={(importedCaptions) => {
-                      const detected = detectSilentGapsForEmojis(
-                        importedCaptions,
-                        activeJob.project.video.duration,
-                        activeJob.project.style.emojis
-                      );
-                      const allWords = importedCaptions.flatMap((c) => c.words || []);
-                      handleUpdateProject({
-                        ...activeJob.project,
-                        captions: importedCaptions,
-                        emojiSegments: detected,
-                        words: allWords.length > 0 ? allWords : activeJob.project.words,
-                      });
-                      showMessage(`Loaded ${importedCaptions.length} captions.`);
-                    }}
                     onSeek={(t) => setCurrentTime(t)}
                   />
                 )}
