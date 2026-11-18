@@ -790,59 +790,21 @@ function persistJobFiles(job: JobRecord): void {
   fs.writeFileSync(path.join(jobDir, 'captions.srt'), generateSrtContent(job.project.captions), 'utf-8');
 }
 
-/**
- * Older versions wrote a Hyperframes HTML export into every job folder on each save: two index.html
- * pages, a render script, copies of the fonts and a full copy of the video (input.mp4). Nothing uses
- * them any more, so remove them. The video copy is only removed when the uploaded original is still
- * there with the same size, and rendered videos in out/ are left alone.
- */
 /** Temporary lossless audio written for one transcription run (see POST /api/jobs/:id/transcribe). */
 const TIMING_WAV_NAME = 'audio-16k.wav';
 
-function removeHtmlExportLeftovers(job: JobRecord): void {
-  const jobDir = path.join(DATA_ROOT, job.id);
-  const remove = (target: string, recursive = false) => {
-    try {
-      fs.rmSync(target, { force: true, recursive });
-    } catch {}
-  };
-  remove(path.join(jobDir, 'index.html'));
-  remove(path.join(jobDir, 'index.overlay.html'));
-  remove(path.join(jobDir, 'render-windows.cmd'));
-  remove(path.join(jobDir, 'overlay', 'index.html'));
-  remove(path.join(jobDir, TIMING_WAV_NAME)); // left behind if the app closed mid-transcription
-
-  const copy = path.join(jobDir, 'input.mp4');
-  const originalName = path.basename(job.project?.video?.file || '');
-  const original = originalName ? path.join(UPLOAD_ROOT, originalName) : '';
+/** Deletes the temporary transcription audio left behind if the app closed mid-transcription. */
+function removeStaleTimingAudio(job: JobRecord): void {
   try {
-    if (original && fs.existsSync(copy) && fs.existsSync(original) && fs.statSync(copy).size === fs.statSync(original).size) {
-      remove(copy);
-    }
+    fs.rmSync(path.join(DATA_ROOT, job.id, TIMING_WAV_NAME), { force: true });
   } catch {}
-
-  const fontsDir = path.join(jobDir, 'fonts');
-  try {
-    for (const name of fs.existsSync(fontsDir) ? fs.readdirSync(fontsDir) : []) {
-      // Only drop copies whose original is still in the shared font folders.
-      if (fs.existsSync(path.join(FONT_ROOT, name)) || fs.existsSync(path.join(BUNDLED_FONT_ROOT, name))) {
-        remove(path.join(fontsDir, name));
-      }
-    }
-  } catch {}
-  for (const dir of ['overlay', 'fonts', 'out']) {
-    try {
-      const full = path.join(jobDir, dir);
-      if (fs.existsSync(full) && fs.readdirSync(full).length === 0) fs.rmdirSync(full);
-    } catch {}
-  }
 }
 
 function loadExistingJobsFromDisk(): void {
   for (const sampleJob of createInitialSampleJobs()) {
     jobsMap.set(sampleJob.id, sampleJob);
     persistJobFiles(sampleJob);
-    removeHtmlExportLeftovers(sampleJob);
+    removeStaleTimingAudio(sampleJob);
   }
 
   try {
@@ -894,7 +856,7 @@ function loadExistingJobsFromDisk(): void {
             persistJobFiles(loadedJob);
           } catch {}
         }
-        removeHtmlExportLeftovers(loadedJob);
+        removeStaleTimingAudio(loadedJob);
         if (loadedJob.project && upgradeLegacyConfidence(loadedJob.project)) {
           try {
             persistJobFiles(loadedJob);
@@ -2223,69 +2185,8 @@ app.post('/api/system/setup/use-model', async (req, res) => {
   res.json({ selected: true, status: await getSystemSetupStatus() });
 });
 
-/** Loudness over time for the timeline (about 100 values per second, 0-255). Cached beside the clip. */
+/** Loudness peaks per second for the timeline waveform (see /api/media-waveform/:file). */
 const WAVEFORM_PER_SECOND = 100;
-app.get('/api/jobs/:id/waveform', async (req, res) => {
-  const job = jobsMap.get(req.params.id);
-  if (!job) {
-    res.status(404).json({ error: 'Job not found' });
-    return;
-  }
-  const empty = { peaks: [] as number[], perSecond: WAVEFORM_PER_SECOND };
-  const mediaName = path.basename(job.project.video?.file || '');
-  const mediaPath = mediaName ? path.join(UPLOAD_ROOT, mediaName) : '';
-  if (!mediaPath || !fs.existsSync(mediaPath)) {
-    res.json(empty);
-    return;
-  }
-  const jobDir = path.join(DATA_ROOT, job.id);
-  const cachePath = path.join(jobDir, 'waveform.json');
-  let signature = '';
-  try {
-    const stat = fs.statSync(mediaPath);
-    signature = `${stat.size}:${Math.round(stat.mtimeMs)}:${WAVEFORM_PER_SECOND}`;
-    if (fs.existsSync(cachePath)) {
-      const cached = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
-      if (cached?.signature === signature && Array.isArray(cached.peaks)) {
-        res.json({ peaks: cached.peaks, perSecond: WAVEFORM_PER_SECOND });
-        return;
-      }
-    }
-  } catch {}
-
-  try {
-    const sampleRate = 8000;
-    const { stdout } = (await execFileAsync(
-      process.env.FFMPEG_PATH || 'ffmpeg',
-      ['-v', 'error', '-i', mediaPath, '-vn', '-ac', '1', '-ar', String(sampleRate), '-f', 's16le', '-'],
-      { encoding: 'buffer', maxBuffer: 256 * 1024 * 1024, timeout: 90_000, windowsHide: true } as any
-    )) as unknown as { stdout: Buffer };
-    const perBucket = Math.max(1, Math.floor(sampleRate / WAVEFORM_PER_SECOND));
-    const buckets = Math.floor(stdout.length / 2 / perBucket);
-    const raw = new Float32Array(buckets);
-    for (let b = 0; b < buckets; b++) {
-      let peak = 0;
-      const base = b * perBucket * 2;
-      for (let i = 0; i < perBucket; i++) {
-        const v = Math.abs(stdout.readInt16LE(base + i * 2));
-        if (v > peak) peak = v;
-      }
-      raw[b] = peak / 32768;
-    }
-    // Scale so a normal loud passage reaches the top: use the 98th percentile as full height.
-    const sorted = Float32Array.from(raw).sort();
-    const ref = Math.max(0.02, sorted[Math.floor(sorted.length * 0.98)] || 0.02);
-    const peaks = Array.from(raw, (v) => Math.min(255, Math.round(Math.sqrt(Math.min(1, v / ref)) * 255)));
-    try {
-      fs.mkdirSync(jobDir, { recursive: true });
-      writeFileAtomic(cachePath, JSON.stringify({ signature, peaks }));
-    } catch {}
-    res.json({ peaks, perSecond: WAVEFORM_PER_SECOND });
-  } catch (err: any) {
-    console.warn('Waveform unavailable:', String(err?.message || err).split('\n')[0]);
-    res.json(empty);
-  }
-});
 
 /* ------------------------------------------------------------------ */
 /* Media library: own uploads, Pexels stock, per-file waveforms          */
