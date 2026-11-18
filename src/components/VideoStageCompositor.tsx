@@ -1735,7 +1735,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       const fin = await fetch(`/api/render/${renderId}/finish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ codec: encoderChoice.codec }),
+        body: JSON.stringify({ codec: encoderChoice.codec, cleanVoice: !!project.cleanVoice && !!wav }),
       });
       if (!fin.ok) throw new Error((await fin.json().catch(() => ({}))).error || 'Could not make the MP4.');
       renderId = null; // the server removes it after sending

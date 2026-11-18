@@ -344,8 +344,10 @@ export const ExportStep: React.FC<{
   progress?: number;
   phase?: string;
   onSave: (mode: 'composite' | 'overlay', format: 'mp4' | 'webm') => void;
+  cleanVoice?: boolean;
+  onCleanVoiceChange?: (on: boolean) => void;
   onBack: () => void;
-}> = ({ captionCount, srtHref, srtName, recording, converting, error, progress, phase, onSave, onBack }) => {
+}> = ({ captionCount, srtHref, srtName, recording, converting, error, progress, phase, onSave, cleanVoice, onCleanVoiceChange, onBack }) => {
   const busy = recording || converting;
   const framed = recording && typeof progress === 'number';
   return (
@@ -373,6 +375,22 @@ export const ExportStep: React.FC<{
             ? 'Making your MP4...'
             : 'Download video (MP4)'}
         </button>
+
+        {onCleanVoiceChange && (
+          <label className="mt-4 inline-flex items-start gap-2 text-left text-sm text-slate-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={!!cleanVoice}
+              disabled={busy}
+              onChange={(e) => onCleanVoiceChange(e.target.checked)}
+              className="mt-1 accent-amber-500"
+            />
+            <span>
+              Clean up voice
+              <span className="block text-xs text-slate-500">Reduces background noise and evens out the loudness. Used in the MP4 only.</span>
+            </span>
+          </label>
+        )}
 
         {framed && (
           <div className="mx-auto mt-4 max-w-sm text-left">

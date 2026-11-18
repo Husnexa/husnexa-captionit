@@ -2773,6 +2773,9 @@ app.post('/api/render/:id/finish', express.json(), async (req, res) => {
     return;
   }
   const hasAudio = fs.existsSync(path.join(dir, 'audio.wav'));
+  // "Clean up voice": FFT noise reduction, then loudness normalisation (-16 LUFS, a common level for
+  // phones and social video). loudnorm resamples to 192 kHz, so go back to 48 kHz after it.
+  const cleanFilter = hasAudio && req.body?.cleanVoice === true ? ['-af', 'afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000'] : [];
   const outPath = path.join(dir, 'out.mp4');
   // Raw H.264 has no timestamps of its own: -framerate gives every frame its time. (No -shortest:
   // with copied raw H.264 it cuts the sound to nothing, and picture and sound are equally long.)
@@ -2792,7 +2795,7 @@ app.post('/api/render/:id/finish', express.json(), async (req, res) => {
         ...videoIn,
         ...(hasAudio ? ['-i', path.join(dir, 'audio.wav')] : []),
         '-map', '0:v:0',
-        ...(hasAudio ? ['-map', '1:a:0', '-c:a', 'aac', '-b:a', '160k'] : []),
+        ...(hasAudio ? ['-map', '1:a:0', '-c:a', 'aac', '-b:a', '160k', ...cleanFilter] : []),
         ...videoOut,
         '-movflags', '+faststart',
         outPath,

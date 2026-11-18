@@ -12,7 +12,8 @@ import {
   resolveVideoClips,
   transitionAt as findTransition,
   cutsOf,
-  videoClipGainAt,
+  footageClipAt,
+  footageGainAt,
 } from '../utils/clipTimeline';
 
 /**
@@ -237,7 +238,7 @@ export function useMediaEngine(
 
     for (const [id, el] of elements.current) {
       const isVideo = el instanceof HTMLVideoElement;
-      const vClip = isVideo ? clipAt(vClips.filter((c) => c.mediaId === id), t) : null;
+      const vClip = isVideo ? footageClipAt(vClips, id, t) : null;
       const aClip = clipAt(aClips.filter((c) => c.mediaId === id), t);
       const clip: VideoClip | AudioClip | null = vClip ?? aClip;
       let gain = 0;
@@ -261,7 +262,7 @@ export function useMediaEngine(
           if (!el.paused) el.pause();
           if (drift > 0.03) el.currentTime = want;
         }
-        gain = vClip ? videoClipGainAt(vClip, p.layers) : audioClipGainAt(aClip!, t, p.layers, speaking);
+        gain = vClip ? footageGainAt(vClips, vClip, t, p.layers) : audioClipGainAt(aClip!, t, p.layers, speaking);
       } else {
         if (!el.paused) el.pause();
         // Get the next clip of this file ready so it starts without a stall

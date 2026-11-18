@@ -415,3 +415,72 @@ export function transitionOnAllCuts(clips: VideoClip[], transition: ClipTransiti
     return { ...c, transition: { type: transition.type, duration: round2(Math.min(transition.duration, transitionLimit(cut.prev, c))) } };
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* Sound across transitions                                              */
+/* ------------------------------------------------------------------ */
+
+/** Same file and the second clip carries on right where the first stopped (e.g. a split clip). */
+function isContinuous(prev: VideoClip, next: VideoClip): boolean {
+  return prev.mediaId === next.mediaId && Math.abs(next.inPoint - prev.outPoint) <= CUT_GAP;
+}
+
+/**
+ * How far a footage clip's sound reaches past its own ends so it can be crossfaded over a cut:
+ * `lead` seconds before it starts and `tail` seconds after it ends (half of the transition each).
+ * Only where the neighbour is another file (the same file cannot be heard at two places at once)
+ * and, for the lead, only as far as the file has sound before the in point.
+ */
+export function footageReach(clips: VideoClip[], clip: VideoClip): { lead: number; tail: number } {
+  let lead = 0;
+  let tail = 0;
+  for (const cut of cutsOf(clips)) {
+    if (!cut.next.transition) continue;
+    const half = effectiveTransitionSeconds(cut) / 2;
+    if (cut.next.id === clip.id && cut.prev.mediaId !== clip.mediaId) lead = Math.min(half, Math.max(0, clip.inPoint));
+    if (cut.prev.id === clip.id && cut.next.mediaId !== clip.mediaId) tail = half;
+  }
+  return { lead, tail };
+}
+
+/**
+ * The footage clip of one file whose sound is heard at time t: the clip playing there or, around a
+ * cut with a transition, the clip whose sound reaches over it.
+ */
+export function footageClipAt(clips: VideoClip[], mediaId: string, t: number): VideoClip | null {
+  const own = clips.filter((c) => c.mediaId === mediaId);
+  const playing = clipAt(own, t);
+  if (playing) return playing;
+  for (const c of own) {
+    const { lead, tail } = footageReach(clips, c);
+    if ((lead > 0 && t >= c.start - lead && t < c.start) || (tail > 0 && t >= clipEnd(c) && t < clipEnd(c) + tail)) return c;
+  }
+  return null;
+}
+
+/**
+ * Crossfade multiplier (0-1) for a footage clip's sound at time t. Equal-power curves follow the same
+ * progress as the picture transition (centred on the cut), so the two sounds blend without a dip in
+ * loudness. Where the neighbour is the same file the fade stays inside the clip's own half.
+ */
+export function crossfadeGainAt(clips: VideoClip[], clip: VideoClip, t: number): number {
+  let g = 1;
+  for (const cut of cutsOf(clips)) {
+    if (!cut.next.transition) continue;
+    const incoming = cut.next.id === clip.id;
+    const outgoing = cut.prev.id === clip.id;
+    if (!incoming && !outgoing) continue;
+    if (isContinuous(cut.prev, cut.next)) continue;
+    const d = effectiveTransitionSeconds(cut);
+    const sameFile = cut.prev.mediaId === cut.next.mediaId;
+    const p = clamp((t - (cut.at - d / 2)) / d, 0, 1);
+    if (incoming) g *= Math.sin((sameFile ? clamp((p - 0.5) * 2, 0, 1) : p) * Math.PI / 2);
+    else g *= Math.cos((sameFile ? clamp(p * 2, 0, 1) : p) * Math.PI / 2);
+  }
+  return g;
+}
+
+/** Loudness (0-1) of a footage clip's own sound at time t, including the crossfade over its cuts. */
+export function footageGainAt(clips: VideoClip[], clip: VideoClip, t: number, layers: LayerSettings | undefined): number {
+  return videoClipGainAt(clip, layers) * crossfadeGainAt(clips, clip, t);
+}
