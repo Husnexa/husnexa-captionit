@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSilenceLog, leadingSilence, planChunks, mergeChunkPhrases, CHUNK_OVERLAP_SEC } from '../utils/chunkPlan.ts';
+import { parseSilenceLog, leadingSilence, planChunks, mergeChunkPhrases, CHUNK_OVERLAP_SEC, loudnessEnvelope, quietestPoint, readWavPcm16 } from '../utils/chunkPlan.ts';
 
 describe('parseSilenceLog', () => {
   it('reads every silence, and an open one runs to the end', () => {
@@ -125,5 +125,50 @@ describe('mergeChunkPhrases', () => {
       { span: second, phrases: null },
     ]);
     assert.deepEqual(merged.map((p) => p.text), ['ایک', 'دو']);
+  });
+});
+
+describe('cutting at the quietest moment', () => {
+  /** Loud everywhere (music), with a quieter dip at `dip` seconds. */
+  const levels = (seconds: number, dip: number) =>
+    Array.from({ length: seconds * 20 }, (_, i) => (Math.abs(i / 20 - dip) < 0.2 ? 0.05 : 0.4 + 0.05 * Math.sin(i)));
+
+  it('finds the quiet dip near the target', () => {
+    const t = quietestPoint({ windowSec: 0.05, levels: levels(90, 33.4) }, 18, 40, 30);
+    assert.ok(t !== null && Math.abs(t - 33.4) < 0.15);
+  });
+
+  it('moves a cut without silence to the dip, keeping the overlap', () => {
+    const spans = planChunks(90, [], 30, 18, 40, { windowSec: 0.05, levels: levels(90, 26.2) });
+    assert.ok(Math.abs(spans[0].end - 26.2) < 0.15);
+    assert.equal(spans[0].cleanCut, false);
+    assert.equal(spans[0].extractEnd, Math.round((spans[0].end + CHUNK_OVERLAP_SEC) * 100) / 100);
+    assert.equal(spans[spans.length - 1].end, 90);
+  });
+
+  it('still prefers a real silence', () => {
+    const spans = planChunks(60, [{ start: 29, end: 30 }], 30, 18, 40, { windowSec: 0.05, levels: levels(60, 22) });
+    assert.equal(spans[0].end, 29.5);
+    assert.equal(spans[0].cleanCut, true);
+  });
+
+  it('reads a 16-bit WAV and measures its loudness', () => {
+    const rate = 1000;
+    const frames = 200;
+    const buf = new Uint8Array(44 + frames * 2);
+    const v = new DataView(buf.buffer);
+    const put = (o: number, s: string) => [...s].forEach((c, i) => (buf[o + i] = c.charCodeAt(0)));
+    put(0, 'RIFF'); v.setUint32(4, 36 + frames * 2, true); put(8, 'WAVE');
+    put(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    put(36, 'data'); v.setUint32(40, frames * 2, true);
+    for (let i = 0; i < frames; i++) v.setInt16(44 + i * 2, i < 100 ? 16384 : 0, true);
+    const wav = readWavPcm16(buf);
+    assert.ok(wav);
+    assert.equal(wav!.rate, 1000);
+    const env = loudnessEnvelope(wav!.samples, wav!.rate, 0.05);
+    assert.equal(env.levels.length, 4);
+    assert.ok(Math.abs(env.levels[0] - 0.5) < 1e-3 && env.levels[3] === 0);
+    assert.equal(readWavPcm16(new Uint8Array(10)), null);
   });
 });
