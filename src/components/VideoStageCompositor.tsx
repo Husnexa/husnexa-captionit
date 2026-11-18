@@ -15,6 +15,8 @@ import {
   Droplets,
   Trash2,
   Plus,
+  ScanFace,
+  X,
 } from 'lucide-react';
 import {
   ASPECT_DIMENSIONS,
@@ -41,6 +43,8 @@ import { batchFileName, batchPatch, framingSnapshot } from '../utils/exportPrese
 import { clipAt, clipEnd, mediaTimeAt, transitionAt as findTransition } from '../utils/clipTimeline';
 import { EncodedVideoSink, EXPORT_FPS, pickVideoEncoder, renderSoundMix } from '../utils/exportRender';
 import type { VideoClip } from '../types/studio';
+import { blurRectAt, moveTrackedRegion, reframedFraming, reframeTrackFor, shouldReframe, trackAt } from '../utils/reframe';
+import { useAutoReframe } from './useAutoReframe';
 
 /** Where renderFrame gets its pictures: the live players (preview) or prepared frames (Save Video). */
 interface FrameSource {
@@ -130,7 +134,7 @@ function drawBlurEffects(
 
   for (const r of regions) {
     if (!isBlurRegionActive(r, t)) continue;
-    const fr = pictureRectToFrame(r, box, srcW, srcH);
+    const fr = pictureRectToFrame(blurRectAt(r, t), box, srcW, srcH);
     const x0 = Math.max(0, Math.floor(fr.x));
     const y0 = Math.max(0, Math.floor(fr.y));
     const x1 = Math.min(W, Math.ceil(fr.x + fr.w));
@@ -652,16 +656,42 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   /** Size of the picture showing at the playhead. */
   const pictureSize = () => {
     const v = engine.visualAt(currentTime);
-    return { srcW: v?.width || nativeW, srcH: v?.height || nativeH };
+    return { srcW: v?.width || nativeW, srcH: v?.height || nativeH, visual: v };
   };
 
-  /** Where the picture lands on the frame right now. While cropping, the whole picture is fitted. */
-  const currentVideoBox = (srcW: number, srcH: number): VideoBox =>
-    cropEditing
-      ? computeVideoBox({ frameW: dims.width, frameH: dims.height, srcW, srcH, crop: FULL_RECT, fitMode: 'contain', zoom: 1, panX: 0, panY: 0 })
-      : computeVideoBox({ frameW: dims.width, frameH: dims.height, srcW, srcH, crop: savedCrop, fitMode, zoom, panX, panY });
+  /**
+   * Where the picture lands on the frame. While cropping, the whole picture is fitted. With an
+   * auto-reframe track for the picture's file, its focus at that second of the file is centred and
+   * the manual pan is added on top.
+   */
+  const currentVideoBox = (srcW: number, srcH: number, at?: Pick<Visual, 'mediaId' | 'mediaTime'> | null): VideoBox => {
+    if (cropEditing) {
+      return computeVideoBox({ frameW: dims.width, frameH: dims.height, srcW, srcH, crop: FULL_RECT, fitMode: 'contain', zoom: 1, panX: 0, panY: 0 });
+    }
+    const base = { frameW: dims.width, frameH: dims.height, srcW, srcH, crop: savedCrop, fitMode, zoom, panX, panY };
+    const track = reframeTrackFor(video.reframe, at?.mediaId);
+    const key = track ? trackAt(track, at?.mediaTime ?? 0) : null;
+    return computeVideoBox({ ...base, ...reframedFraming(base, key) });
+  };
 
   const duration = video.duration || 42.0;
+
+  // Auto-reframe (follow the face when the frame shape differs from the footage) and "Follow face" blur areas
+  const faces = useAutoReframe({
+    clips: engine.videoClips,
+    media: engine.media,
+    video,
+    duration,
+    frameFor: (aspect) => (aspect === 'original' ? { width: nativeW, height: nativeH } : ASPECT_DIMENSIONS[aspect]),
+    onUpdateVideoMeta,
+  });
+  const reframeTracks = video.reframe?.tracks ?? {};
+  const hasReframe = Object.keys(reframeTracks).length > 0;
+  const reframeOn = hasReframe && video.reframe?.enabled !== false;
+  /** Whether the track is used for the current shape (Fill and a different shape). */
+  const reframeApplies =
+    reframeOn &&
+    shouldReframe({ frameW: dims.width, frameH: dims.height, srcW: nativeW, srcH: nativeH, crop: savedCrop, fitMode });
 
   // While paused, show the right frame of the right clip; when playing starts, start the sound mix
   useEffect(() => {
@@ -755,7 +785,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           const vid = visual.source;
           const srcW = visual.width || W;
           const srcH = visual.height || H;
-          const box = currentVideoBox(srcW, srcH);
+          const box = currentVideoBox(srcW, srcH, visual);
           const srcRatio = box.sw / box.sh;
           const dstRatio = W / H;
 
@@ -1341,8 +1371,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
   /* ---------------- Crop and blur boxes (drawn as HTML over the canvas) ---------------- */
 
-  const { srcW: pictureW, srcH: pictureH } = pictureSize();
-  const stageBox = currentVideoBox(pictureW, pictureH);
+  const { srcW: pictureW, srcH: pictureH, visual: stageVisual } = pictureSize();
+  const stageBox = currentVideoBox(pictureW, pictureH, stageVisual);
   const toFramePct = (r: FrameRect) => {
     const f = pictureRectToFrame(r, stageBox, pictureW, pictureH);
     return {
@@ -1447,7 +1477,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       const region = blurRegions.find((r) => r.id === target.dataset.box);
       if (!region) return;
       setSelectedBlurId(region.id);
-      boxDragRef.current = { ...base, kind: 'blur', id: region.id, start: region };
+      boxDragRef.current = { ...base, kind: 'blur', id: region.id, start: blurRectAt(region, currentTime) };
     } else {
       // On empty space: a click blurs that spot, a drag draws a new blur area
       boxDragRef.current = { ...base, kind: 'draw', handle: 'se', start: { x: startPic.x, y: startPic.y, w: 0, h: 0 } };
@@ -1469,7 +1499,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     if (drag.kind === 'crop') {
       setCropDraft(dragRect(drag.start, drag.handle, dx, dy, { aspect: cropAspect }));
     } else if (drag.kind === 'blur' && drag.id) {
-      updateBlurRegion(drag.id, fitRectInto(dragRect(drag.start, drag.handle, dx, dy, { keepInside: false }), blurArea));
+      const region = blurRegions.find((r) => r.id === drag.id);
+      const moved = fitRectInto(dragRect(drag.start, drag.handle, dx, dy, { keepInside: false }), blurArea);
+      // A box that follows a face: the whole track moves with it
+      updateBlurRegion(drag.id, region?.track ? moveTrackedRegion(region, moved, currentTime) : moved);
     } else if (drag.kind === 'draw') {
       const clampX = (v: number) => Math.max(blurArea.x, Math.min(blurArea.x + blurArea.w, v));
       const clampY = (v: number) => Math.max(blurArea.y, Math.min(blurArea.y + blurArea.h, v));
@@ -1731,7 +1764,9 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       /** A clip's picture at a time in its file: a prepared frame, or the picture itself. */
       const clipPicture = (c: VideoClip, fileTime: number, timelineTime: number): Visual | null => {
         const key = frameKey(c, fileTime);
-        return key ? asVisual(ready.get(key)) : engine.visualAt(timelineTime);
+        if (!key) return engine.visualAt(timelineTime);
+        const v = asVisual(ready.get(key));
+        return v ? { ...v, mediaId: c.mediaId, mediaTime: fileTime } : null;
       };
       const source: FrameSource = {
         visualAt: (t) => {
@@ -1977,6 +2012,28 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
           <button
             type="button"
+            onClick={() => (faces.job ? faces.cancel() : void faces.runReframe())}
+            disabled={!engine.hasPicture || isRecordingBrowser || (!!faces.job && faces.job.kind !== 'reframe')}
+            aria-pressed={reframeOn}
+            className={`px-2 py-1 text-xs font-medium rounded-md border flex items-center gap-1 whitespace-nowrap transition-colors disabled:opacity-40 ${
+              reframeOn || faces.job?.kind === 'reframe'
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+            }`}
+            title={
+              faces.job?.kind === 'reframe'
+                ? 'Stop finding faces'
+                : hasReframe
+                  ? 'Find the faces again (after adding or changing footage)'
+                  : "Keep the speaker's face in the frame: finds faces in the footage and moves the frame with them (turns a landscape clip into a 9:16 one)"
+            }
+          >
+            {faces.job?.kind === 'reframe' ? <X className="w-3.5 h-3.5" /> : <ScanFace className="w-3.5 h-3.5" />}
+            {faces.job?.kind === 'reframe' ? `${Math.round(faces.job.progress * 100)}%` : 'Auto-reframe'}
+          </button>
+
+          <button
+            type="button"
             onClick={() => (cropEditing ? finishCrop(true) : openTool('crop'))}
             aria-pressed={cropEditing}
             disabled={!engine.hasPicture || isRecordingBrowser}
@@ -2092,6 +2149,36 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               <p className="mt-1 text-[11px] text-slate-500">
                 Drag a caption to move all captions there. Hold Shift to skip the centre snap.
               </p>
+
+              {hasReframe && (
+                <div className="mt-3 rounded-lg border border-slate-700 bg-app p-2 text-[11px] text-slate-300">
+                  <label className="flex items-center gap-2 cursor-pointer font-medium">
+                    <input
+                      type="checkbox"
+                      checked={reframeOn}
+                      onChange={(e) => onUpdateVideoMeta?.({ reframe: { tracks: reframeTracks, enabled: e.target.checked } })}
+                      className="rounded border-slate-600 bg-slate-900 text-amber-500"
+                    />
+                    <ScanFace className="w-3 h-3 text-amber-400" /> Follow faces (auto-reframe)
+                  </label>
+                  <p className="mt-1 text-slate-500">
+                    {!reframeOn
+                      ? 'Off: the video is framed by hand.'
+                      : reframeApplies
+                        ? 'Dragging the picture nudges it on top of the face tracking.'
+                        : fitMode !== 'cover'
+                          ? 'Used with "Fill" only: pick Fill above to follow the faces.'
+                          : "Not needed: the frame already has the footage's shape."}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateVideoMeta?.({ reframe: undefined })}
+                    className="mt-1.5 text-amber-300 hover:text-amber-200 font-medium"
+                  >
+                    Clear auto-reframe
+                  </button>
+                </div>
+              )}
 
               {(zoom !== 1 || panX !== 0 || panY !== 0) && (
                 <button
@@ -2294,6 +2381,38 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                   </button>
                 )}
               </span>
+              {faces.job?.kind === 'follow' ? (
+                <button
+                  type="button"
+                  onClick={faces.cancel}
+                  className="px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-200 flex items-center gap-1"
+                  title="Stop following the face"
+                >
+                  <X className="w-3 h-3" /> {Math.round(faces.job.progress * 100)}%
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={!!shownBlur.track}
+                  disabled={!!faces.job}
+                  onClick={() =>
+                    shownBlur.track
+                      ? updateBlurRegion(shownBlur.id, { ...blurRectAt(shownBlur, currentTime), track: undefined })
+                      : void faces.runFollow(shownBlur, currentTime)
+                  }
+                  className={`px-1.5 py-0.5 rounded border flex items-center gap-1 ${
+                    shownBlur.track ? 'border-amber-500 bg-amber-500/15 text-amber-100' : 'border-slate-700 hover:bg-slate-800'
+                  }`}
+                  title={
+                    shownBlur.track
+                      ? 'Following a face. Click to keep the area still again (after changing its times, switch off and on to follow again).'
+                      : 'Put the area on a face at the playhead, then click: the area moves with that face'
+                  }
+                >
+                  <ScanFace className="w-3 h-3" /> Follow face
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => removeBlurRegion(shownBlur.id)}
@@ -2407,8 +2526,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                     className={`absolute cursor-move border-2 ${r.shape === 'ellipse' ? 'rounded-[50%]' : 'rounded-sm'} ${
                       selected ? 'border-amber-400' : 'border-dashed border-white/70'
                     } ${active ? '' : 'opacity-40'}`}
-                    style={toFramePct(r)}
-                    title={active ? `Area ${i + 1}` : `Area ${i + 1} (not shown at this moment)`}
+                    style={toFramePct(blurRectAt(r, currentTime))}
+                    title={active ? `Area ${i + 1}${r.track ? ' (follows a face)' : ''}` : `Area ${i + 1} (not shown at this moment)`}
                   >
                     <span className="pointer-events-none absolute left-1 top-0.5 rounded bg-slate-950/70 px-1 text-[10px] font-semibold text-amber-100">
                       {i + 1}
@@ -2426,6 +2545,36 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {(faces.job || faces.error) && !frameExport && (
+            <div className="absolute inset-x-3 top-3 z-20 rounded-lg bg-panel/95 px-3 py-2 text-xs text-slate-200 shadow-lg" role="status">
+              {faces.job ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium flex items-center gap-1.5">
+                      <ScanFace className="w-3.5 h-3.5 text-amber-400" /> {faces.job.label}
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <span className="font-mono tabular-nums text-slate-400">{Math.round(faces.job.progress * 100)}%</span>
+                      <button type="button" onClick={faces.cancel} className="px-2 py-0.5 rounded-md border border-slate-700 hover:bg-slate-800">
+                        Cancel
+                      </button>
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-800">
+                    <div className="h-full bg-amber-500 transition-[width]" style={{ width: `${Math.round(faces.job.progress * 100)}%` }} />
+                  </div>
+                </>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-red-300">{faces.error}</span>
+                  <button type="button" onClick={faces.clearError} className="p-0.5 rounded hover:bg-slate-800" aria-label="Close">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

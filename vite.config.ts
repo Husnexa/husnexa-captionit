@@ -1,12 +1,40 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import { readFileSync } from 'fs';
-import {defineConfig} from 'vite';
+import { existsSync, readFileSync } from 'fs';
+import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 // The app shows its version (from package.json) in the top-right menu
 const appVersion: string = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')).version;
+
+/**
+ * The face detector's WASM (auto-reframe) ships with the app so it works offline: served at /mediapipe/
+ * from node_modules in dev, written into dist/mediapipe/ by the build. Only the SIMD build is shipped
+ * (every current Chromium and Electron has WASM SIMD).
+ */
+const MEDIAPIPE_FILES = ['vision_wasm_internal.js', 'vision_wasm_internal.wasm'];
+const mediapipeDir = path.resolve(__dirname, 'node_modules/@mediapipe/tasks-vision/wasm');
+function mediapipeWasm(): Plugin {
+  return {
+    name: 'mediapipe-wasm',
+    configureServer(server) {
+      server.middlewares.use('/mediapipe', (req, res, next) => {
+        const name = (req.url || '').split('?')[0].replace(/^\//, '');
+        if (!MEDIAPIPE_FILES.includes(name)) return next();
+        res.setHeader('Content-Type', name.endsWith('.wasm') ? 'application/wasm' : 'text/javascript');
+        res.end(readFileSync(path.join(mediapipeDir, name)));
+      });
+    },
+    generateBundle() {
+      for (const name of MEDIAPIPE_FILES) {
+        const file = path.join(mediapipeDir, name);
+        if (!existsSync(file)) this.error(`Missing ${file}: run npm install`);
+        this.emitFile({ type: 'asset', fileName: `mediapipe/${name}`, source: readFileSync(file) });
+      }
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
@@ -16,6 +44,7 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      mediapipeWasm(),
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
@@ -54,6 +83,12 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
+            {
+              // Face detector for auto-reframe (large, so cached when first used instead of precached)
+              urlPattern: ({ url }) => url.pathname.startsWith('/mediapipe/') || url.pathname.startsWith('/models/'),
+              handler: 'CacheFirst',
+              options: { cacheName: 'face-detector', cacheableResponse: { statuses: [200] } },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

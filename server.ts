@@ -3492,7 +3492,7 @@ async function startServer() {
     }));
 
     // 3. Return 404 for any missing asset or media extension to prevent index.html injection
-    app.all(/\.(js|css|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot|json|map)$/, (_req, res) => {
+    app.all(/\.(js|css|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot|json|map|wasm|tflite)$/, (_req, res) => {
       res.status(404).type('text/plain').send('Asset not found');
     });
 
@@ -3514,7 +3514,7 @@ async function startServer() {
     } catch {
       if (fs.existsSync(distPath)) {
         app.use(express.static(distPath));
-        app.all(/\.(js|css|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot|json|map)$/, (_req, res) => {
+        app.all(/\.(js|css|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot|json|map|wasm|tflite)$/, (_req, res) => {
           res.status(404).type('text/plain').send('Asset not found');
         });
         app.get('*', (_req, res) => {

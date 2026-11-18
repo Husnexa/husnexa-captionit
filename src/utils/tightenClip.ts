@@ -231,10 +231,18 @@ export function applyCuts(project: CaptionsProject, cuts: { start: number; end: 
     const r = rippleSpan(e, ranges);
     return r ? [r] : [];
   });
+  // A "Follow face" track is in timeline seconds too: points inside a cut go, the rest move up
+  const rippleTrack = <T extends { track?: { t: number; cx: number; cy: number }[] }>(b: T): T => {
+    if (!b.track) return b;
+    const track = b.track
+      .filter((k) => !ranges.some((r) => k.t > r.start && k.t < r.end))
+      .map((k) => ({ ...k, t: mapTime(ranges, k.t) }));
+    return { ...b, track };
+  };
   const blurRegions = p.video.blurRegions?.flatMap((b) => {
-    if (b.start === undefined || b.end === undefined) return [b];
+    if (b.start === undefined || b.end === undefined) return [rippleTrack(b)];
     const r = rippleSpan({ ...b, start: b.start, end: b.end }, ranges);
-    return r ? [r] : [];
+    return r ? [rippleTrack(r)] : [];
   });
 
   return {
