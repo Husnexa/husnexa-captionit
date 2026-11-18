@@ -89,3 +89,13 @@ describe('style packs', () => {
     assert.equal(fromPreset.style.positionLocked, false);
   });
 });
+
+describe('caption animation in styles', () => {
+  it('a style replaces the previous animation', () => {
+    const project = createInitialSampleJobs()[0].project;
+    const animated = applyStylePack(project, byId('bounce-beat'));
+    assert.equal(animated.style.overlay?.animation, 'bounce');
+    const next = applyStylePack(animated, byId('quiet-minimal'));
+    assert.equal(next.style.overlay?.animation, undefined, 'animation must not leak into the next style');
+  });
+});

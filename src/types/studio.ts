@@ -42,6 +42,8 @@ export interface RetroGrading {
   vignette: number;
 }
 
+import type { CaptionAnimation } from '../utils/captionAnimation';
+export type { CaptionAnimation };
 export type CaptionLook = 'classic' | 'box' | 'outline' | 'neon';
 export type OverlayTint = 'none' | 'warm' | 'cool' | 'sepia' | 'mono' | 'rose';
 
@@ -52,6 +54,10 @@ export interface OverlayConfig {
   accentColor: string;
   /** Highlight the word being spoken in the accent color */
   wordHighlight: boolean;
+  /** How each caption comes in (or, for 'word-pop', how the spoken word pops). 'none' = as before. */
+  animation: CaptionAnimation;
+  /** 0.5 (slow) to 2 (fast) */
+  animationSpeed: number;
   grain: number; // 0 to 1
   lightLeaks: number; // 0 to 1
   glow: number; // 0 to 1
@@ -74,6 +80,8 @@ export const DEFAULT_OVERLAY: OverlayConfig = {
   captionColor: '#FFFFFF',
   accentColor: '#FACC15',
   wordHighlight: false,
+  animation: 'none',
+  animationSpeed: 1,
   grain: 0,
   lightLeaks: 0,
   glow: 0,

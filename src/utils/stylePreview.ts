@@ -2,6 +2,7 @@ import { resolveOverlay, StyleConfig } from '../types/studio';
 import { drawVideoEffects } from '../components/VideoStageCompositor';
 import { normalizeUrduText } from './urduSegmenter';
 import { clampCaptionPos, clampCenter } from './frameGeometry';
+import { ENTRY_SECONDS, WORD_POP_SECONDS, captionPoseAt, clampSpeed, wordPopScale } from './captionAnimation';
 
 export const PREVIEW_WIDTH = 520;
 export const PREVIEW_HEIGHT = 293;
@@ -74,7 +75,12 @@ export function drawStylePreview(
     const anchorX = clampCenter(wantX, fullW * fit + 60 * scale, W, margin);
     const anchorY = clampCenter(wantY, fontSize * 1.5, H, margin);
 
-    ctx.translate(anchorX, anchorY);
+    // A still can't move, so show the animation part-way through (same maths as the stage)
+    const speed = clampSpeed(ov.animationSpeed);
+    const pose = captionPoseAt(ov.animation, ENTRY_SECONDS * 0.6 / speed, 0, speed);
+    ctx.globalAlpha = pose.alpha;
+    ctx.translate(anchorX + pose.dx * fontSize, anchorY + pose.dy * fontSize);
+    ctx.scale(pose.scale, pose.scale);
     ctx.scale(fit, fit);
 
     if (retro && g && g.chromaticAberration > 0.02) {
@@ -114,12 +120,25 @@ export function drawStylePreview(
       if (ov.captionLook === 'neon') ctx.fillText(str, x, 0);
     };
 
-    if (ov.wordHighlight && tokens.length > 0) {
+    const wordPop = ov.animation === 'word-pop';
+    if ((ov.wordHighlight || wordPop) && tokens.length > 0) {
       // Urdu reads right to left: the first word sits at the right edge. Show the second word lit.
       const lit = tokens.length > 1 ? 1 : 0;
       tokens.forEach((tok, i) => {
         const before = i === 0 ? 0 : ctx.measureText(`${tokens.slice(0, i).join(' ')} `).width;
-        paint(tok, fullW / 2 - before, 'right', i === lit ? ov.accentColor : ov.captionColor);
+        const wordRight = fullW / 2 - before;
+        const color = i === lit && ov.wordHighlight ? ov.accentColor : ov.captionColor;
+        const popScale = wordPop && i === lit ? wordPopScale(WORD_POP_SECONDS * 0.4 / speed, 0, speed) : 1;
+        if (popScale !== 1) {
+          const wordW = ctx.measureText(tok).width;
+          ctx.save();
+          ctx.translate(wordRight - wordW / 2, 0);
+          ctx.scale(popScale, popScale);
+          paint(tok, wordW / 2, 'right', color);
+          ctx.restore();
+        } else {
+          paint(tok, wordRight, 'right', color);
+        }
       });
     } else {
       paint(text, 0, 'center', ov.captionColor);

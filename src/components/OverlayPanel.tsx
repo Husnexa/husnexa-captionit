@@ -1,6 +1,7 @@
 import React from 'react';
 import { RotateCcw } from 'lucide-react';
 import {
+  CaptionAnimation,
   CaptionLook,
   CaptionsProject,
   DEFAULT_OVERLAY,
@@ -20,6 +21,16 @@ const LOOKS: { id: CaptionLook; label: string; hint: string }[] = [
   { id: 'box', label: 'Box', hint: 'Text on a dark plate, easy to read' },
   { id: 'outline', label: 'Outline', hint: 'Bold black edge around the letters' },
   { id: 'neon', label: 'Neon', hint: 'Glowing text in your accent color' },
+];
+
+const ANIMATIONS: { id: CaptionAnimation; label: string; hint: string }[] = [
+  { id: 'none', label: 'None', hint: 'Captions just appear' },
+  { id: 'fade', label: 'Fade', hint: 'Fades in' },
+  { id: 'pop', label: 'Pop', hint: 'Grows in with a bounce' },
+  { id: 'bounce', label: 'Bounce', hint: 'Drops in and bounces' },
+  { id: 'slide-up', label: 'Slide up', hint: 'Rises into place' },
+  { id: 'slide-in', label: 'Slide in', hint: 'Slides in from the right' },
+  { id: 'word-pop', label: 'Word pop', hint: 'Each spoken word pops' },
 ];
 
 const TINTS: { id: OverlayTint; label: string }[] = [
@@ -235,6 +246,39 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
             </div>
           )}
         </div>
+      </Section>
+
+      {/* Caption animation */}
+      <Section title="Caption animation" hint="How each caption comes in.">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {ANIMATIONS.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => patch({ animation: a.id })}
+              title={a.hint}
+              className={`px-3 py-2 rounded-lg border text-sm ${
+                ov.animation === a.id
+                  ? 'border-amber-500 bg-amber-500/15 text-amber-100'
+                  : 'border-slate-700 bg-panel text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              {a.label}
+              <span className="block text-[10px] text-slate-500 mt-0.5 leading-tight">{a.hint}</span>
+            </button>
+          ))}
+        </div>
+        {ov.animation !== 'none' && (
+          <Slider
+            label="Speed"
+            value={ov.animationSpeed}
+            min={0.5}
+            max={2}
+            step={0.05}
+            format={(v) => `${v.toFixed(2).replace(/0$/, '')}×`}
+            onChange={(v) => patch({ animationSpeed: v })}
+          />
+        )}
       </Section>
 
       {/* Visual effects */}
