@@ -45,7 +45,8 @@ export interface RetroGrading {
 }
 
 import type { CaptionAnimation } from '../utils/captionAnimation';
-export type { CaptionAnimation };
+import type { FilterId, FrameOverlay, ParticleKind } from '../utils/overlayFx';
+export type { CaptionAnimation, FilterId, FrameOverlay, ParticleKind };
 export type CaptionLook = 'classic' | 'box' | 'outline' | 'neon';
 export type OverlayTint = 'none' | 'warm' | 'cool' | 'sepia' | 'mono' | 'rose';
 
@@ -75,6 +76,20 @@ export interface OverlayConfig {
   titleText: string;
   titleSubtext: string;
   titleSeconds: number; // 1 to 6
+  /** Colour filter (see FILTERS in utils/overlayFx.ts) and how strong it is, 0 to 1. */
+  filter: FilterId;
+  filterAmount: number;
+  /** Picture adjustments, -1 to 1 (0 = unchanged); fade 0 to 1 lifts the blacks. */
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  warmth: number;
+  fade: number;
+  /** Moving overlay (snow, rain, hearts, sparkles, bokeh, film dust) and how much of it, 0 to 1. */
+  particles: ParticleKind;
+  particleAmount: number;
+  /** A frame drawn around the picture: camcorder REC marks or a film strip. */
+  frameOverlay: FrameOverlay;
 }
 
 export const DEFAULT_OVERLAY: OverlayConfig = {
@@ -99,6 +114,16 @@ export const DEFAULT_OVERLAY: OverlayConfig = {
   titleText: '',
   titleSubtext: '',
   titleSeconds: 2.5,
+  filter: 'none',
+  filterAmount: 1,
+  brightness: 0,
+  contrast: 0,
+  saturation: 0,
+  warmth: 0,
+  fade: 0,
+  particles: 'none',
+  particleAmount: 0.5,
+  frameOverlay: 'none',
 };
 
 export function resolveOverlay(style: { overlay?: Partial<OverlayConfig> }): OverlayConfig {

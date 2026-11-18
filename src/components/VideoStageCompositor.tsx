@@ -45,6 +45,8 @@ import { EncodedVideoSink, EXPORT_FPS, pickVideoEncoder, renderSoundMix } from '
 import type { VideoClip } from '../types/studio';
 import { blurRectAt, moveTrackedRegion, reframedFraming, reframeTrackFor, shouldReframe, trackAt } from '../utils/reframe';
 import { useAutoReframe } from './useAutoReframe';
+import { cssFilterString, filterRecipe, isNeutralRecipe, particleAt, particleCount, recDotOn, recTimecode } from '../utils/overlayFx';
+import type { ParticleKind } from '../utils/overlayFx';
 
 /** Where renderFrame gets its pictures: the live players (preview) or prepared frames (Save Video). */
 interface FrameSource {
@@ -274,7 +276,221 @@ const TINT_RGB: Record<string, string> = {
   rose: '255, 80, 140',
 };
 
-/** Film grain, light leaks, glow, tint, vignette and cinema bars, drawn over the picture. */
+let filterScratch: HTMLCanvasElement | null = null;
+
+/** Colour filter and adjustments: the picture redrawn through a canvas filter, then colour layers and lifted blacks. */
+function drawFilter(ctx: CanvasRenderingContext2D, W: number, H: number, ov: OverlayConfig) {
+  const recipe = filterRecipe(ov);
+  if (isNeutralRecipe(recipe)) return;
+  const css = cssFilterString(recipe);
+  if (css !== 'none') {
+    if (!filterScratch) filterScratch = document.createElement('canvas');
+    if (filterScratch.width !== W) filterScratch.width = W;
+    if (filterScratch.height !== H) filterScratch.height = H;
+    const sctx = filterScratch.getContext('2d');
+    if (sctx) {
+      sctx.clearRect(0, 0, W, H);
+      sctx.drawImage(ctx.canvas, 0, 0, W, H, 0, 0, W, H);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'copy';
+      ctx.filter = css;
+      ctx.drawImage(filterScratch, 0, 0);
+      ctx.restore();
+    }
+  }
+  ctx.save();
+  for (const layer of recipe.layers) {
+    ctx.globalCompositeOperation = layer.mode;
+    ctx.globalAlpha = Math.min(1, layer.alpha);
+    ctx.fillStyle = `rgb(${layer.rgb.join(',')})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+  if (recipe.fade > 0.005) {
+    // Lifted blacks: nothing gets darker than this grey
+    const v = Math.round(255 * recipe.fade);
+    ctx.globalCompositeOperation = 'lighten';
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+  ctx.restore();
+}
+
+const HEART_COLORS = ['#ff4d6d', '#ff8fab', '#ffffff'];
+const BOKEH_COLORS = ['255, 214, 150', '255, 170, 120', '200, 220, 255'];
+
+/** Snow, rain, hearts, sparkles, bokeh or film dust at time t (positions from particleAt, so every frame is reproducible). */
+function drawParticles(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, kind: ParticleKind, amount: number) {
+  const count = particleCount(kind, amount);
+  if (!count) return;
+  const short = Math.min(W, H);
+  ctx.save();
+  for (let i = 0; i < count; i++) {
+    const p = particleAt(kind, i, t);
+    if (p.alpha <= 0.01) continue;
+    const x = p.x * W;
+    const y = p.y * H;
+    const r = p.size * short;
+    ctx.globalAlpha = Math.min(1, p.alpha);
+    switch (kind) {
+      case 'snow': {
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, 'rgba(255,255,255,1)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        break;
+      }
+      case 'rain': {
+        ctx.strokeStyle = 'rgba(210,225,255,1)';
+        ctx.lineWidth = Math.max(1, short / 900);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - r * Math.sin(p.rotation), y - r);
+        ctx.stroke();
+        break;
+      }
+      case 'hearts': {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(p.rotation);
+        ctx.fillStyle = HEART_COLORS[p.hue % HEART_COLORS.length];
+        ctx.shadowColor = 'rgba(255,60,110,0.6)';
+        ctx.shadowBlur = r * 0.6;
+        ctx.beginPath();
+        ctx.moveTo(0, r * 0.35);
+        ctx.bezierCurveTo(-r, -r * 0.35, -r * 0.45, -r * 1.05, 0, -r * 0.45);
+        ctx.bezierCurveTo(r * 0.45, -r * 1.05, r, -r * 0.35, 0, r * 0.35);
+        ctx.fill();
+        ctx.restore();
+        break;
+      }
+      case 'sparkles': {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(p.rotation);
+        ctx.fillStyle = '#fffbe8';
+        ctx.shadowColor = 'rgba(255,240,180,0.9)';
+        ctx.shadowBlur = r * 1.5;
+        ctx.beginPath();
+        for (let k = 0; k < 8; k++) {
+          const len = k % 2 === 0 ? r : r * 0.22;
+          const a = (k / 8) * Math.PI * 2;
+          ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        break;
+      }
+      case 'bokeh': {
+        ctx.globalCompositeOperation = 'screen';
+        const rgb = BOKEH_COLORS[p.hue % BOKEH_COLORS.length];
+        const g = ctx.createRadialGradient(x, y, r * 0.2, x, y, r);
+        g.addColorStop(0, `rgba(${rgb},0.9)`);
+        g.addColorStop(0.75, `rgba(${rgb},0.55)`);
+        g.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+        break;
+      }
+      case 'dust': {
+        ctx.fillStyle = 'rgba(20,16,10,1)';
+        ctx.strokeStyle = 'rgba(235,230,215,1)';
+        if (p.hue === 1) {
+          // A thin vertical scratch
+          ctx.lineWidth = Math.max(1, short / 1100);
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x + Math.sin(p.rotation) * short * 0.02, H);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.ellipse(x, y, r, r * 0.6, p.rotation, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+    }
+  }
+  ctx.restore();
+}
+
+/** Camcorder viewfinder (REC dot, timecode, corner marks) or a film strip down both sides. */
+function drawFrameOverlay(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, scale: number, ov: OverlayConfig) {
+  if (ov.frameOverlay === 'rec') {
+    const m = Math.round(46 * scale);
+    const len = Math.round(70 * scale);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = Math.max(2, Math.round(4 * scale));
+    ctx.shadowColor = 'rgba(0,0,0,0.5)';
+    ctx.shadowBlur = 4 * scale;
+    const corner = (x: number, y: number, dx: number, dy: number) => {
+      ctx.beginPath();
+      ctx.moveTo(x + dx * len, y);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x, y + dy * len);
+      ctx.stroke();
+    };
+    corner(m, m, 1, 1);
+    corner(W - m, m, -1, 1);
+    corner(m, H - m, 1, -1);
+    corner(W - m, H - m, -1, -1);
+    const fs = Math.round(34 * scale);
+    ctx.font = `700 ${fs}px "JetBrains Mono", monospace`;
+    ctx.textBaseline = 'middle';
+    const y = m + len * 0.55;
+    if (recDotOn(t)) {
+      ctx.fillStyle = '#ff2d2d';
+      ctx.beginPath();
+      ctx.arc(m + len * 0.45, y, fs * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.fillText('REC', m + len * 0.45 + fs * 0.6, y);
+    ctx.textAlign = 'right';
+    ctx.font = `600 ${Math.round(fs * 0.8)}px "JetBrains Mono", monospace`;
+    ctx.fillText(recTimecode(t), W - m - len * 0.3, H - m - len * 0.5);
+    // Battery
+    const bw = fs * 1.5;
+    const bh = fs * 0.75;
+    const bx = W - m - len * 0.3 - bw;
+    ctx.lineWidth = Math.max(1.5, 2.5 * scale);
+    ctx.strokeRect(bx, y - bh / 2, bw, bh);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(bx + bw, y - bh / 4, bh * 0.18, bh / 2);
+    ctx.fillRect(bx + 3 * scale, y - bh / 2 + 3 * scale, (bw - 6 * scale) * 0.7, bh - 6 * scale);
+    ctx.restore();
+  } else if (ov.frameOverlay === 'film') {
+    const strip = Math.round(Math.min(W, H) * 0.075);
+    const holeW = strip * 0.5;
+    const holeH = strip * 0.36;
+    const gap = strip * 0.72;
+    // The holes run along as if the film were moving
+    const offset = (t * gap * 6) % gap;
+    ctx.save();
+    ctx.fillStyle = '#0b0b0b';
+    ctx.fillRect(0, 0, strip, H);
+    ctx.fillRect(W - strip, 0, strip, H);
+    ctx.fillStyle = 'rgba(238,232,215,0.92)';
+    for (let y = -gap + offset; y < H + gap; y += gap) {
+      for (const x of [(strip - holeW) / 2, W - strip + (strip - holeW) / 2]) {
+        ctx.beginPath();
+        ctx.roundRect(x, y, holeW, holeH, holeH * 0.25);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+}
+
+/** Filter, tint, glow, light leaks, moving overlay, grain, vignette, cinema bars and frame, drawn over the picture. */
 export function drawVideoEffects(
   ctx: CanvasRenderingContext2D,
   W: number,
@@ -283,6 +499,8 @@ export function drawVideoEffects(
   scale: number,
   ov: OverlayConfig
 ) {
+  drawFilter(ctx, W, H, ov);
+
   // Color tint
   if (ov.tint !== 'none' && ov.tintAmount > 0.01) {
     ctx.save();
@@ -347,6 +565,8 @@ export function drawVideoEffects(
     ctx.restore();
   }
 
+  drawParticles(ctx, W, H, t, ov.particles, ov.particleAmount);
+
   // Film grain
   if (ov.grain > 0.01) {
     const frame = Math.floor(t * 24);
@@ -380,6 +600,8 @@ export function drawVideoEffects(
     ctx.fillRect(0, 0, W, bar);
     ctx.fillRect(0, H - bar, W, bar);
   }
+
+  if (ov.frameOverlay && ov.frameOverlay !== 'none') drawFrameOverlay(ctx, W, H, t, scale, ov);
 }
 
 function drawProgressBar(
