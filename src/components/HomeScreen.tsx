@@ -90,20 +90,20 @@ export const HomeScreen: React.FC<{
         );
       }}
       className={`flex h-full flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-12 text-center transition-colors sm:py-16 ${
-        isDragOver ? 'border-amber-400 bg-amber-500/10' : 'border-slate-700 bg-[#111827]'
+        isDragOver ? 'border-amber-400 bg-amber-500/10' : 'border-slate-700 bg-panel'
       }`}
     >
       <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-amber-500/15">
         {isUploading ? <Loader2 className="h-7 w-7 animate-spin text-amber-400" /> : <Upload className="h-7 w-7 text-amber-400" />}
       </div>
-      <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">
+      <h2 className="font-display text-2xl font-bold text-ink sm:text-3xl">
         {hasProjects ? 'Start a new video' : 'Add Urdu captions to your video'}
-      </h1>
+      </h2>
       <p className="mt-2 max-w-md text-sm text-slate-400">
         Drop a video here, or choose a file. We listen to it and write the Urdu / Punjabi captions for you.
       </p>
       <label
-        className={`mt-7 inline-flex items-center gap-2 rounded-xl bg-amber-500 px-6 py-3 text-sm font-semibold text-slate-950 transition-colors hover:bg-amber-400 ${
+        className={`mt-7 inline-flex items-center gap-2 rounded-xl bg-amber-500 px-6 py-3 text-sm font-semibold text-on-accent transition-colors hover:bg-amber-400 ${
           isUploading ? 'pointer-events-none opacity-60' : 'cursor-pointer'
         }`}
       >
@@ -139,14 +139,18 @@ export const HomeScreen: React.FC<{
   }
 
   return (
-    <main className="min-h-0 flex-1 overflow-auto p-4 sm:p-8">
-      <div className="mx-auto grid w-full max-w-6xl gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+    <main className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto p-4 sm:p-8">
+      <div className="mb-6 text-center sm:mb-8">
+        <h1 className="font-display text-2xl font-bold tracking-tight text-ink sm:text-3xl">Welcome back</h1>
+        <p className="mt-1.5 text-sm text-slate-400">Start a new video, or open one of your projects.</p>
+      </div>
+      <div className="grid w-full max-w-6xl gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         {uploadCard}
 
-        <section aria-labelledby="recent-title" className="flex min-h-0 flex-col rounded-2xl border border-slate-800 bg-[#111827] p-4 sm:p-5">
+        <section aria-labelledby="recent-title" className="flex min-h-0 flex-col rounded-2xl border border-slate-800 bg-panel p-4 shadow-[0_1px_3px_rgba(15,23,42,0.06)] sm:p-5">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
-              <h2 id="recent-title" className="flex items-center gap-2 text-base font-semibold text-white">
+              <h2 id="recent-title" className="flex items-center gap-2 text-base font-semibold text-ink">
                 <Clock className="h-4 w-4 text-amber-400" />
                 Recent projects
               </h2>
@@ -177,13 +181,13 @@ export const HomeScreen: React.FC<{
                     className={`group flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition-colors ${
                       isLast
                         ? 'border-amber-400/50 bg-amber-400/5 hover:bg-amber-400/10'
-                        : 'border-slate-800 bg-[#0B0F17] hover:border-slate-600 hover:bg-slate-900'
+                        : 'border-slate-800 bg-app hover:border-slate-600 hover:bg-slate-900'
                     }`}
                   >
                     <Thumb url={job.project.video.videoUrl} duration={job.project.video.duration} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <h3 className="truncate text-sm font-medium text-white" title={job.title}>{job.title}</h3>
+                        <h3 className="truncate text-sm font-medium text-ink" title={job.title}>{job.title}</h3>
                         {isLast && (
                           <span className="shrink-0 rounded-full bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
                             Last open
@@ -200,7 +204,7 @@ export const HomeScreen: React.FC<{
                         {sameName && <span className="text-slate-500">· uploaded {shortDate(job.createdAt)}</span>}
                       </p>
                     </div>
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 opacity-90 group-hover:opacity-100">
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-on-accent opacity-90 group-hover:opacity-100">
                       <Play className="h-3 w-3" />
                       Open
                     </span>

@@ -53,19 +53,19 @@ export const ShortcutsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0f172a]/40 p-4 backdrop-blur-sm"
       onMouseDown={(event) => event.target === event.currentTarget && onClose()}
     >
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby="shortcuts-title"
-        className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#111827] shadow-2xl"
+        className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-700 bg-panel shadow-2xl"
       >
         <header className="flex items-center justify-between gap-4 border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <Keyboard className="h-4 w-4 text-amber-400" />
-            <h2 id="shortcuts-title" className="text-lg font-semibold text-white">Keyboard shortcuts</h2>
+            <h2 id="shortcuts-title" className="text-lg font-semibold text-ink">Keyboard shortcuts</h2>
           </div>
           <button
             type="button"
@@ -81,7 +81,7 @@ export const ShortcutsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
           {GROUPS.map((group) => (
             <div key={group.title}>
               <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">{group.title}</h3>
-              <ul className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-[#0B0F17]">
+              <ul className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-app">
                 {group.items.map((item) => (
                   <li key={item.what} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-xs">
                     <span className="text-slate-300">{item.what}</span>

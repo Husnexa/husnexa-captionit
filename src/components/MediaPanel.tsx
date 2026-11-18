@@ -236,7 +236,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
 
   // ---- Render -------------------------------------------------------------
   const btn =
-    'inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#0B0F17] px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50';
+    'inline-flex items-center gap-1 rounded-md border border-slate-700 bg-app px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50';
 
   const thumbFor = (m: MediaItem) => {
     if (m.kind === 'image') return <img src={m.url} alt="" className="h-full w-full object-cover" loading="lazy" />;
@@ -257,7 +257,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
             type="button"
             onClick={() => setTab(t)}
             className={`rounded-md px-2.5 py-1 text-xs font-semibold ${
-              tab === t ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+              tab === t ? 'bg-slate-700 text-ink' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             {t === 'mine' ? 'My media' : 'Stock (Pexels)'}
@@ -275,7 +275,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
               setSoundChanged(false);
               onTranscribe();
             }}
-            className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
+            className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 font-semibold text-on-accent hover:bg-amber-400 disabled:opacity-60"
           >
             <Wand2 className="h-3.5 w-3.5" /> Make captions
           </button>
@@ -293,7 +293,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
               e.preventDefault();
               void uploadFiles(e.dataTransfer.files);
             }}
-            className="mb-3 flex flex-col items-center gap-2 rounded-xl border border-dashed border-slate-700 bg-[#0B0F17] px-4 py-5 text-center"
+            className="mb-3 flex flex-col items-center gap-2 rounded-xl border border-dashed border-slate-700 bg-app px-4 py-5 text-center"
           >
             <Upload className="h-5 w-5 text-amber-400" />
             <p className="text-xs text-slate-300">Drop videos, pictures, a voice-over or music here</p>
@@ -317,7 +317,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
 
           <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {media.map((m) => (
-              <li key={m.id} className="overflow-hidden rounded-lg border border-slate-800 bg-[#0B0F17]">
+              <li key={m.id} className="overflow-hidden rounded-lg border border-slate-800 bg-app">
                 <div className="relative aspect-video bg-black">
                   {thumbFor(m)}
                   <span className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded bg-slate-950/75 px-1.5 py-0.5 text-[10px] text-slate-200">
@@ -326,7 +326,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                     {m.kind === 'video' && m.hasAudio === false && ' · no sound'}
                   </span>
                   {usedIds.has(m.id) && (
-                    <span className="absolute right-1.5 top-1.5 rounded bg-emerald-500/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-950">
+                    <span className="absolute right-1.5 top-1.5 rounded bg-emerald-500/80 px-1.5 py-0.5 text-[10px] font-semibold text-on-accent">
                       On timeline
                     </span>
                   )}
@@ -371,7 +371,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
           {!pexelsKeyConfigured ? (
-            <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0B0F17] p-4 text-xs text-slate-300">
+            <div className="space-y-2 rounded-xl border border-slate-800 bg-app p-4 text-xs text-slate-300">
               <p className="flex items-center gap-1.5 font-semibold text-slate-100">
                 <KeyRound className="h-4 w-4 text-amber-400" /> Free Pexels key needed
               </p>
@@ -389,9 +389,9 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                     value={keyDraft}
                     onChange={(e) => setKeyDraft(e.target.value)}
                     placeholder="Paste your Pexels API key"
-                    className="min-w-0 flex-1 rounded-md border border-slate-700 bg-[#111827] px-2 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                    className="min-w-0 flex-1 rounded-md border border-slate-700 bg-panel px-2 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
                   />
-                  <button type="button" disabled={keyBusy || !keyDraft.trim()} onClick={() => void saveKey()} className="rounded-md bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50">
+                  <button type="button" disabled={keyBusy || !keyDraft.trim()} onClick={() => void saveKey()} className="rounded-md bg-amber-500 px-3 py-1.5 font-semibold text-on-accent hover:bg-amber-400 disabled:opacity-50">
                     Save
                   </button>
                 </div>
@@ -410,7 +410,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                   void search(1);
                 }}
               >
-                <div className="flex min-w-[10rem] flex-1 items-center gap-1.5 rounded-md border border-slate-700 bg-[#0B0F17] px-2">
+                <div className="flex min-w-[10rem] flex-1 items-center gap-1.5 rounded-md border border-slate-700 bg-app px-2">
                   <Search className="h-3.5 w-3.5 text-slate-500" />
                   <input
                     value={query}
@@ -422,7 +422,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                 <select
                   value={stockType}
                   onChange={(e) => setStockType(e.target.value as 'videos' | 'photos')}
-                  className="rounded-md border border-slate-700 bg-[#0B0F17] px-2 py-1.5 text-xs text-slate-100"
+                  className="rounded-md border border-slate-700 bg-app px-2 py-1.5 text-xs text-slate-100"
                 >
                   <option value="videos">Videos</option>
                   <option value="photos">Photos</option>
@@ -430,14 +430,14 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                 <select
                   value={orientation}
                   onChange={(e) => setOrientation(e.target.value)}
-                  className="rounded-md border border-slate-700 bg-[#0B0F17] px-2 py-1.5 text-xs text-slate-100"
+                  className="rounded-md border border-slate-700 bg-app px-2 py-1.5 text-xs text-slate-100"
                 >
                   <option value="">Any shape</option>
                   <option value="portrait">Tall</option>
                   <option value="landscape">Wide</option>
                   <option value="square">Square</option>
                 </select>
-                <button type="submit" disabled={searching || !query.trim()} className="rounded-md bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50">
+                <button type="submit" disabled={searching || !query.trim()} className="rounded-md bg-amber-500 px-3 py-1.5 text-xs font-semibold text-on-accent hover:bg-amber-400 disabled:opacity-50">
                   {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Search'}
                 </button>
               </form>
@@ -456,7 +456,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                         type="button"
                         disabled={importing !== null}
                         onClick={() => void importStock(r)}
-                        className="shrink-0 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                        className="shrink-0 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-on-accent hover:bg-amber-400 disabled:opacity-50"
                         title="Download it into this project and put it on the Video layer"
                       >
                         {importing === r.id ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Add'}

@@ -63,7 +63,7 @@ const QUICK_LOOKS: { name: string; hint: string; patch: Partial<OverlayConfig> }
 ];
 
 const Section: React.FC<{ title: string; hint?: string; children: React.ReactNode }> = ({ title, hint, children }) => (
-  <section className="p-4 bg-[#0B0F17] border border-slate-800 rounded-xl space-y-3">
+  <section className="p-4 bg-app border border-slate-800 rounded-xl space-y-3">
     <div>
       <h3 className="text-sm font-semibold text-slate-100">{title}</h3>
       {hint && <p className="text-xs text-slate-400 mt-0.5">{hint}</p>}
@@ -108,7 +108,7 @@ const Swatches: React.FC<{ value: string; onChange: (hex: string) => void }> = (
         title={hex}
         style={{ background: hex }}
         className={`w-6 h-6 rounded-full border-2 ${
-          value.toLowerCase() === hex.toLowerCase() ? 'border-white' : 'border-slate-700 hover:border-slate-500'
+          value.toLowerCase() === hex.toLowerCase() ? 'border-ink' : 'border-slate-700 hover:border-slate-500'
         }`}
       />
     ))}
@@ -169,7 +169,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
     });
 
   const fieldCls =
-    'w-full px-3 py-2 text-sm bg-[#111827] border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500';
+    'w-full px-3 py-2 text-sm bg-panel border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500';
 
   return (
     <div className="p-4 space-y-4 overflow-y-auto h-full">
@@ -181,7 +181,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
               key={q.name}
               type="button"
               onClick={() => applyQuickLook(q.patch)}
-              className="text-left px-3 py-2 rounded-lg border border-slate-700 bg-[#111827] hover:border-amber-500/60 hover:bg-slate-800"
+              className="text-left px-3 py-2 rounded-lg border border-slate-700 bg-panel hover:border-amber-500/60 hover:bg-slate-800"
             >
               <span className="block text-sm font-medium text-slate-100">{q.name}</span>
               <span className="block text-[11px] text-slate-500 mt-0.5">{q.hint}</span>
@@ -202,7 +202,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
               className={`px-3 py-2 rounded-lg border text-sm ${
                 ov.captionLook === l.id
                   ? 'border-amber-500 bg-amber-500/15 text-amber-100'
-                  : 'border-slate-700 bg-[#111827] text-slate-300 hover:bg-slate-800'
+                  : 'border-slate-700 bg-panel text-slate-300 hover:bg-slate-800'
               }`}
             >
               {l.label}
@@ -342,7 +342,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
             <button
               type="button"
               onClick={() => onSeek(Math.min(1.2, ov.titleSeconds / 2))}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-700 bg-[#111827] hover:bg-slate-800 text-slate-200"
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 text-slate-200"
             >
               Jump to the start to see it
             </button>
@@ -353,7 +353,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
       <button
         type="button"
         onClick={() => onUpdateProject({ ...project, style: { ...project.style, overlay: undefined } })}
-        className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#111827] hover:bg-slate-800 text-slate-300 inline-flex items-center gap-1.5"
+        className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 text-slate-300 inline-flex items-center gap-1.5"
       >
         <RotateCcw className="w-3.5 h-3.5" />
         Reset all overlays

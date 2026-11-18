@@ -705,7 +705,7 @@ const upload = multer({
 function getGenAIClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    throw new Error(`Gemini API key is missing. Add GEMINI_API_KEY=your_key to ${envPath}, then restart Urdu Caption Studio.`);
+    throw new Error(`Gemini API key is missing. Add GEMINI_API_KEY=your_key to ${envPath}, then restart Captionit.`);
   }
   return new GoogleGenAI({
     apiKey,
@@ -3393,7 +3393,7 @@ async function startServer() {
       const server = app.listen(port, HOST, () => {
         const address = server.address();
         const actualPort = address && typeof address === 'object' ? address.port : port;
-        console.log(`Urdu Caption Studio server listening on http://${HOST}:${actualPort}`);
+        console.log(`Captionit server listening on http://${HOST}:${actualPort}`);
         resolve(server);
       });
       server.once('error', reject);

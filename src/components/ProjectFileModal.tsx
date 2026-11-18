@@ -23,7 +23,7 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 shadow-lg">
+    <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-on-accent shadow-lg">
       <span className="h-2 w-2 animate-pulse rounded-full bg-slate-950" />
       Offline mode
     </div>
@@ -155,7 +155,7 @@ function normaliseWord(value: unknown): Word | null {
 /** Repairs partially written or older .ucs.json files instead of letting undefined fields reach the renderer. */
 export function normaliseImportedProject(value: unknown): CaptionsProject {
   const raw = asRecord(value);
-  if (!raw) throw new Error('This file is not a valid Urdu Caption Studio project.');
+  if (!raw) throw new Error('This file is not a valid Captionit project.');
 
   const rawCaptions = Array.isArray(raw.captions) ? raw.captions : null;
   if (!rawCaptions) throw new Error('This project has no caption list.');
@@ -331,23 +331,23 @@ export const ProjectFileModal: React.FC<ProjectFileModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <section role="dialog" aria-modal="true" aria-labelledby="project-file-title" className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#111827] shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/40 p-4" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section role="dialog" aria-modal="true" aria-labelledby="project-file-title" className="w-full max-w-md rounded-2xl border border-slate-700 bg-panel shadow-2xl">
         <header className="flex items-start justify-between border-b border-slate-800 px-5 py-4">
           <div>
-            <h2 id="project-file-title" className="text-base font-semibold text-white">Project file</h2>
+            <h2 id="project-file-title" className="text-base font-semibold text-ink">Project file</h2>
             <p className="mt-1 text-xs text-slate-400">Save or reopen your captions, timing, and style.</p>
           </div>
-          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white" aria-label="Close project file dialog"><X className="h-4 w-4" /></button>
+          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-ink" aria-label="Close project file dialog"><X className="h-4 w-4" /></button>
         </header>
         <div className="space-y-3 p-5">
-          <button type="button" onClick={handleExport} className="flex w-full items-center gap-3 rounded-xl border border-slate-700 bg-[#0B0F17] p-4 text-left hover:border-amber-500/50 hover:bg-slate-900">
+          <button type="button" onClick={handleExport} className="flex w-full items-center gap-3 rounded-xl border border-slate-700 bg-app p-4 text-left hover:border-amber-500/50 hover:bg-slate-900">
             <Download className="h-4 w-4 text-amber-400" />
-            <span><span className="block text-sm font-medium text-white">Save project file</span><span className="mt-0.5 block text-xs text-slate-400">Creates a .ucs.json backup</span></span>
+            <span><span className="block text-sm font-medium text-ink">Save project file</span><span className="mt-0.5 block text-xs text-slate-400">Creates a .ucs.json backup</span></span>
           </button>
-          <button type="button" onClick={() => importInputRef.current?.click()} className="flex w-full items-center gap-3 rounded-xl border border-slate-700 bg-[#0B0F17] p-4 text-left hover:border-emerald-500/50 hover:bg-slate-900">
+          <button type="button" onClick={() => importInputRef.current?.click()} className="flex w-full items-center gap-3 rounded-xl border border-slate-700 bg-app p-4 text-left hover:border-emerald-500/50 hover:bg-slate-900">
             <FolderUp className="h-4 w-4 text-emerald-400" />
-            <span><span className="block text-sm font-medium text-white">Open project file</span><span className="mt-0.5 block text-xs text-slate-400">Load a .ucs.json backup</span></span>
+            <span><span className="block text-sm font-medium text-ink">Open project file</span><span className="mt-0.5 block text-xs text-slate-400">Load a .ucs.json backup</span></span>
           </button>
           <input ref={importInputRef} type="file" accept=".json,.ucs.json" onChange={handleImport} className="hidden" />
           {feedback && <p className="flex items-center gap-2 rounded-lg bg-emerald-500/10 p-3 text-xs text-emerald-200" role="status"><CheckCircle2 className="h-4 w-4 shrink-0" />{feedback}</p>}

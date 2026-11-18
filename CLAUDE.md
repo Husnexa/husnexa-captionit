@@ -1,6 +1,7 @@
 # CLAUDE.md — Urdu Caption Studio Handover & Architecture Guide
 
-> **Project**: Urdu Caption Studio (`urdu-caption-studio`)
+> **Project**: Captionit, formerly Urdu Caption Studio (package `urdu-caption-studio`). The desktop app still keeps its data in `%APPDATA%\Urdu Caption Studio` (`app.setPath('userData', …)` in `electron-main.cjs`) so the rename lost nothing; keep `appId` unchanged so new installers upgrade old installs. Logo: `src/components/BrandMark.tsx` + `public/icon.svg` (the PNG/ICO icons are rendered from it).
+> **Theme**: light. `src/index.css` `@theme` turns the slate and accent scales around (step 500 stays put), so the dark-era class names render light; use `bg-app` / `bg-panel` / `bg-panel-2` / `text-ink` / `text-on-accent` (text on orange buttons) for new UI, never fixed dark hex colours.
 > **Purpose**: Local-first video captioning studio for spoken **Urdu & Punjabi** short-form and long-form clips with **RTL Nastaliq** typography (`Noto Nastaliq Urdu`, `Jameel Noori Nastaleeq`, custom `.ttf`/`.otf`), **5 Hz blinking emojis** during silent gaps, **Retro VHS grading**, manual aspect ratio & framing controls, Roman-to-Urdu/Punjabi transliteration, and a **canvas video exporter** (30fps canvas + audio recorded in the browser, converted to MP4 with ffmpeg).
 
 ---

@@ -48,7 +48,7 @@ export const StepBar: React.FC<{
                 onClick={() => onGo(item.n)}
                 className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border transition-colors whitespace-nowrap disabled:opacity-40 ${
                   current
-                    ? 'bg-amber-500 text-slate-950 border-amber-500 font-semibold'
+                    ? 'bg-amber-500 text-on-accent border-amber-500 font-semibold'
                     : done
                     ? 'text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/10'
                     : 'text-slate-400 border-slate-700 hover:text-slate-200'
@@ -157,19 +157,19 @@ export const ProgressOverlay: React.FC<{
     : 'Creating Urdu/Punjabi captions';
   const detail = message || activeStep?.detail || 'Working on your video.';
   return (
-    <div className="fixed inset-0 z-50 bg-[#0B0F17]/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-xl rounded-2xl bg-[#111827] border border-slate-700 p-5 sm:p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-app/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-xl rounded-2xl bg-panel border border-slate-700 p-5 sm:p-6 shadow-2xl">
         <div className="flex items-start gap-3">
           <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/10">
             <Loader2 className="w-5 h-5 text-amber-400 animate-spin" />
           </div>
           <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-semibold text-white">{title}</h2>
+            <h2 className="text-lg font-semibold text-ink">{title}</h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-400">{detail}</p>
           </div>
         </div>
 
-        <div className="mt-5 rounded-xl border border-slate-800 bg-[#0B0F17]/70 p-4">
+        <div className="mt-5 rounded-xl border border-slate-800 bg-app/70 p-4">
           <div className="mb-2 flex items-center justify-between gap-3 text-xs">
             <span className="font-medium text-slate-300">{progressKnown ? 'Overall progress' : 'Working'}</span>
             <span className="font-mono tabular-nums text-slate-400">{progressKnown ? `${Math.round(pct!)}%` : 'In progress'}</span>
@@ -206,7 +206,7 @@ export const ProgressOverlay: React.FC<{
             const complete = index < stepIndex;
             const current = index === stepIndex;
             return (
-              <li key={step.id} className={`flex min-w-0 items-start gap-2.5 rounded-lg border px-3 py-2.5 ${current ? 'border-amber-500/30 bg-amber-500/5' : 'border-slate-800 bg-[#0B0F17]/40'}`}>
+              <li key={step.id} className={`flex min-w-0 items-start gap-2.5 rounded-lg border px-3 py-2.5 ${current ? 'border-amber-500/30 bg-amber-500/5' : 'border-slate-800 bg-app/40'}`}>
                 <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${complete ? 'bg-emerald-500/15 text-emerald-300' : current ? 'bg-amber-500/15 text-amber-300' : 'bg-slate-800 text-slate-500'}`}>
                   {complete ? <Check className="h-3 w-3" /> : current ? <Loader2 className="h-3 w-3 animate-spin" /> : index + 1}
                 </span>
@@ -235,7 +235,7 @@ export const UndoRedo: React.FC<{
   onRedo: () => void;
 }> = ({ canUndo, canRedo, onUndo, onRedo }) => {
   const cls =
-    'p-1.5 rounded-lg border border-slate-700 bg-[#0B0F17] text-slate-300 hover:bg-slate-800 disabled:opacity-35 disabled:hover:bg-[#0B0F17]';
+    'p-1.5 rounded-lg border border-slate-700 bg-app text-slate-300 hover:bg-slate-800 disabled:opacity-35 disabled:hover:bg-app';
   return (
     <div className="flex items-center gap-1">
       <button type="button" className={cls} disabled={!canUndo} onClick={onUndo} title="Undo (Ctrl+Z)">
@@ -276,21 +276,21 @@ export const SyncHelper: React.FC<{ onShift: (deltaSec: number) => void; resetKe
   };
 
   const btn =
-    'flex-1 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0F17] hover:bg-slate-800 text-slate-100';
+    'flex-1 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-app hover:bg-slate-800 text-slate-100';
 
   return (
     <div className="relative" ref={boxRef}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0F17] hover:bg-slate-800 text-slate-200 flex items-center gap-1.5 whitespace-nowrap"
+        className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-700 bg-app hover:bg-slate-800 text-slate-200 flex items-center gap-1.5 whitespace-nowrap"
         title="Fix captions that appear too early or too late"
       >
         <Clock className="w-3.5 h-3.5 text-amber-400" />
         <span className="hidden lg:inline">Out of sync?</span>
       </button>
       {open && (
-        <div className="absolute left-0 top-full mt-2 z-40 w-72 rounded-xl border border-slate-700 bg-[#111827] p-3 shadow-2xl">
+        <div className="absolute left-0 top-full mt-2 z-40 w-72 rounded-xl border border-slate-700 bg-panel p-3 shadow-2xl">
           <p className="text-xs text-slate-300">
             Play the video and listen. Then tell me what you see:
           </p>
@@ -346,7 +346,7 @@ export const ExportStep: React.FC<{
   return (
     <div className="h-full overflow-y-auto p-5 sm:p-8">
       <div className="max-w-lg mx-auto text-center">
-        <h2 className="text-xl sm:text-2xl font-bold text-white font-display">Save your captioned video</h2>
+        <h2 className="text-xl sm:text-2xl font-bold text-ink font-display">Save your captioned video</h2>
         <p className="mt-2 text-sm text-slate-400">
           {captionCount > 0
             ? `${captionCount} captions are ready. Press the button and the video plays through once while it is saved.`
@@ -357,7 +357,7 @@ export const ExportStep: React.FC<{
           type="button"
           disabled={busy || captionCount === 0}
           onClick={() => onSave('composite', 'mp4')}
-          className="mt-6 w-full sm:w-auto px-8 py-4 text-base font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 rounded-xl transition-colors inline-flex items-center justify-center gap-2.5"
+          className="mt-6 w-full sm:w-auto px-8 py-4 text-base font-semibold text-on-accent bg-amber-500 hover:bg-amber-400 disabled:opacity-60 rounded-xl transition-colors inline-flex items-center justify-center gap-2.5"
         >
           {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
           {recording
@@ -382,7 +382,7 @@ export const ExportStep: React.FC<{
         </button>
 
         <div className="mt-8 space-y-3 text-left">
-          <details className="rounded-xl border border-slate-800 bg-[#0B0F17]/60 group">
+          <details className="rounded-xl border border-slate-800 bg-app/60 group">
             <summary className="px-4 py-3 text-sm text-slate-300 cursor-pointer select-none">
               Other formats
             </summary>
@@ -391,7 +391,7 @@ export const ExportStep: React.FC<{
                 type="button"
                 disabled={busy || captionCount === 0}
                 onClick={() => onSave('composite', 'webm')}
-                className="px-3 py-2.5 text-xs rounded-lg border border-slate-700 bg-[#111827] hover:bg-slate-800 disabled:opacity-50 text-slate-200"
+                className="px-3 py-2.5 text-xs rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 disabled:opacity-50 text-slate-200"
               >
                 Video as WebM
                 <span className="block text-[10px] text-slate-500 mt-0.5">Faster, no conversion</span>
@@ -400,7 +400,7 @@ export const ExportStep: React.FC<{
                 type="button"
                 disabled={busy || captionCount === 0}
                 onClick={() => onSave('overlay', 'webm')}
-                className="px-3 py-2.5 text-xs rounded-lg border border-slate-700 bg-[#111827] hover:bg-slate-800 disabled:opacity-50 text-slate-200"
+                className="px-3 py-2.5 text-xs rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 disabled:opacity-50 text-slate-200"
               >
                 Captions only (transparent)
                 <span className="block text-[10px] text-slate-500 mt-0.5">For layering in an editor</span>
@@ -408,7 +408,7 @@ export const ExportStep: React.FC<{
               <a
                 href={srtHref}
                 download={srtName}
-                className="px-3 py-2.5 text-xs rounded-lg border border-slate-700 bg-[#111827] hover:bg-slate-800 text-slate-200 block"
+                className="px-3 py-2.5 text-xs rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 text-slate-200 block"
               >
                 <span className="inline-flex items-center gap-1">
                   <FileText className="w-3.5 h-3.5 text-amber-400" />
@@ -457,8 +457,8 @@ export const TourModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
   const slide = TOUR_SLIDES[i];
   const last = i === TOUR_SLIDES.length - 1;
   return (
-    <div className="fixed inset-0 z-50 bg-[#0B0F17]/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="relative w-full max-w-md rounded-2xl bg-[#111827] border border-slate-700 p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-app/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="relative w-full max-w-md rounded-2xl bg-panel border border-slate-700 p-6 shadow-2xl">
         <button
           type="button"
           onClick={onClose}
@@ -467,7 +467,7 @@ export const TourModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
         >
           <X className="w-4 h-4" />
         </button>
-        <h2 className="text-lg font-semibold text-white pr-6">{slide.title}</h2>
+        <h2 className="text-lg font-semibold text-ink pr-6">{slide.title}</h2>
         <p className="mt-2 text-sm text-slate-300 leading-relaxed">{slide.text}</p>
         <div className="mt-6 flex items-center justify-between">
           <div className="flex gap-1.5">
@@ -483,7 +483,7 @@ export const TourModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
               <button
                 type="button"
                 onClick={() => setI(i - 1)}
-                className="px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                className="px-3 py-1.5 text-xs text-slate-300 hover:text-ink"
               >
                 Back
               </button>
@@ -491,7 +491,7 @@ export const TourModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
             <button
               type="button"
               onClick={() => (last ? onClose() : setI(i + 1))}
-              className="px-4 py-1.5 text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-lg"
+              className="px-4 py-1.5 text-xs font-semibold text-on-accent bg-amber-500 hover:bg-amber-400 rounded-lg"
             >
               {last ? 'Got it' : 'Next'}
             </button>
@@ -534,7 +534,7 @@ export const HelpAndMore: React.FC<{
       <button
         type="button"
         onClick={onTour}
-        className="p-2 rounded-lg border border-slate-700 bg-[#111827] hover:bg-slate-800 text-slate-300"
+        className="p-2 rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 text-slate-300"
         title="How does this work?"
       >
         <HelpCircle className="w-4 h-4" />
@@ -543,13 +543,13 @@ export const HelpAndMore: React.FC<{
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
-          className="p-2 rounded-lg border border-slate-700 bg-[#111827] hover:bg-slate-800 text-slate-300"
+          className="p-2 rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 text-slate-300"
           title="More"
         >
           <MoreHorizontal className="w-4 h-4" />
         </button>
         {open && (
-          <div className="absolute right-0 top-full mt-2 z-40 w-60 rounded-xl border border-slate-700 bg-[#111827] p-1.5 shadow-2xl">
+          <div className="absolute right-0 top-full mt-2 z-40 w-60 rounded-xl border border-slate-700 bg-panel p-1.5 shadow-2xl">
             <button
               type="button"
               className={item}

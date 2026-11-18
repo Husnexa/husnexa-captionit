@@ -100,14 +100,14 @@ export const ProjectsModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0f172a]/40 p-4 backdrop-blur-sm"
       onMouseDown={(event) => event.target === event.currentTarget && onClose()}
     >
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby="projects-title"
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#111827] shadow-2xl"
+        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-panel shadow-2xl"
       >
         <header className="flex items-start justify-between gap-4 border-b border-slate-800 px-5 py-4 sm:px-6">
           <div>
@@ -115,7 +115,7 @@ export const ProjectsModal: React.FC<{
               <FolderOpen className="h-4 w-4" />
               <span className="text-[10px] font-semibold uppercase tracking-[0.16em]">Projects</span>
             </div>
-            <h2 id="projects-title" className="mt-1 text-xl font-semibold text-white">Your saved clips</h2>
+            <h2 id="projects-title" className="mt-1 text-xl font-semibold text-ink">Your saved clips</h2>
             <p className="mt-1 text-xs text-slate-400">Clips and caption edits are saved automatically and are here next time you open the app.</p>
           </div>
           <button
@@ -135,7 +135,7 @@ export const ProjectsModal: React.FC<{
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0B0F17] px-4 py-3 text-xs text-slate-300">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-app px-4 py-3 text-xs text-slate-300">
             <span className="flex items-center gap-1.5">
               <HardDrive className="h-3.5 w-3.5 text-slate-500" />
               {storage
@@ -144,7 +144,7 @@ export const ProjectsModal: React.FC<{
             </span>
           </div>
 
-          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-800 bg-[#0B0F17] p-4">
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-800 bg-app p-4">
             <input
               type="checkbox"
               checked={clearOnExit === true}
@@ -153,7 +153,7 @@ export const ProjectsModal: React.FC<{
               className="mt-0.5 rounded border-slate-700 bg-slate-900 text-amber-500"
             />
             <span>
-              <span className="block text-sm font-medium text-white">Delete my clips when the app closes</span>
+              <span className="block text-sm font-medium text-ink">Delete my clips when the app closes</span>
               <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-400">
                 Off by default. Turn it on for a shared computer: every uploaded video and its captions are erased each time you quit.
               </span>
@@ -174,12 +174,12 @@ export const ProjectsModal: React.FC<{
                   <li
                     key={job.id}
                     className={`flex flex-col gap-3 rounded-xl border p-3.5 sm:flex-row sm:items-center ${
-                      isActive ? 'border-amber-400/50 bg-amber-400/5' : 'border-slate-800 bg-[#0B0F17]'
+                      isActive ? 'border-amber-400/50 bg-amber-400/5' : 'border-slate-800 bg-app'
                     }`}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="truncate text-sm font-medium text-white" title={job.title}>{job.title}</h3>
+                        <h3 className="truncate text-sm font-medium text-ink" title={job.title}>{job.title}</h3>
                         {isActive && <span className="rounded-full bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300">Open now</span>}
                         {missing && (
                           <span className="rounded-full bg-rose-400/10 px-2 py-0.5 text-[10px] font-semibold text-rose-300" title="The video file is gone, so only the captions remain.">
@@ -199,7 +199,7 @@ export const ProjectsModal: React.FC<{
                           onOpen(job.id);
                           onClose();
                         }}
-                        className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+                        className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-on-accent hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         Open
                       </button>

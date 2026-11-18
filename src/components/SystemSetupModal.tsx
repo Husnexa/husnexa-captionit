@@ -113,7 +113,7 @@ const RequirementRow: React.FC<{
   meta?: string;
   action?: React.ReactNode;
 }> = ({ icon: Icon, title, detail, ready, optional, meta, action }) => (
-  <div className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-[#0B0F17] p-4 sm:flex-row sm:items-center">
+  <div className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-app p-4 sm:flex-row sm:items-center">
     <div
       className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
         ready ? 'bg-emerald-400/10 text-emerald-300' : optional ? 'bg-slate-800 text-slate-300' : 'bg-amber-400/10 text-amber-300'
@@ -123,7 +123,7 @@ const RequirementRow: React.FC<{
     </div>
     <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-sm font-medium text-white">{title}</h3>
+        <h3 className="text-sm font-medium text-ink">{title}</h3>
         <StatusPill ready={ready} optional={optional} />
       </div>
       <p className="mt-1 break-words text-xs leading-relaxed text-slate-400">{detail}</p>
@@ -142,7 +142,7 @@ const EngineChip: React.FC<{
 }> = ({ icon: Icon, label, ready, detail, action }) => (
   <div
     className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 ${
-      ready ? 'border-slate-800 bg-[#0B0F17]' : 'border-amber-400/20 bg-amber-400/5'
+      ready ? 'border-slate-800 bg-app' : 'border-amber-400/20 bg-amber-400/5'
     }`}
   >
     <Icon className={`h-4 w-4 shrink-0 ${ready ? 'text-emerald-300' : 'text-amber-300'}`} />
@@ -443,14 +443,14 @@ export const SystemSetupModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0f172a]/40 p-4 backdrop-blur-sm"
       onMouseDown={(event) => event.target === event.currentTarget && !busy && onClose()}
     >
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby="system-setup-title"
-        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#111827] shadow-2xl"
+        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-panel shadow-2xl"
       >
         <header className="flex items-start justify-between gap-4 border-b border-slate-800 px-5 py-4 sm:px-6 sm:py-5">
           <div>
@@ -458,7 +458,7 @@ export const SystemSetupModal: React.FC<{
               <Settings2 className="h-4 w-4" />
               <span className="text-[10px] font-semibold uppercase tracking-[0.16em]">System setup</span>
             </div>
-            <h2 id="system-setup-title" className="mt-1 text-xl font-semibold text-white">Get your studio ready</h2>
+            <h2 id="system-setup-title" className="mt-1 text-xl font-semibold text-ink">Get your studio ready</h2>
             <p className="mt-1 text-xs text-slate-400">Check what is installed and fix anything missing in one place.</p>
           </div>
           <div className="flex items-center gap-2">
@@ -519,7 +519,7 @@ export const SystemSetupModal: React.FC<{
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                      <p className="text-sm font-medium text-white">
+                      <p className="text-sm font-medium text-ink">
                         {allReady ? 'Ready for offline captions' : `${missing.length} item${missing.length === 1 ? '' : 's'} need attention`}
                       </p>
                       <span className="font-mono text-[10px] text-slate-400">{readyCount} of {requirements.length} ready</span>
@@ -552,7 +552,7 @@ export const SystemSetupModal: React.FC<{
 
               {aligner && (
                 <section className="overflow-hidden rounded-xl border border-slate-800">
-                  <div className="flex items-start gap-3 bg-[#0B0F17] p-4">
+                  <div className="flex items-start gap-3 bg-app p-4">
                     <div
                       className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
                         aligner.ready ? 'bg-emerald-400/10 text-emerald-300' : 'bg-amber-400/10 text-amber-300'
@@ -562,7 +562,7 @@ export const SystemSetupModal: React.FC<{
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-semibold text-white">Exact word timing</h3>
+                        <h3 className="text-sm font-semibold text-ink">Exact word timing</h3>
                         <StatusPill ready={aligner.ready} optional />
                         <span className="rounded bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300">
                           Recommended
@@ -602,7 +602,7 @@ export const SystemSetupModal: React.FC<{
                             type="button"
                             onClick={() => void handleInstallAligner()}
                             disabled={busy || !pythonReady}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-2 text-xs font-semibold text-on-accent hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <Download className="h-3.5 w-3.5" />
                             {pythonReady ? `Install exact word timing (${formatBytes(aligner.totalBytes)})` : 'Python 3 required'}
@@ -621,13 +621,13 @@ export const SystemSetupModal: React.FC<{
               )}
 
               <section className="overflow-hidden rounded-xl border border-slate-800">
-                <div className="flex items-start gap-3 border-b border-slate-800 bg-[#0B0F17] p-4">
+                <div className="flex items-start gap-3 border-b border-slate-800 bg-app p-4">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-400/10 text-amber-300">
                     <Cpu className="h-4 w-4" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold text-white">Offline captions</h3>
+                      <h3 className="text-sm font-semibold text-ink">Offline captions</h3>
                       <StatusPill ready={offlineReady && activeModelCached} />
                       {typeof status.freeDiskBytes === 'number' && (
                         <span className="ml-auto flex items-center gap-1 text-[10px] text-slate-500">
@@ -666,7 +666,7 @@ export const SystemSetupModal: React.FC<{
                           className={`flex flex-col rounded-xl border p-3 text-left transition-colors ${
                             isSelected
                               ? 'border-amber-400 bg-amber-400/10'
-                              : 'border-slate-800 bg-[#0B0F17] hover:border-slate-600'
+                              : 'border-slate-800 bg-app hover:border-slate-600'
                           } ${busy ? 'cursor-not-allowed opacity-60' : ''}`}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -692,7 +692,7 @@ export const SystemSetupModal: React.FC<{
                             </span>
                           </div>
                           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                            <span className="text-sm font-semibold text-white">{meta.name}</span>
+                            <span className="text-sm font-semibold text-ink">{meta.name}</span>
                             {option.id === 'large-v3-turbo' && (
                               <span className="rounded bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300">
                                 Recommended
@@ -795,7 +795,7 @@ export const SystemSetupModal: React.FC<{
                       </div>
                     </div>
                   ) : (
-                    <div className="mt-3 flex flex-col gap-2.5 rounded-lg border border-slate-800 bg-[#0B0F17] p-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="mt-3 flex flex-col gap-2.5 rounded-lg border border-slate-800 bg-app p-3 sm:flex-row sm:items-center sm:justify-between">
                       <div className="min-w-0">
                         <p className="text-xs font-medium text-slate-100">{actionTitle}</p>
                         <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">{actionHint}</p>
@@ -809,7 +809,7 @@ export const SystemSetupModal: React.FC<{
                           type="button"
                           onClick={handleModelAction}
                           disabled={actionDisabled}
-                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-[11px] font-semibold text-slate-950 transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-[11px] font-semibold text-on-accent transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {canResumePartial ? <Play className="h-3.5 w-3.5" /> : selectedCached ? <ArrowRight className="h-3.5 w-3.5" /> : <Download className="h-3.5 w-3.5" />}
                           {actionLabel}
@@ -876,7 +876,7 @@ export const SystemSetupModal: React.FC<{
                         <button
                           type="button"
                           onClick={copyFfmpegCommand}
-                          className="rounded-lg bg-amber-500 px-3 py-2 text-[11px] font-semibold text-slate-950 hover:bg-amber-400"
+                          className="rounded-lg bg-amber-500 px-3 py-2 text-[11px] font-semibold text-on-accent hover:bg-amber-400"
                         >
                           {copied ? (
                             <span className="inline-flex items-center gap-1.5">

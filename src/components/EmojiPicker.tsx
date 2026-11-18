@@ -152,13 +152,13 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
     setTyped('');
   };
 
-  const chip = 'px-2 py-1 text-base rounded-lg border bg-[#111827] hover:border-slate-600 border-slate-800';
+  const chip = 'px-2 py-1 text-base rounded-lg border bg-panel hover:border-slate-600 border-slate-800';
 
   return (
     <div className="space-y-3">
       {/* The cluster being built */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="min-h-[42px] flex-1 min-w-[140px] flex flex-wrap items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-700 bg-[#111827]">
+        <div className="min-h-[42px] flex-1 min-w-[140px] flex flex-wrap items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-700 bg-panel">
           {picked.length === 0 && <span className="text-xs text-slate-500">Pick emojis below…</span>}
           {picked.map((emoji, i) => (
             <button
@@ -178,7 +178,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
           onClick={() => setCluster(picked.slice(0, -1))}
           disabled={picked.length === 0}
           title="Remove the last emoji"
-          className="p-2 rounded-lg border border-slate-700 bg-[#111827] text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+          className="p-2 rounded-lg border border-slate-700 bg-panel text-slate-300 hover:bg-slate-800 disabled:opacity-40"
         >
           <Delete className="w-4 h-4" />
         </button>
@@ -187,7 +187,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
           onClick={() => onChange('')}
           disabled={picked.length === 0}
           title="Clear all"
-          className="p-2 rounded-lg border border-slate-700 bg-[#111827] text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+          className="p-2 rounded-lg border border-slate-700 bg-panel text-slate-300 hover:bg-slate-800 disabled:opacity-40"
         >
           <Trash2 className="w-4 h-4" />
         </button>
@@ -202,7 +202,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
           className={`px-2.5 py-2 text-xs rounded-lg border flex items-center gap-1.5 whitespace-nowrap disabled:opacity-40 ${
             isSaved
               ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-              : 'border-slate-700 bg-[#111827] text-slate-200 hover:bg-slate-800'
+              : 'border-slate-700 bg-panel text-slate-200 hover:bg-slate-800'
           }`}
         >
           {isSaved ? <Bookmark className="w-3.5 h-3.5" /> : <BookmarkPlus className="w-3.5 h-3.5" />}
@@ -231,7 +231,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
                   type="button"
                   onClick={() => persist(saved.filter((s) => s !== cluster))}
                   title="Delete this saved combo"
-                  className="px-1.5 self-stretch rounded-r-lg border border-l-0 border-slate-800 bg-[#111827] text-slate-500 hover:text-red-400"
+                  className="px-1.5 self-stretch rounded-r-lg border border-l-0 border-slate-800 bg-panel text-slate-500 hover:text-red-400"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -270,7 +270,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
               onClick={() => setCategory(c.id)}
               className={`px-2.5 py-1 text-[11px] rounded-full border whitespace-nowrap ${
                 c.id === category
-                  ? 'bg-amber-500 text-slate-950 border-amber-500 font-semibold'
+                  ? 'bg-amber-500 text-on-accent border-amber-500 font-semibold'
                   : 'border-slate-700 text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -279,7 +279,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
           ))}
         </div>
         <div
-          className={`grid gap-1 rounded-lg border border-slate-800 bg-[#0B0F17] p-2 ${
+          className={`grid gap-1 rounded-lg border border-slate-800 bg-app p-2 ${
             compact ? 'grid-cols-8 sm:grid-cols-10 max-h-36' : 'grid-cols-8 sm:grid-cols-10 max-h-44'
           } overflow-y-auto`}
         >
@@ -311,13 +311,13 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
             }
           }}
           placeholder="Paste any emoji here (Win + . opens the Windows emoji keyboard)"
-          className="flex-1 px-3 py-1.5 text-xs bg-[#111827] border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500"
+          className="flex-1 px-3 py-1.5 text-xs bg-panel border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500"
         />
         <button
           type="button"
           onClick={addTyped}
           disabled={typed.trim().length === 0}
-          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-700 bg-[#111827] hover:bg-slate-800 text-slate-200 disabled:opacity-40"
+          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 text-slate-200 disabled:opacity-40"
         >
           Add
         </button>

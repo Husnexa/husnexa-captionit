@@ -46,7 +46,7 @@ export const MyWordsPanel: React.FC = () => {
   };
 
   return (
-    <div className="shrink-0 px-3 sm:px-4 py-2 bg-[#0D131F] border-b border-slate-800 flex flex-col gap-2">
+    <div className="shrink-0 px-3 sm:px-4 py-2 bg-panel-2 border-b border-slate-800 flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-slate-300 font-medium">My words:</span>
         <input
@@ -59,12 +59,12 @@ export const MyWordsPanel: React.FC = () => {
             if (e.key === 'Enter') add();
           }}
           placeholder="نام، برانڈ، پنجابی لفظ"
-          className="w-48 px-2 py-1 text-sm font-urdu bg-[#0B0F17] border border-slate-700 rounded text-white focus:outline-none focus:border-amber-500"
+          className="w-48 px-2 py-1 text-sm font-urdu bg-app border border-slate-700 rounded text-ink focus:outline-none focus:border-amber-500"
         />
         <button
           type="button"
           onClick={add}
-          className="px-2 py-1 text-xs font-medium bg-amber-500 text-slate-950 rounded flex items-center gap-1"
+          className="px-2 py-1 text-xs font-medium bg-amber-500 text-on-accent rounded flex items-center gap-1"
         >
           <Plus className="w-3 h-3" />
           Add
@@ -81,7 +81,7 @@ export const MyWordsPanel: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void save(words.filter((w) => w !== word))}
-                className="p-0.5 text-slate-400 hover:text-white"
+                className="p-0.5 text-slate-400 hover:text-ink"
                 title={`Remove ${word}`}
                 aria-label={`Remove ${word}`}
               >

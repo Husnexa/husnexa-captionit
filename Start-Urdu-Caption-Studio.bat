@@ -1,5 +1,5 @@
 @echo off
-title Urdu Caption Studio
+title Captionit
 cd /d "%~dp0"
 
 where node >nul 2>nul

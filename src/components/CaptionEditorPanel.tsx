@@ -556,12 +556,12 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
   return (
     <div className="flex flex-col h-full min-h-0">
       {/* Keep adding a caption simple; less common editing aids stay tucked away. */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-slate-800 bg-[#0B0F17]/60">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-slate-800 bg-app/60">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setShowMoreTools((value) => !value)}
-            className="rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white"
+            className="rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-xs text-slate-300 hover:text-ink"
           >
             {showMoreTools ? 'Hide tools' : 'More editing tools'}
           </button>
@@ -572,7 +572,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 ${
               showTypingHelper
                 ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-white'
+                : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-ink'
             }`}
             title="Type Roman Urdu/Punjabi in English letters or click Urdu characters"
           >
@@ -586,7 +586,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 ${
               showFindReplace
                 ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-white'
+                : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-ink'
             }`}
             title="Find and replace a word across all lines"
           >
@@ -600,7 +600,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 ${
               showMyWords
                 ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-white'
+                : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-ink'
             }`}
             title="Names and words the transcription should always spell your way"
           >
@@ -608,13 +608,13 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             My words
           </button>
 
-          <div className="hidden sm:flex items-center gap-1 bg-[#0B0F17] border border-slate-800 rounded-lg px-2 py-0.5 text-[11px] text-slate-400">
+          <div className="hidden sm:flex items-center gap-1 bg-app border border-slate-800 rounded-lg px-2 py-0.5 text-[11px] text-slate-400">
             <Clock className="w-3 h-3 text-amber-400" />
             <span>Shift All:</span>
             <button
               type="button"
               onClick={() => handleGlobalShift(-0.2)}
-              className="px-1.5 py-0.5 hover:text-white hover:bg-slate-800 rounded font-mono"
+              className="px-1.5 py-0.5 hover:text-ink hover:bg-slate-800 rounded font-mono"
               title="Move all captions 0.2s earlier"
             >
               -0.2s
@@ -622,7 +622,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             <button
               type="button"
               onClick={() => handleGlobalShift(0.2)}
-              className="px-1.5 py-0.5 hover:text-white hover:bg-slate-800 rounded font-mono"
+              className="px-1.5 py-0.5 hover:text-ink hover:bg-slate-800 rounded font-mono"
               title="Move all captions 0.2s later"
             >
               +0.2s
@@ -645,7 +645,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
           </label>
 
           {/* Chunking Presets */}
-          <div className="flex items-center gap-1 bg-[#0B0F17] border border-slate-800 rounded-lg p-0.5 text-[11px]">
+          <div className="flex items-center gap-1 bg-app border border-slate-800 rounded-lg p-0.5 text-[11px]">
             <span className="text-slate-400 px-1.5 flex items-center gap-1">
               <Zap className="w-3 h-3 text-amber-400" /> Style:
             </span>
@@ -693,7 +693,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
 
       {/* Collapsible Bar 1: Roman-to-Urdu/Punjabi Phonetic Converter + Special Urdu Character Pad */}
       {showTypingHelper && (
-        <div className="shrink-0 px-3 sm:px-4 py-2.5 bg-[#0D131F] border-b border-slate-800 space-y-2">
+        <div className="shrink-0 px-3 sm:px-4 py-2.5 bg-panel-2 border-b border-slate-800 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-medium text-amber-300 flex items-center gap-1 shrink-0">
               <Sparkles className="w-3 h-3" />
@@ -714,13 +714,13 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                   ? `Type Roman for "${editingWordChip.originalWord}" & press Enter...`
                   : 'e.g. vekh ke dang tai gaiyan (press Enter to insert Urdu)...'
               }
-              className="flex-1 min-w-[200px] px-2.5 py-1 text-xs bg-[#0B0F17] border border-slate-700 rounded-md text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500"
+              className="flex-1 min-w-[200px] px-2.5 py-1 text-xs bg-app border border-slate-700 rounded-md text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500"
             />
             <button
               type="button"
               disabled={isTransliterating || !romanInput.trim()}
               onClick={() => handleConvertRoman('insert')}
-              className="px-2.5 py-1 text-xs font-semibold bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 rounded-md transition-colors flex items-center gap-1 whitespace-nowrap shrink-0"
+              className="px-2.5 py-1 text-xs font-semibold bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-on-accent rounded-md transition-colors flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               {isTransliterating && <Loader2 className="w-3 h-3 animate-spin" />}
               {editingWordChip ? 'Set Word' : 'Insert Urdu'}
@@ -769,7 +769,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                   key={ch}
                   type="button"
                   onClick={() => handleInsertChar(ch)}
-                  className="min-w-7 h-7 px-1 flex items-center justify-center text-base font-urdu bg-[#0B0F17] hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-slate-800 hover:border-amber-500/40 rounded transition-colors"
+                  className="min-w-7 h-7 px-1 flex items-center justify-center text-base font-urdu bg-app hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border border-slate-800 hover:border-amber-500/40 rounded transition-colors"
                   title={name ? `Insert ${name}` : `Insert ${ch} at the cursor`}
                 >
                   {isMark ? `\u25CC${ch}` : ch}
@@ -789,7 +789,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
 
       {/* Collapsible Bar 2: Batch Find & Replace Word Across All Captions */}
       {showFindReplace && (
-        <div className="shrink-0 px-3 sm:px-4 py-2 bg-[#0D131F] border-b border-slate-800 flex flex-wrap items-center gap-2">
+        <div className="shrink-0 px-3 sm:px-4 py-2 bg-panel-2 border-b border-slate-800 flex flex-wrap items-center gap-2">
           <span className="text-xs text-slate-300 font-medium">Find Word:</span>
           <input
             type="text"
@@ -798,7 +798,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             value={findWord}
             onChange={(e) => setFindWord(e.target.value)}
             placeholder="غلط لفظ..."
-            className="w-28 sm:w-36 px-2.5 py-1 text-sm font-urdu bg-[#0B0F17] border border-slate-700 rounded-md text-white focus:outline-none focus:border-amber-500"
+            className="w-28 sm:w-36 px-2.5 py-1 text-sm font-urdu bg-app border border-slate-700 rounded-md text-ink focus:outline-none focus:border-amber-500"
           />
           <span className="text-xs text-slate-400">Replace With:</span>
           <input
@@ -808,12 +808,12 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             value={replaceWord}
             onChange={(e) => setReplaceWord(e.target.value)}
             placeholder="درست لفظ..."
-            className="w-28 sm:w-36 px-2.5 py-1 text-sm font-urdu bg-[#0B0F17] border border-slate-700 rounded-md text-white focus:outline-none focus:border-amber-500"
+            className="w-28 sm:w-36 px-2.5 py-1 text-sm font-urdu bg-app border border-slate-700 rounded-md text-ink focus:outline-none focus:border-amber-500"
           />
           <button
             type="button"
             onClick={handleFindReplaceAll}
-            className="px-3 py-1 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-md transition-colors"
+            className="px-3 py-1 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-on-accent rounded-md transition-colors"
           >
             Replace in All Lines
           </button>
@@ -861,7 +861,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             <button
               type="button"
               onClick={handleAddCaption}
-              className="px-4 py-2 text-xs font-semibold bg-amber-500 text-slate-950 rounded-lg hover:bg-amber-400 transition-colors"
+              className="px-4 py-2 text-xs font-semibold bg-amber-500 text-on-accent rounded-lg hover:bg-amber-400 transition-colors"
             >
               Add First Urdu Line
             </button>
@@ -902,7 +902,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                 >
                   <span
                     className={`shrink-0 font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded ${
-                      isActive ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+                      isActive ? 'bg-amber-500 text-on-accent' : 'bg-slate-800 text-slate-300'
                     }`}
                   >
                     #{idx + 1}
@@ -948,7 +948,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                     <span
                       className={`font-mono font-semibold px-2 py-0.5 rounded ${
                         isActive
-                          ? 'bg-amber-500 text-slate-950'
+                          ? 'bg-amber-500 text-on-accent'
                           : 'bg-slate-800 text-slate-300'
                       }`}
                     >
@@ -956,13 +956,13 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                     </span>
 
                     <div
-                      className="flex items-center bg-[#0B0F17] border border-slate-800 rounded-md px-1.5 py-0.5"
+                      className="flex items-center bg-app border border-slate-800 rounded-md px-1.5 py-0.5"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
                         type="button"
                         onClick={() => handleNudge(cap.id, 'start', -0.1)}
-                        className="px-1 text-slate-400 hover:text-white font-mono text-xs"
+                        className="px-1 text-slate-400 hover:text-ink font-mono text-xs"
                         title="-0.1s"
                       >
                         −
@@ -977,7 +977,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => handleNudge(cap.id, 'start', 0.1)}
-                        className="px-1 text-slate-400 hover:text-white font-mono text-xs"
+                        className="px-1 text-slate-400 hover:text-ink font-mono text-xs"
                         title="+0.1s"
                       >
                         +
@@ -987,13 +987,13 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                     <span className="text-slate-500">to</span>
 
                     <div
-                      className="flex items-center bg-[#0B0F17] border border-slate-800 rounded-md px-1.5 py-0.5"
+                      className="flex items-center bg-app border border-slate-800 rounded-md px-1.5 py-0.5"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
                         type="button"
                         onClick={() => handleNudge(cap.id, 'end', -0.1)}
-                        className="px-1 text-slate-400 hover:text-white font-mono text-xs"
+                        className="px-1 text-slate-400 hover:text-ink font-mono text-xs"
                         title="-0.1s"
                       >
                         −
@@ -1008,7 +1008,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => handleNudge(cap.id, 'end', 0.1)}
-                        className="px-1 text-slate-400 hover:text-white font-mono text-xs"
+                        className="px-1 text-slate-400 hover:text-ink font-mono text-xs"
                         title="+0.1s"
                       >
                         +
@@ -1057,7 +1057,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => setFocusedCapId(null)}
-                      className="p-1 text-slate-400 hover:text-white bg-slate-800/70 hover:bg-slate-800 border border-slate-700/80 rounded transition-colors"
+                      className="p-1 text-slate-400 hover:text-ink bg-slate-800/70 hover:bg-slate-800 border border-slate-700/80 rounded transition-colors"
                       title="Done editing this line"
                     >
                       <ChevronUp className="w-3.5 h-3.5" />
@@ -1115,7 +1115,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                         (e.target as HTMLInputElement).selectionStart || 0;
                     }}
                     onBlur={handleBlurNormalize}
-                    className="w-full px-4 py-3 bg-[#0B0F17] border border-slate-800 focus:border-amber-500/70 rounded-lg text-xl font-urdu text-white placeholder-slate-600 focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 bg-app border border-slate-800 focus:border-amber-500/70 rounded-lg text-xl font-urdu text-ink placeholder-slate-600 focus:outline-none transition-colors"
                     placeholder="اردو یا پنجابی مصرعہ یہاں ٹائپ کریں..."
                   />
                 </div>
@@ -1162,12 +1162,12 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                                     setEditingWordChip(null);
                                   }
                                 }}
-                                className="w-24 px-1.5 py-0.5 text-sm font-urdu bg-[#0B0F17] text-white rounded focus:outline-none"
+                                className="w-24 px-1.5 py-0.5 text-sm font-urdu bg-app text-ink rounded focus:outline-none"
                               />
                               <button
                                 type="button"
                                 onClick={() => handleApplyWordChipEdit(false)}
-                                className="px-1.5 py-0.5 text-[10px] font-semibold bg-amber-500 text-slate-950 rounded flex items-center gap-0.5"
+                                className="px-1.5 py-0.5 text-[10px] font-semibold bg-amber-500 text-on-accent rounded flex items-center gap-0.5"
                                 title="Save word in this line (Enter)"
                               >
                                 <Check className="w-3 h-3" />
@@ -1198,7 +1198,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setEditingWordChip(null)}
-                                className="p-0.5 text-slate-400 hover:text-white"
+                                className="p-0.5 text-slate-400 hover:text-ink"
                                 title="Cancel"
                               >
                                 <X className="w-3 h-3" />

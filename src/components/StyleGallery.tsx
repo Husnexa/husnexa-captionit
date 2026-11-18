@@ -136,7 +136,7 @@ export const StyleGallery: React.FC<{
             aria-selected={category === name}
             onClick={() => setCategory(name)}
             className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
-              category === name ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+              category === name ? 'bg-amber-500 text-on-accent' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
             }`}
           >
             {name}
@@ -156,7 +156,7 @@ export const StyleGallery: React.FC<{
               className={`rounded-lg border p-2 text-left transition-colors ${
                 selected
                   ? 'border-amber-500/60 bg-amber-500/10 ring-1 ring-amber-500/40'
-                  : 'border-slate-800 bg-[#111827] hover:border-slate-600'
+                  : 'border-slate-800 bg-panel hover:border-slate-600'
               }`}
             >
               <StylePreviewCanvas
@@ -167,7 +167,7 @@ export const StyleGallery: React.FC<{
                 fontTick={fontTick}
               />
               <div className="mt-1.5 flex items-center justify-between gap-2">
-                <span className="truncate text-xs font-semibold text-white">{pack.name}</span>
+                <span className="truncate text-xs font-semibold text-ink">{pack.name}</span>
                 {selected && <span className="shrink-0 rounded bg-amber-500/20 px-1.5 text-[9px] font-semibold text-amber-300">In use</span>}
               </div>
               <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-400">{pack.hint}</p>

@@ -14,12 +14,12 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           id: '/',
-          name: 'Urdu Caption Studio',
-          short_name: 'UrduStudio',
+          name: 'Captionit',
+          short_name: 'Captionit',
           description:
             'Local-first video captioning studio for spoken Urdu and Punjabi clips with RTL Nastaliq typography, 5 Hz blinking emojis, retro VHS/CRT styling, and one-click caption styles.',
-          theme_color: '#0B0F17',
-          background_color: '#0B0F17',
+          theme_color: '#f3f5f9',
+          background_color: '#f3f5f9',
           display: 'standalone',
           start_url: '/',
           scope: '/',

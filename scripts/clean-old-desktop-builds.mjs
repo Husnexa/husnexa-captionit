@@ -6,7 +6,9 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const outputDir = path.resolve(projectRoot, 'dist-desktop');
 const expectedOutputDir = path.resolve(projectRoot, 'dist-desktop');
 const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
-const currentInstallerName = `Urdu Caption Studio Setup ${packageJson.version}.exe`;
+const currentInstallerName = `Captionit Setup ${packageJson.version}.exe`;
+// Installers from before the rename count as old versions too
+const installerPrefixes = ['Captionit Setup ', 'Urdu Caption Studio Setup '];
 const currentInstallerPath = path.resolve(outputDir, currentInstallerName);
 
 if (outputDir !== expectedOutputDir || path.dirname(currentInstallerPath) !== outputDir) {
@@ -18,7 +20,7 @@ if (!fs.existsSync(currentInstallerPath)) {
 
 let removed = 0;
 for (const entry of fs.readdirSync(outputDir, { withFileTypes: true })) {
-  if (!entry.isFile() || !entry.name.startsWith('Urdu Caption Studio Setup ')) continue;
+  if (!entry.isFile() || !installerPrefixes.some((prefix) => entry.name.startsWith(prefix))) continue;
   if (!entry.name.endsWith('.exe') && !entry.name.endsWith('.exe.blockmap')) continue;
   if (entry.name === currentInstallerName || entry.name === `${currentInstallerName}.blockmap`) continue;
 

@@ -317,9 +317,9 @@ const TONES: Record<TrackId, { base: string; active: string; selected: string }>
     selected: 'bg-emerald-500/35 border-emerald-300 ring-1 ring-emerald-300 z-10',
   },
   vid: {
-    base: 'bg-transparent border-violet-400/60 text-white hover:border-violet-300',
-    active: 'bg-transparent border-violet-300 text-white',
-    selected: 'bg-violet-500/10 border-amber-300 text-white ring-2 ring-amber-300 z-10',
+    base: 'bg-transparent border-violet-400/60 text-ink hover:border-violet-300',
+    active: 'bg-transparent border-violet-300 text-ink',
+    selected: 'bg-violet-500/10 border-amber-300 text-ink ring-2 ring-amber-300 z-10',
   },
   voc: {
     base: 'bg-rose-500/10 border-rose-400/50 text-rose-100 hover:bg-rose-500/20',
@@ -341,7 +341,7 @@ const Block = memo(function Block(p: BlockProps) {
   const tone = p.selected ? tones.selected : p.active ? tones.active : isCap && p.rough
     ? 'bg-amber-500/10 border-amber-400/70 border-dashed text-amber-100 hover:bg-amber-500/20'
     : tones.base;
-  const edge = 'absolute top-0 bottom-0 w-2 cursor-ew-resize bg-white/10 hover:bg-white/30 z-10';
+  const edge = 'absolute top-0 bottom-0 w-2 cursor-ew-resize bg-ink/5 hover:bg-ink/20 z-10';
   return (
     <div
       style={{ left: p.start * p.pxPerSec, width }}
@@ -368,7 +368,7 @@ const Block = memo(function Block(p: BlockProps) {
               style={{ left: `${clamp(((t - p.origStart) / Math.max(0.01, p.origEnd - p.origStart)) * 100, 0, 100)}%` }}
               className="absolute top-0 bottom-0 z-[5] -ml-1.5 w-3 cursor-col-resize touch-none"
             >
-              <span aria-hidden="true" className="absolute left-1/2 top-1 bottom-1 w-px bg-white/35 pointer-events-none" />
+              <span aria-hidden="true" className="absolute left-1/2 top-1 bottom-1 w-px bg-ink/25 pointer-events-none" />
             </span>
           );
         })}
@@ -1445,7 +1445,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   const editCount = editableSelection.size;
 
   const btn =
-    'px-2 py-1 text-[11px] font-medium rounded-md border border-slate-700 bg-[#111827] text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-[#111827] flex items-center gap-1 whitespace-nowrap';
+    'px-2 py-1 text-[11px] font-medium rounded-md border border-slate-700 bg-panel text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-panel flex items-center gap-1 whitespace-nowrap';
   const iconBtn = (on: boolean) =>
     `p-1 rounded-md transition-colors shrink-0 ${on ? 'text-amber-300 bg-amber-500/15' : 'text-slate-500 hover:text-slate-200 hover:bg-slate-800'}`;
 
@@ -1453,7 +1453,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     const shell = (children: React.ReactNode) => (
       <div
         style={{ width: HEADER_W, height: rowH[row] }}
-        className="sticky left-0 z-30 shrink-0 flex items-center gap-1 border-r border-b border-slate-800 bg-[#0B0F17] px-1.5 text-[11px] text-slate-300"
+        className="sticky left-0 z-30 shrink-0 flex items-center gap-1 border-r border-b border-slate-800 bg-app px-1.5 text-[11px] text-slate-300"
       >
         {children}
         <div
@@ -1613,7 +1613,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     const audio = track !== 'vid' ? (clip as AudioClip) : null;
     const locked = isLocked(track);
     return (
-      <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-800 bg-[#111827] px-2.5 py-1.5 text-[11px] text-slate-300">
+      <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-800 bg-panel px-2.5 py-1.5 text-[11px] text-slate-300">
         <span className="max-w-[16rem] truncate font-semibold text-slate-100" title={m?.name}>
           {track === 'vid' ? (isImage ? '🖼 ' : '🎞 ') : track === 'voc' ? '🎙 ' : '🎵 '}
           {m?.name ?? 'Missing file'}
@@ -1664,7 +1664,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                         : null
                     )
                   }
-                  className="rounded-md border border-slate-700 bg-[#0B0F17] px-1.5 py-0.5 text-[11px] text-slate-100"
+                  className="rounded-md border border-slate-700 bg-app px-1.5 py-0.5 text-[11px] text-slate-100"
                 >
                   <option value="">None (cut)</option>
                   {TRANSITIONS.map((tr) => (
@@ -1764,7 +1764,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   })();
 
   return (
-    <div className="bg-[#0B0F17] border-t border-slate-800 select-none">
+    <div className="bg-app border-t border-slate-800 select-none">
       <div
         onPointerDown={onResizeDown}
         onPointerMove={onResizeMove}
@@ -1866,20 +1866,20 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           onPointerCancel={onPointerUp}
           onPointerLeave={() => hoverT !== null && !dragRef.current && setHoverT(null)}
           style={{ height: bodyHeight, display: collapsed ? 'none' : undefined }}
-          className="relative overflow-auto bg-[#111827] border border-slate-800 rounded-lg"
+          className="relative overflow-auto bg-panel border border-slate-800 rounded-lg"
         >
           <div style={{ width: HEADER_W + contentWidth }} className="relative">
             <div className="sticky top-0 z-40 flex" style={{ height: RULER_H }}>
               <div
                 style={{ width: HEADER_W }}
-                className="sticky left-0 z-50 shrink-0 border-r border-b border-slate-800 bg-[#0B0F17] px-1.5 flex items-center text-[10px] font-mono tabular-nums text-amber-300"
+                className="sticky left-0 z-50 shrink-0 border-r border-b border-slate-800 bg-app px-1.5 flex items-center text-[10px] font-mono tabular-nums text-amber-300"
               >
                 {hoverT !== null ? formatTick(round2(hoverT)) : formatTick(round2(currentTime))}
               </div>
               <div
                 onPointerDown={onRulerPointerDown}
                 style={{ width: contentWidth }}
-                className="relative shrink-0 border-b border-slate-800 bg-[#0B0F17] cursor-col-resize touch-none"
+                className="relative shrink-0 border-b border-slate-800 bg-app cursor-col-resize touch-none"
               >
                 {rulerTicks}
                 <div style={{ left: playheadX }} className="absolute bottom-0 -ml-[6px] w-3 h-3 rounded-sm bg-amber-400 shadow pointer-events-none" />
@@ -1891,7 +1891,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               <>
                 {captions.length === 0 && (
                   <div className="sticky left-0 flex h-full items-center justify-center px-4 pointer-events-none" style={{ width: viewWidth }}>
-                    <span className="rounded-lg border border-slate-800 bg-[#0B0F17]/80 px-3 py-1 text-center text-[11px] text-slate-500">
+                    <span className="rounded-lg border border-slate-800 bg-app/80 px-3 py-1 text-center text-[11px] text-slate-500">
                       Caption blocks appear here after transcription.
                     </span>
                   </div>
@@ -1924,7 +1924,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                           style={{ left: cut.at * pxPerSec }}
                           className={`absolute top-1/2 z-20 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border shadow ${
                             d > 0
-                              ? 'border-amber-300 bg-amber-400 text-slate-950'
+                              ? 'border-amber-300 bg-amber-400 text-on-accent'
                               : 'border-slate-500 bg-slate-900/90 text-slate-300 hover:border-amber-300 hover:text-amber-200'
                           }`}
                           title={label ? `${label} (${d.toFixed(1)}s). Click to change it` : 'Add a transition at this cut'}

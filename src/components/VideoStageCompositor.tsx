@@ -1489,10 +1489,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   };
 
   return (
-    <div ref={stageRootRef} className="flex flex-col h-full min-h-0 bg-[#111827] border border-slate-800 rounded-xl overflow-hidden">
+    <div ref={stageRootRef} className="flex flex-col h-full min-h-0 bg-panel border border-slate-800 rounded-xl overflow-hidden">
       {/* One slim toolbar: frame shape on the left, framing + quick tools on the right */}
-      <div className="relative shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 bg-[#0B0F17]/80">
-        <div role="radiogroup" aria-label="Frame shape" className="flex items-center rounded-lg border border-slate-700 bg-[#111827] p-0.5">
+      <div className="relative shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 bg-app/80">
+        <div role="radiogroup" aria-label="Frame shape" className="flex items-center rounded-lg border border-slate-700 bg-panel p-0.5">
           {ASPECT_CHOICES.map((choice) => {
             const selected = video.aspect === choice.id;
             return (
@@ -1508,7 +1508,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                     : choice.hint
                 }
                 className={`rounded-md px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                  selected ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'
+                  selected ? 'bg-amber-500 text-on-accent' : 'text-slate-300 hover:bg-slate-800'
                 }`}
               >
                 {choice.label}
@@ -1582,7 +1582,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           <button
             type="button"
             onClick={handleSnapshot}
-            className="p-1.5 text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-800 border border-slate-700 rounded-md transition-colors"
+            className="p-1.5 text-slate-300 hover:text-ink bg-slate-800/80 hover:bg-slate-800 border border-slate-700 rounded-md transition-colors"
             title="Save this frame as a PNG picture"
           >
             <Camera className="w-3.5 h-3.5" />
@@ -1592,7 +1592,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             type="button"
             onClick={toggleFullscreen}
             aria-pressed={isFullscreen}
-            className="p-1.5 text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-800 border border-slate-700 rounded-md transition-colors"
+            className="p-1.5 text-slate-300 hover:text-ink bg-slate-800/80 hover:bg-slate-800 border border-slate-700 rounded-md transition-colors"
             title={isFullscreen ? 'Leave full screen (Esc)' : 'Watch full screen'}
           >
             <Expand className="w-3.5 h-3.5" />
@@ -1602,13 +1602,13 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         {framingOpen && (
           <>
             <div className="fixed inset-0 z-30" onMouseDown={() => setFramingOpen(false)} aria-hidden="true" />
-            <div className="absolute right-3 top-full z-40 mt-1.5 w-[min(92vw,300px)] rounded-xl border border-slate-700 bg-[#111827] p-3 shadow-2xl">
+            <div className="absolute right-3 top-full z-40 mt-1.5 w-[min(92vw,300px)] rounded-xl border border-slate-700 bg-panel p-3 shadow-2xl">
               <label className="block text-[11px] font-medium text-slate-300">
                 How the video fits the frame
                 <select
                   value={fitMode}
                   onChange={(e) => onUpdateVideoMeta?.({ fitMode: e.target.value as VideoFitMode })}
-                  className="mt-1 w-full px-2 py-1.5 text-xs bg-[#0B0F17] border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-amber-500"
+                  className="mt-1 w-full px-2 py-1.5 text-xs bg-app border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-amber-500"
                 >
                   <option value="contain">Fit (whole video, no crop)</option>
                   <option value="cover">Fill (crop to the frame)</option>
@@ -1669,7 +1669,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 border-b border-slate-800 bg-amber-500/5 text-[11px] text-slate-300">
           <span className="font-semibold text-amber-200">Crop</span>
           <span className="text-slate-500">Drag the box or its handles.</span>
-          <div role="radiogroup" aria-label="Crop shape" className="flex items-center rounded-lg border border-slate-700 bg-[#111827] p-0.5">
+          <div role="radiogroup" aria-label="Crop shape" className="flex items-center rounded-lg border border-slate-700 bg-panel p-0.5">
             {CROP_RATIOS.map((r) => (
               <button
                 key={r.id}
@@ -1678,7 +1678,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                 aria-checked={cropRatioId === r.id}
                 onClick={() => chooseCropRatio(r.id)}
                 className={`rounded-md px-2 py-0.5 font-semibold ${
-                  cropRatioId === r.id ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'
+                  cropRatioId === r.id ? 'bg-amber-500 text-on-accent' : 'text-slate-300 hover:bg-slate-800'
                 }`}
               >
                 {r.label}
@@ -1709,7 +1709,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             <button
               type="button"
               onClick={() => finishCrop(true)}
-              className="px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold"
+              className="px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-on-accent font-semibold"
             >
               Done
             </button>
@@ -1755,7 +1755,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             <button
               type="button"
               onClick={() => setStageTool('move')}
-              className="ml-auto px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold"
+              className="ml-auto px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-on-accent font-semibold"
             >
               Done
             </button>
@@ -1783,7 +1783,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
           {selectedBlur && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <div className="flex items-center rounded-lg border border-slate-700 bg-[#111827] p-0.5" role="radiogroup" aria-label="Area shape">
+              <div className="flex items-center rounded-lg border border-slate-700 bg-panel p-0.5" role="radiogroup" aria-label="Area shape">
                 {(['rect', 'ellipse'] as const).map((shape) => (
                   <button
                     key={shape}
@@ -1792,14 +1792,14 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                     aria-checked={selectedBlur.shape === shape}
                     onClick={() => updateBlurRegion(selectedBlur.id, { shape })}
                     className={`rounded-md px-2 py-0.5 font-semibold ${
-                      selectedBlur.shape === shape ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'
+                      selectedBlur.shape === shape ? 'bg-amber-500 text-on-accent' : 'text-slate-300 hover:bg-slate-800'
                     }`}
                   >
                     {shape === 'rect' ? 'Box' : 'Oval'}
                   </button>
                 ))}
               </div>
-              <div className="flex items-center rounded-lg border border-slate-700 bg-[#111827] p-0.5" role="radiogroup" aria-label="Area effect">
+              <div className="flex items-center rounded-lg border border-slate-700 bg-panel p-0.5" role="radiogroup" aria-label="Area effect">
                 {(['blur', 'pixelate'] as const).map((mode) => (
                   <button
                     key={mode}
@@ -1808,7 +1808,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                     aria-checked={selectedBlur.mode === mode}
                     onClick={() => updateBlurRegion(selectedBlur.id, { mode })}
                     className={`rounded-md px-2 py-0.5 font-semibold ${
-                      selectedBlur.mode === mode ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'
+                      selectedBlur.mode === mode ? 'bg-amber-500 text-on-accent' : 'text-slate-300 hover:bg-slate-800'
                     }`}
                   >
                     {mode === 'blur' ? 'Blur' : 'Pixelate'}
@@ -1868,7 +1868,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       )}
 
       {/* Video Canvas Area — fills available stage cleanly & supports drag-to-pan */}
-      <div className="relative flex-1 min-h-0 flex items-center justify-center p-3 bg-[#070A0F] overflow-hidden">
+      <div className="relative flex-1 min-h-0 flex items-center justify-center p-3 bg-app-deep overflow-hidden">
         {engine.players}
 
         <div
@@ -1999,11 +1999,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       </div>
 
       {/* Transport: play, scrub and time. Saving the video lives in the export step. */}
-      <div className="shrink-0 px-3 sm:px-4 py-2.5 bg-[#111827] border-t border-slate-800 flex items-center gap-2.5">
+      <div className="shrink-0 px-3 sm:px-4 py-2.5 bg-panel border-t border-slate-800 flex items-center gap-2.5">
         <button
           type="button"
           onClick={onTogglePlay}
-          className="px-3.5 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          className="px-3.5 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-on-accent rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
           {isPlaying ? 'Pause' : 'Play'}

@@ -1,10 +1,14 @@
-/** Urdu Caption Studio — desktop application main process. */
+/** Captionit (formerly Urdu Caption Studio) — desktop application main process. */
 
 const { app, BrowserWindow, dialog, safeStorage, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
-app.setName('Urdu Caption Studio');
+const APP_NAME = 'Captionit';
+// Saved clips, captions, settings and the encrypted API keys live in %APPDATA%\Urdu Caption Studio.
+// The app was renamed, but it keeps using that folder so nothing is lost; set before anything reads it.
+app.setPath('userData', path.join(app.getPath('appData'), 'Urdu Caption Studio'));
+app.setName(APP_NAME);
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
@@ -63,8 +67,8 @@ if (!gotSingleInstanceLock) {
       height: 920,
       minWidth: 1024,
       minHeight: 680,
-      title: 'Urdu Caption Studio',
-      backgroundColor: '#0B0F17',
+      title: APP_NAME,
+      backgroundColor: '#F3F5F9',
       autoHideMenuBar: true,
       icon: path.join(__dirname, 'public', 'pwa-512x512.png'),
       webPreferences: {
@@ -85,10 +89,10 @@ if (!gotSingleInstanceLock) {
   }
 
   app.whenReady().then(() => createWindow()).catch(async (err) => {
-    console.error('Urdu Caption Studio failed to start:', err);
+    console.error(`${APP_NAME} failed to start:`, err);
     await dialog.showMessageBox({
       type: 'error',
-      title: 'Urdu Caption Studio could not start',
+      title: `${APP_NAME} could not start`,
       message: 'The desktop app could not start its local service.',
       detail: err?.message || String(err),
     });

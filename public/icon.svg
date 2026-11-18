@@ -1,19 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0B0F17" />
-      <stop offset="50%" stop-color="#111827" />
-      <stop offset="100%" stop-color="#1E1B4B" />
-    </linearGradient>
-    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#F59E0B" />
-      <stop offset="100%" stop-color="#FBBF24" />
+    <linearGradient id="fc-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FBBF24" />
+      <stop offset="55%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#EA580C" />
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)" />
-  <rect x="36" y="36" width="440" height="440" rx="84" fill="none" stroke="url(#accent)" stroke-width="10" stroke-opacity="0.55" />
-  <text x="416" y="116" text-anchor="end" font-family="monospace" font-weight="700" font-size="34" fill="#F59E0B">PLAY ▶</text>
-  <text x="256" y="295" text-anchor="middle" font-family="serif" font-weight="700" font-size="148" fill="#FFFFFF">اردو</text>
-  <rect x="116" y="368" width="280" height="22" rx="11" fill="url(#accent)" />
-  <rect x="156" y="408" width="200" height="14" rx="7" fill="#94A3B8" opacity="0.6" />
+  <rect width="512" height="512" rx="120" fill="url(#fc-tile)" />
+  <path d="M128 132h256a52 52 0 0 1 52 52v116a52 52 0 0 1-52 52H236l-74 62v-62h-34a52 52 0 0 1-52-52V184a52 52 0 0 1 52-52z" fill="#FFFFFF" />
+  <rect x="176" y="198" width="204" height="30" rx="15" fill="#EA580C" />
+  <rect x="252" y="256" width="128" height="30" rx="15" fill="#F59E0B" opacity="0.75" />
+  <circle cx="140" cy="213" r="18" fill="#0F172A" />
 </svg>

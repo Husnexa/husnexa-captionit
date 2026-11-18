@@ -248,7 +248,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
     return (
       <div className="p-4 space-y-5 overflow-y-auto h-full">
         {/* Default Cluster & 5 Hz Cadence Settings */}
-        <div className="p-4 bg-[#0B0F17] border border-slate-800 rounded-xl space-y-3">
+        <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-100">
@@ -290,7 +290,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                     })),
                   })
                 }
-                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950"
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-on-accent"
               >
                 Use this on all {project.emojiSegments.length} emoji gaps
               </button>
@@ -302,7 +302,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
         </div>
 
         {/* AI Sentiment Emoji Suggestions (Zero-Cost Gemini 3.8 Flash, Manual Override) */}
-        <div className="p-4 bg-[#0B0F17] border border-slate-800 rounded-xl space-y-3">
+        <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-100">
@@ -326,7 +326,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 type="button"
                 disabled={isSuggesting}
                 onClick={handleRequestAiSuggestions}
-                className="px-3 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="px-3 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-on-accent rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Wand2 className="w-3.5 h-3.5" />
                 {isSuggesting ? 'Analyzing Urdu Verse...' : 'Suggest Emoji Clusters'}
@@ -345,7 +345,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
               {suggestions.map((sug, i) => (
                 <div
                   key={i}
-                  className="p-3 bg-[#111827] border border-slate-800 rounded-lg flex items-start justify-between gap-3"
+                  className="p-3 bg-panel border border-slate-800 rounded-lg flex items-start justify-between gap-3"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
@@ -400,7 +400,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
             <div
               key={seg.id}
               onClick={() => onSeek(seg.start)}
-              className="p-3 bg-[#0B0F17] border border-slate-800 hover:border-slate-700 rounded-xl flex flex-wrap items-center justify-between gap-3 cursor-pointer"
+              className="p-3 bg-app border border-slate-800 hover:border-slate-700 rounded-xl flex flex-wrap items-center justify-between gap-3 cursor-pointer"
             >
               <div
                 className="flex items-center gap-2"
@@ -410,7 +410,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                   type="text"
                   value={seg.emojis}
                   onChange={(e) => handleUpdateSegment(seg.id, { emojis: e.target.value })}
-                  className="w-24 px-2 py-1 bg-[#111827] border border-slate-700 rounded text-base text-center"
+                  className="w-24 px-2 py-1 bg-panel border border-slate-700 rounded text-base text-center"
                 />
                 <button
                   type="button"
@@ -418,7 +418,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                   className={`px-2 py-1 text-xs rounded border whitespace-nowrap ${
                     pickerOpenId === seg.id
                       ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
-                      : 'bg-[#111827] border-slate-700 text-slate-300 hover:bg-slate-800'
+                      : 'bg-panel border-slate-700 text-slate-300 hover:bg-slate-800'
                   }`}
                 >
                   😀 Pick
@@ -432,7 +432,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                     onChange={(e) =>
                       handleUpdateSegment(seg.id, { start: parseFloat(e.target.value) || 0 })
                     }
-                    className="w-16 px-2 py-1 bg-[#111827] border border-slate-800 rounded text-slate-200 tabular-nums"
+                    className="w-16 px-2 py-1 bg-panel border border-slate-800 rounded text-slate-200 tabular-nums"
                   />
                   <span className="text-slate-500">to</span>
                   <input
@@ -442,7 +442,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                     onChange={(e) =>
                       handleUpdateSegment(seg.id, { end: parseFloat(e.target.value) || 0 })
                     }
-                    className="w-16 px-2 py-1 bg-[#111827] border border-slate-800 rounded text-slate-200 tabular-nums"
+                    className="w-16 px-2 py-1 bg-panel border border-slate-800 rounded text-slate-200 tabular-nums"
                   />
                   <span className="text-slate-500">s</span>
                 </div>
@@ -486,7 +486,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
   return (
     <div className="p-4 space-y-5 overflow-y-auto h-full">
       {/* Style Presets & Custom Save */}
-      <div className="p-4 bg-[#0B0F17] border border-slate-800 rounded-xl space-y-3">
+      <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
             <Sliders className="w-4 h-4 text-amber-400" />
@@ -514,8 +514,8 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 onClick={() => handleAspectChange(ar)}
                 className={`px-3 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                   project.video.aspect === ar
-                    ? 'bg-amber-500 text-slate-950 border-amber-400 font-semibold'
-                    : 'bg-[#111827] text-slate-300 border-slate-800 hover:border-slate-700'
+                    ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
+                    : 'bg-panel text-slate-300 border-slate-800 hover:border-slate-700'
                 }`}
               >
                 {ASPECT_DIMENSIONS[ar].label}
@@ -531,7 +531,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
             value={newPresetName}
             onChange={(e) => setNewPresetName(e.target.value)}
             placeholder="Save current style as preset..."
-            className="flex-1 min-w-[180px] px-3 py-1.5 text-xs bg-[#111827] border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-amber-500"
+            className="flex-1 min-w-[180px] px-3 py-1.5 text-xs bg-panel border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-amber-500"
           />
           <button
             type="button"
@@ -545,7 +545,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
       </div>
 
       {/* Nastaliq Font, Credit Handle & Frame Position */}
-      <div className="p-4 bg-[#0B0F17] border border-slate-800 rounded-xl space-y-4">
+      <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-4">
         <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
           <TypeIcon className="w-4 h-4 text-amber-400" />
           Nastaliq Typography, Credit Handle & Chrome
@@ -561,7 +561,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
               value={project.style.credit}
               onChange={(e) => updateStyle({ credit: e.target.value })}
               placeholder="✨TIKTOK •@HANDLE✨"
-              className="w-full px-3 py-2 text-xs font-mono bg-[#111827] border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-amber-500"
+              className="w-full px-3 py-2 text-xs font-mono bg-panel border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-amber-500"
             />
           </div>
 
@@ -573,7 +573,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
               <select
                 value={project.style.fontFamily}
                 onChange={(e) => updateStyle({ fontFamily: e.target.value })}
-                className="flex-1 px-3 py-2 text-xs bg-[#111827] border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-amber-500"
+                className="flex-1 px-3 py-2 text-xs bg-panel border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-amber-500"
               >
                 <option value="Noto Nastaliq Urdu">Noto Nastaliq Urdu (Bundled Verified)</option>
                 <option value="Jameel Noori Nastaleeq">Jameel Noori Nastaleeq (Local System)</option>
@@ -711,7 +711,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
       </div>
 
       {/* Retro VHS / CRT sliders */}
-      <div className="p-4 bg-[#0B0F17] border border-slate-800 rounded-xl space-y-4">
+      <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-semibold text-slate-100">
@@ -738,7 +738,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
             type="button"
             onClick={() => setShowAdvancedVhs((v) => !v)}
             aria-expanded={showAdvancedVhs}
-            className="text-xs font-medium text-slate-300 hover:text-white underline-offset-2 hover:underline"
+            className="text-xs font-medium text-slate-300 hover:text-ink underline-offset-2 hover:underline"
           >
             {showAdvancedVhs ? 'Hide advanced sliders' : 'Advanced sliders…'}
           </button>

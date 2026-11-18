@@ -35,6 +35,7 @@ import { resolveAudioClips, resolveMedia, resolveVideoClips, withTimelineLength 
 import { SystemSetupModal } from './components/SystemSetupModal';
 import { ProjectsModal } from './components/ProjectsModal';
 import { HomeScreen } from './components/HomeScreen';
+import { APP_NAME, BrandWordmark } from './components/BrandMark';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { OfflineIndicator, ProjectFileModal } from './components/ProjectFileModal';
 import {
@@ -735,15 +736,12 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen lg:h-screen lg:max-h-screen lg:overflow-hidden flex flex-col bg-[#0B0F17] text-slate-100">
+    <div className="min-h-screen lg:h-screen lg:max-h-screen lg:overflow-hidden flex flex-col bg-app text-slate-100">
       {/* Clean 3-Zone Top Bar Contract */}
-      <header className="shrink-0 flex items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 py-3 border-b border-slate-800 bg-[#0B0F17]">
+      <header className="shrink-0 flex items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 py-3 border-b border-slate-800 bg-panel shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         {/* Zone 1: Brand Title */}
-        <a
-          href="#studio"
-          className="text-base sm:text-lg font-bold tracking-tight text-white font-display whitespace-nowrap shrink-0"
-        >
-          Urdu Caption Studio
+        <a href="#studio" className="whitespace-nowrap shrink-0" aria-label={APP_NAME}>
+          <BrandWordmark />
         </a>
 
         {!showWelcome && (
@@ -776,7 +774,7 @@ export default function App() {
             onOpenSystemSetup={() => setIsSystemSetupOpen(true)}
           />
 
-          {!showWelcome && <label className="px-3.5 sm:px-4 py-2 text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-lg cursor-pointer transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5">
+          {!showWelcome && <label className="px-3.5 sm:px-4 py-2 text-xs font-semibold text-on-accent bg-amber-500 hover:bg-amber-400 rounded-lg cursor-pointer transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5">
             {isUploading ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
@@ -796,7 +794,7 @@ export default function App() {
       </header>
 
       {/* Clip controls: keep everyday editing tools visible and tuck destructive actions away. */}
-      <div hidden={showWelcome || flowStage === 'export'} className="relative z-20 shrink-0 px-4 sm:px-6 py-2 bg-[#101722] border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+      <div hidden={showWelcome || flowStage === 'export'} className="relative z-20 shrink-0 px-4 sm:px-6 py-2 bg-subbar border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <label className="sr-only" htmlFor="active-clip">Current video</label>
           <select
@@ -807,7 +805,7 @@ export default function App() {
               setCurrentTime(0);
               setIsPlaying(false);
             }}
-            className="min-w-0 max-w-[min(40vw,240px)] rounded-lg border border-slate-700/80 bg-[#0B0F17] px-3 py-2 text-xs font-medium text-slate-100 focus:border-amber-500 focus:outline-none"
+            className="min-w-0 max-w-[min(40vw,240px)] rounded-lg border border-slate-700/80 bg-app px-3 py-2 text-xs font-medium text-slate-100 focus:border-amber-500 focus:outline-none"
           >
             {jobs.some((job) => !job.sampleType) && (
               <optgroup label="My clips">
@@ -825,7 +823,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setIsProjectsOpen(true)}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0B0F17] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700/80 bg-app px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
             title="Your saved clips"
           >
             <FolderOpen className="h-3.5 w-3.5 text-amber-400" />
@@ -846,12 +844,12 @@ export default function App() {
         </div>
 
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B0F17] px-1.5 py-1">
+          <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-app px-1.5 py-1">
             <UndoRedo canUndo={canUndo} canRedo={canRedo} onUndo={handleUndo} onRedo={handleRedo} />
             <span className="mx-0.5 h-5 w-px bg-slate-800" />
             <SyncHelper onShift={handleShiftAll} resetKey={activeJob.id} />
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0B0F17] p-1">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-app p-1">
             <label className="sr-only" htmlFor="asr-engine">Transcription engine</label>
             <select
               id="asr-engine"
@@ -860,7 +858,7 @@ export default function App() {
                 providerTouchedRef.current = true;
                 setAsrProvider(event.target.value as AsrProviderId);
               }}
-              className="rounded-md border border-slate-700/80 bg-[#111827] px-2 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+              className="rounded-md border border-slate-700/80 bg-panel px-2 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
               title="Gemini writes the best Urdu and Punjabi. Offline Whisper needs no internet but is much weaker."
             >
               <option value="gemini-free">Gemini (best)</option>
@@ -892,7 +890,7 @@ export default function App() {
               id="asr-language"
               value={transcriptionLanguage}
               onChange={(event) => setTranscriptionLanguage(event.target.value as typeof transcriptionLanguage)}
-              className="rounded-md border border-slate-700/80 bg-[#111827] px-2 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+              className="rounded-md border border-slate-700/80 bg-panel px-2 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
               title="Language and script the captions are written in"
             >
               <option value="ur">Urdu</option>
@@ -909,7 +907,7 @@ export default function App() {
                 const provider = pickProviderForRun();
                 if (provider) runTranscriptionForJob(activeJob.id, provider);
               }}
-              className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-on-accent hover:bg-amber-400 disabled:opacity-60"
               title={activeJob.project.captions.length > 0 ? 'Listen again and write new captions (replaces the current ones)' : 'Listen to the video and write the captions'}
             >
               {isTranscribing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
@@ -917,10 +915,10 @@ export default function App() {
             </button>
           </div>
           <details className="group relative shrink-0">
-            <summary className="list-none cursor-pointer select-none rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800">
+            <summary className="list-none cursor-pointer select-none rounded-lg border border-slate-700 bg-app px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800">
               More
             </summary>
-            <div className="absolute right-0 top-full z-40 mt-2 w-[min(88vw,320px)] rounded-xl border border-slate-700 bg-[#111827] p-3 shadow-2xl">
+            <div className="absolute right-0 top-full z-40 mt-2 w-[min(88vw,320px)] rounded-xl border border-slate-700 bg-panel p-3 shadow-2xl">
               <button
                 type="button"
                 onClick={() => setIsShortcutsOpen(true)}
@@ -1106,18 +1104,18 @@ export default function App() {
         </div>
 
         {/* Right: Independent Scrollable Editor Panel */}
-        <div className="h-[600px] lg:h-full min-h-0 flex flex-col bg-[#111827] border border-slate-800 rounded-xl overflow-hidden">
+        <div className="h-[600px] lg:h-full min-h-0 flex flex-col bg-panel border border-slate-800 rounded-xl overflow-hidden">
           {flowStage === 'edit' ? (
             <>
               {/* Two simple tabs: the words, and how they look */}
-              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-1.5 border-b border-slate-800 bg-[#0B0F17]/80">
+              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-1.5 border-b border-slate-800 bg-app/80">
                 <div className="flex items-center gap-1.5 overflow-x-auto">
                   <button
                     type="button"
                     onClick={() => setActiveTab('captions')}
                     className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       activeTab === 'captions'
-                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        ? 'bg-amber-500 text-on-accent font-semibold'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
@@ -1130,7 +1128,7 @@ export default function App() {
                     onClick={() => setActiveTab('style-emojis')}
                     className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       activeTab === 'style-emojis'
-                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        ? 'bg-amber-500 text-on-accent font-semibold'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
@@ -1143,7 +1141,7 @@ export default function App() {
                     onClick={() => setActiveTab('media')}
                     className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       activeTab === 'media'
-                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        ? 'bg-amber-500 text-on-accent font-semibold'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                     title="Add your own footage, pictures, voice-over and music, or free stock footage from Pexels"
@@ -1154,13 +1152,13 @@ export default function App() {
                 </div>
 
                 {activeTab === 'style-emojis' && (
-                  <div className="flex items-center gap-1 bg-[#111827] p-0.5 rounded-lg border border-slate-800 shrink-0">
+                  <div className="flex items-center gap-1 bg-panel p-0.5 rounded-lg border border-slate-800 shrink-0">
                     <button
                       type="button"
                       onClick={() => setStyleSubTab('style')}
                       className={`px-2.5 py-1 text-xs rounded-md whitespace-nowrap ${
                         styleSubTab === 'style'
-                          ? 'bg-slate-800 text-white font-medium'
+                          ? 'bg-slate-800 text-ink font-medium'
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
@@ -1171,7 +1169,7 @@ export default function App() {
                       onClick={() => setStyleSubTab('emojis')}
                       className={`px-2.5 py-1 text-xs rounded-md whitespace-nowrap ${
                         styleSubTab === 'emojis'
-                          ? 'bg-slate-800 text-white font-medium'
+                          ? 'bg-slate-800 text-ink font-medium'
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
@@ -1182,7 +1180,7 @@ export default function App() {
                       onClick={() => setStyleSubTab('overlays')}
                       className={`px-2.5 py-1 text-xs rounded-md whitespace-nowrap ${
                         styleSubTab === 'overlays'
-                          ? 'bg-slate-800 text-white font-medium'
+                          ? 'bg-slate-800 text-ink font-medium'
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
@@ -1346,7 +1344,7 @@ export default function App() {
               </div>
 
               {/* Big, obvious way forward */}
-              <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-2 border-t border-slate-800 bg-[#0B0F17]/80">
+              <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-2 border-t border-slate-800 bg-app/80">
                 <p className="text-xs text-slate-400 hidden sm:block">
                   Play the video and check the captions. Happy with them?
                 </p>
@@ -1357,7 +1355,7 @@ export default function App() {
                     setIsPlaying(false);
                     setFlowStage('export');
                   }}
-                  className="ml-auto px-4 py-1.5 text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                  className="ml-auto px-4 py-1.5 text-xs font-semibold text-on-accent bg-amber-500 hover:bg-amber-400 disabled:opacity-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
                 >
                   Next: Save video
                   <ChevronRight className="w-4 h-4" />
@@ -1415,7 +1413,7 @@ export default function App() {
 
       {isApiKeySettingsOpen && (
         <div
-          className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-[#0f172a]/40 backdrop-blur-sm flex items-center justify-center p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !apiKeyBusy) setIsApiKeySettingsOpen(false);
           }}
@@ -1424,11 +1422,11 @@ export default function App() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="gemini-key-title"
-            className="w-full max-w-lg rounded-2xl border border-slate-700 bg-[#111827] p-6 shadow-2xl"
+            className="w-full max-w-lg rounded-2xl border border-slate-700 bg-panel p-6 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 id="gemini-key-title" className="text-lg font-semibold text-white">Gemini API key</h2>
+                <h2 id="gemini-key-title" className="text-lg font-semibold text-ink">Gemini API key</h2>
                 <p className="mt-1 text-sm text-slate-400">
                   Add the key used to transcribe Urdu and Punjabi clips.
                 </p>
@@ -1437,14 +1435,14 @@ export default function App() {
                 type="button"
                 onClick={() => setIsApiKeySettingsOpen(false)}
                 disabled={apiKeyBusy}
-                className="rounded-lg px-2 py-1 text-slate-400 hover:text-white disabled:opacity-50"
+                className="rounded-lg px-2 py-1 text-slate-400 hover:text-ink disabled:opacity-50"
                 aria-label="Close API key settings"
               >
                 ×
               </button>
             </div>
 
-            <div className="mt-5 rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2.5 text-sm">
+            <div className="mt-5 rounded-lg border border-slate-700 bg-app px-3 py-2.5 text-sm">
               <span className="text-slate-400">Status: </span>
               <span className={apiKeyConfigured ? 'text-emerald-300' : 'text-amber-300'}>
                 {apiKeyConfigured ? 'API key available' : 'API key not configured'}
@@ -1466,7 +1464,7 @@ export default function App() {
                     if (e.key === 'Enter' && apiKeyDraft.trim() && !apiKeyBusy) saveGeminiApiKey();
                   }}
                   placeholder={apiKeyConfigured ? 'Saved key is hidden; paste a new key to replace it' : 'AIza…'}
-                  className="mt-2 w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2.5 text-sm text-white outline-none focus:border-amber-400"
+                  className="mt-2 w-full rounded-lg border border-slate-700 bg-app px-3 py-2.5 text-sm text-ink outline-none focus:border-amber-400"
                 />
                 <p className="mt-2 text-xs leading-relaxed text-slate-500">
                   The key is encrypted with Windows secure storage on this account. It is not saved in browser storage or shown again after saving.
@@ -1486,7 +1484,7 @@ export default function App() {
                     type="button"
                     onClick={saveGeminiApiKey}
                     disabled={apiKeyBusy || !apiKeyDraft.trim()}
-                    className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                    className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-on-accent hover:bg-amber-400 disabled:opacity-50"
                   >
                     {apiKeyBusy ? 'Saving…' : 'Save key'}
                   </button>
@@ -1494,7 +1492,7 @@ export default function App() {
               </>
             ) : (
               <p className="mt-5 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs leading-relaxed text-amber-100/80">
-                Encrypted storage is unavailable in this session. For the installed Windows app, add <code className="text-amber-200">GEMINI_API_KEY=…</code> to <code className="text-amber-200">%APPDATA%\Urdu Caption Studio\.env</code>, then restart the app.
+                Encrypted storage is unavailable in this session. For the installed Windows app, add <code className="text-amber-200">GEMINI_API_KEY=…</code> to <code className="text-amber-200">%APPDATA%\Urdu Caption Studio\.env</code> (the app keeps its data in that folder), then restart the app.
               </p>
             )}
 

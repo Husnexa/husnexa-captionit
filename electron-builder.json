@@ -1,6 +1,6 @@
 {
   "appId": "com.urdustudio.desktop",
-  "productName": "Urdu Caption Studio",
+  "productName": "Captionit",
   "asar": false,
   "npmRebuild": false,
   "electronLanguages": [
@@ -32,7 +32,7 @@
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "Urdu Caption Studio",
-    "uninstallDisplayName": "Urdu Caption Studio"
+    "shortcutName": "Captionit",
+    "uninstallDisplayName": "Captionit"
   }
 }
