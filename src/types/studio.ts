@@ -154,7 +154,30 @@ export interface VideoMetadata {
   blurAll?: number;
   /** Blurred or pixelated areas, placed on the original picture so they stay put when reframing. */
   blurRegions?: BlurRegion[];
+  /** Auto-reframe: where to aim the frame over time, per media file. Left out = static framing. */
+  reframe?: ReframeSettings;
   videoUrl?: string;
+}
+
+/**
+ * One moment of an auto-reframe track: the point to keep in the middle of the frame, as fractions of the
+ * original picture, at `t` seconds *in the media file* (so splits, trims and moves keep it in place).
+ */
+export interface ReframeKey {
+  t: number;
+  cx: number;
+  cy: number;
+  /** Multiplies the manual zoom (reserved; auto-reframe does not write it yet). */
+  zoom?: number;
+  /** A scene change happens at `t`: jump here instead of moving from the previous key. */
+  cut?: boolean;
+}
+
+export interface ReframeSettings {
+  /** Default true; false keeps the tracks but frames by hand. */
+  enabled?: boolean;
+  /** Keyed by media id ("main" = the uploaded clip). */
+  tracks: Record<string, ReframeKey[]>;
 }
 
 /** A rectangle as fractions (0-1) of something's width and height. */
@@ -173,6 +196,8 @@ export interface BlurRegion extends FrameRect {
   /** Seconds; leave out for the whole clip. */
   start?: number;
   end?: number;
+  /** "Follow face": where the area's centre is over time (timeline seconds, picture fractions). */
+  track?: { t: number; cx: number; cy: number }[];
 }
 
 export interface CaptionsProject {

@@ -77,6 +77,19 @@ describe('applyCuts', () => {
     assert.equal(next.audioClips![0].outPoint, 20);
   });
 
+  it('moves a blur area\'s face track with the cuts', () => {
+    const p = project(caps);
+    p.video = {
+      ...p.video,
+      blurRegions: [{
+        id: 'b1', x: 0, y: 0, w: 0.2, h: 0.2, shape: 'rect', mode: 'blur', strength: 0.5,
+        track: [{ t: 1, cx: 0.1, cy: 0.5 }, { t: 3.5, cx: 0.2, cy: 0.5 }, { t: 6, cx: 0.3, cy: 0.5 }],
+      }],
+    };
+    const next = applyCuts(p, [{ start: 3, end: 4.5 }], { includeVoice: false, makeId });
+    assert.deepEqual(next.video.blurRegions![0].track, [{ t: 1, cx: 0.1, cy: 0.5 }, { t: 4.5, cx: 0.3, cy: 0.5 }]);
+  });
+
   it('cuts the voice-over only when asked', () => {
     const next = applyCuts(project(caps), [{ start: 3, end: 4 }], { includeVoice: true, makeId });
     const voice = next.audioClips!.filter((a) => a.role === 'voice');

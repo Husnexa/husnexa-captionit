@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { sanitizeFollowTrack, sanitizeReframe } from '../utils/reframe';
 import { CheckCircle2, Download, FolderUp, X } from 'lucide-react';
 import {
   Caption,
@@ -285,8 +286,10 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
           strength: Math.min(1, Math.max(0.1, asNumber(r.strength, 0.6))),
           ...(Number.isFinite(start) && r.start !== null && r.start !== undefined ? { start: Math.max(0, start) } : {}),
           ...(Number.isFinite(end) && r.end !== null && r.end !== undefined ? { end: Math.max(0, end) } : {}),
+          ...(sanitizeFollowTrack(r.track) ? { track: sanitizeFollowTrack(r.track) } : {}),
         }];
       }),
+      ...(sanitizeReframe(rawVideo.reframe) ? { reframe: sanitizeReframe(rawVideo.reframe) } : {}),
       ...(asString(rawVideo.videoUrl) ? { videoUrl: asString(rawVideo.videoUrl) } : {}),
     },
     style,

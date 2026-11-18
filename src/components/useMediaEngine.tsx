@@ -33,6 +33,9 @@ export interface Visual {
   source: CanvasImageSource;
   width: number;
   height: number;
+  /** Which file this picture is from and at what second of it (auto-reframe reads its track there). */
+  mediaId?: string;
+  mediaTime?: number;
 }
 
 /** What to draw during a transition: the clip that ends, the clip that starts, and how far along it is. */
@@ -82,13 +85,15 @@ export function useMediaEngine(
     if (!m) return null;
     if (m.kind === 'image') {
       const img = images.current.get(m.id);
-      return img && img.complete && img.naturalWidth ? { source: img, width: img.naturalWidth, height: img.naturalHeight } : null;
+      return img && img.complete && img.naturalWidth
+        ? { source: img, width: img.naturalWidth, height: img.naturalHeight, mediaId: m.id, mediaTime: 0 }
+        : null;
     }
     if (m.kind !== 'video') return null;
     const at = Math.max(0, time);
     const key = `${m.url}@${at.toFixed(2)}`;
     const ready = stills.current.get(key);
-    if (ready) return { source: ready, width: ready.width, height: ready.height };
+    if (ready) return { source: ready, width: ready.width, height: ready.height, mediaId: m.id, mediaTime: at };
     if (pendingStills.current.has(key)) return null;
     pendingStills.current.add(key);
     let g = grabbers.current.get(m.url);
@@ -307,11 +312,14 @@ export function useMediaEngine(
     const m = latest.current.mediaById.get(clip.mediaId);
     if (m?.kind === 'image') {
       const img = images.current.get(clip.mediaId);
-      return img && img.complete && img.naturalWidth ? { source: img, width: img.naturalWidth, height: img.naturalHeight } : null;
+      return img && img.complete && img.naturalWidth
+        ? { source: img, width: img.naturalWidth, height: img.naturalHeight, mediaId: clip.mediaId, mediaTime: 0 }
+        : null;
     }
     const el = elements.current.get(clip.mediaId) as HTMLVideoElement | undefined;
     if (!el || el.readyState < 2 || !el.videoWidth) return null;
-    return { source: el, width: el.videoWidth, height: el.videoHeight };
+    // The time the player is really showing (it can trail the playhead by a frame while playing)
+    return { source: el, width: el.videoWidth, height: el.videoHeight, mediaId: clip.mediaId, mediaTime: el.currentTime };
   }, []);
 
   /** The two pictures of a transition playing at time t, or null when none is. */

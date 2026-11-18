@@ -65,6 +65,8 @@ npm run eval
 ├── scripts/eval-accuracy.ts         # npm run eval: transcribes eval/clips/* and scores them (WER, timing error)
 ├── eval/README.md                   # How to add reference clips (clips and results are git-ignored)
 ├── docs/accuracy-master-plan.md     # Caption accuracy plan (all 9 phases done; kept for the reasoning)
+├── docs/auto-reframe-plan.md        # Auto-reframe / face tracking design (detector choice, keyframe model, smoothing, cuts)
+├── public/models/blaze_face_short_range.tflite  # Face detector model (Apache-2.0, 230 KB) for auto-reframe
 ├── electron-builder.json            # Electron Builder config targeting the Windows NSIS installer
 ├── Start-Urdu-Caption-Studio.bat    # Windows 1-click desktop launcher
 ├── Build-Windows-Desktop-EXE.bat    # Windows 1-click .exe builder
@@ -81,6 +83,8 @@ npm run eval
     │   ├── transitionDraw.ts        # Draws one moment of a clip transition (crossfade, dips, slides, wipe, zoom, blur)
     │   ├── timelineMath.ts          # Pure timeline maths: group drag/trim with snapping, nudge, duplicate, box select, zoom slider (tested)
     │   ├── frameGeometry.ts         # Pure framing maths: crop, where the picture lands, blur areas, caption placement (tested)
+    │   ├── reframe.ts               # Pure auto-reframe maths: sampling plan, cut scores, subject choice, smoothing, trackAt, panForFocus, blur follow (tested)
+    │   ├── faceDetect.ts            # Browser side: MediaPipe face detector (offline WASM) on a hidden player, samples + refined cut times
     │   ├── translation.ts           # Bilingual captions: language list, parse the model's JSON reply, mergeTranslations / setTranslation by caption id, wrapTranslation (tested)
     │   ├── exportPresets.ts         # One-click export presets (TikTok, Reels, Shorts, YouTube 16:9), batch ratios, framingSnapshot / batchPatch / batchFileName (tested)
     │   ├── tightenClip.ts           # "Tighten clip": findCuts (silent gaps + filler words from word timings) and applyCuts (ripple-cuts footage, optional voice-over, captions, words, emoji; music untouched; tested). UI: TightenClipPanel.tsx from the caption tool row
@@ -99,6 +103,7 @@ npm run eval
         ├── StyleAndEmojiPanel.tsx   # Typography presets, font scale (70%–160%), custom .ttf/.otf font upload, caption height/across, 5 Hz emojis, VHS sliders
         ├── OverlayPanel.tsx         # Caption look, tint, grain, light leaks, progress bar, title card
         ├── TimelineScrubber.tsx     # Layered timeline: Captions, Emojis, Video clips (frame strips), Clip sound, Voice-over, Music; multi-select, snapping, clip inspector
+        ├── useAutoReframe.ts        # Runs face finding for Auto-reframe / Follow face with progress and Cancel, writes the tracks
         ├── useMediaEngine.tsx       # Plays every clip (one hidden <video>/<audio> per file) and mixes the sound with Web Audio for preview and Save Video
         ├── MediaPanel.tsx           # Media tab: upload own files, Pexels search/import, add to Video / Voice-over / Music
         ├── SystemSetupModal.tsx     # Gemini key, Python/Whisper/ffmpeg status and installer
@@ -113,9 +118,10 @@ npm run eval
 ## 4. Core Data Models (`src/types/studio.ts`)
 
 - **`CaptionsProject`**:
-  - `video`: `{ file, width, height, nativeWidth, nativeHeight, fps, duration, aspectPreset ('original' | '9:16' | '1:1' | '4:5' | '16:9'), fitMode ('contain' | 'cover' | 'stretch'), blurPadding, zoom (0.5–2.5), panX, panY, crop?, blurAll?, blurRegions? }`
+  - `video`: `{ file, width, height, nativeWidth, nativeHeight, fps, duration, aspectPreset ('original' | '9:16' | '1:1' | '4:5' | '16:9'), fitMode ('contain' | 'cover' | 'stretch'), blurPadding, zoom (0.5–2.5), panX, panY, crop?, blurAll?, blurRegions?, reframe? }`
     - `crop`: `{ x, y, w, h }` fractions of the original picture (left out = whole picture). With `original` the frame is the cropped size.
-    - `blurAll`: 0 (off) to 1. `blurRegions`: `{ id, x, y, w, h, shape ('rect' | 'ellipse'), mode ('blur' | 'pixelate'), strength, start?, end? }`, placed in picture fractions so they stay on the same spot when crop/zoom/pan change.
+    - `blurAll`: 0 (off) to 1. `blurRegions`: `{ id, x, y, w, h, shape ('rect' | 'ellipse'), mode ('blur' | 'pixelate'), strength, start?, end?, track? }`, placed in picture fractions so they stay on the same spot when crop/zoom/pan change. `track`: `{ t, cx, cy }[]` ("Follow face"), the area's centre over **timeline** seconds; the area keeps its size.
+    - `reframe`: `{ enabled? (default true), tracks: { [mediaId]: ReframeKey[] } }`, `ReframeKey` = `{ t, cx, cy, zoom?, cut? }`: the point to keep in the middle of the frame (original-picture fractions) at `t` seconds **of that media file**, so splits/trims/moves/Tighten clip never invalidate it. `cut` = jump there instead of moving from the previous key. `zoom` is reserved (multiplies the manual zoom). Left out = static framing as before.
   - `style`: `{ preset ('Yellow Pop' | 'White Clean' | 'Cyan Glow' | 'Red Alert'), fontFamily, customFontUrl, customFontName, fontSize, fontScale (0.7–1.6), position (caption height 0.05–0.95), positionX (across, default 0.5), positionLocked, showEmojis, emojis[], vhs: { scanlines, rgbShift, noise, vignette, warmTint } }`
   - `words`: `Word[]` (`{ text, start, end, confidence }`)
   - `captions`: `Caption[]` (`{ id, index, text, start, end, words[], activeWordHighlight, translation? }`). `translation` is the line in another language (bilingual captions); old projects simply lack it.
@@ -192,7 +198,9 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 - Users can switch at any time between `Original`, `9:16`, `1:1`, `4:5`, and `16:9`.
 - Framing controls include **Fit (`contain`)**, **Fill (`cover`)**, **Stretch (`stretch`)**, **Blur Background Bars**, **Zoom (`50%–250%`)**, and **Drag-on-Canvas Panning (`panX`, `panY`)**.
 - **Crop** (toolbar): drag a box over the whole picture (Free, 9:16, 4:5, 1:1, 16:9); applied as the `drawImage` source rect before fit/zoom/pan.
-- **Blur** (toolbar): whole-video blur plus blur/pixelate areas (box or oval, optional time range); drawn on the picture before effects and captions. Areas do not follow moving objects.
+- **Blur** (toolbar): whole-video blur plus blur/pixelate areas (box or oval, optional time range); drawn on the picture before effects and captions. **Follow face** (per area): finds faces at 6 fps over the area's time range, starting from the face under the area at the playhead (forwards and backwards), and stores `track`; drawing reads `blurRectAt(region, t)`. Dragging a tracked area shifts its whole track (`moveTrackedRegion`); switching it off keeps the area where it is at the playhead.
+- **Auto-reframe** (toolbar button, design in `docs/auto-reframe-plan.md`): `useAutoReframe` samples every footage file's used ranges at 4 fps with the MediaPipe face detector (`faceDetect.ts`, own hidden player, progress + Cancel over the stage), detects cuts (grey + correlation score, refined by bisecting seeks, plus sudden persistent face jumps) and builds a smooth track per file (`buildReframeTrack`: median, lock-still / dead zone, zero-phase easing, speed limit, never easing across a cut). It switches to Fill, resets pan, and picks 9:16 when the frame had the footage's shape. `renderFrame` → `currentVideoBox(srcW, srcH, visual)`: each `Visual` carries `mediaId`/`mediaTime` (engine players, transition stills, and the Save Video `FrameSource`), and `reframedFraming` centres `trackAt(track, mediaTime)` when fit is Fill and the shape differs (`shouldReframe`), clamped so no bare edge shows; the manual pan is added on top as a nudge and the manual zoom still applies. Framing popover: "Follow faces" switch (`reframe.enabled`) and "Clear auto-reframe". Batch export uses the same track for every ratio.
+- **Offline face detector**: `@mediapipe/tasks-vision` (Apache-2.0, pinned) is bundled by Vite; only its SIMD WASM pair is shipped, by the `mediapipeWasm` plugin in `vite.config.ts` (served at `/mediapipe/` from `node_modules` in dev, written to `dist/mediapipe/` by the build, ~9.8 MB). The model is `public/models/blaze_face_short_range.tflite`. No CDN, no `FilesetResolver`. The PWA caches both at runtime. `server.ts` answers a missing `.wasm`/`.tflite` with 404, not `index.html`.
 - **Caption dragging**: in the default tool, dragging the caption sets `style.positionX`/`position` for every caption (snaps to centre; Shift skips the snap). Each caption is nudged to stay inside the frame (`clampCenter`). Placing captions by hand sets `positionLocked`, so `applyStylePack`/`applyCustomPreset` keep the spot; "Let styles place captions" clears it. Crop/blur boxes and the caption outline are HTML over the canvas, so they never reach the export.
 - All framing settings are shared by the live canvas preview and the Save Video export.
 
@@ -247,4 +255,4 @@ When continuing development in Claude Code, common enhancements include:
 5. **Style previews follow the playhead**: `useVideoFrame` in `StyleGallery.tsx` grabs one frame when the panel opens.
 6. **Sound across transitions**: pictures blend at a cut but the footage's sound still cuts; a short audio crossfade would match.
 7. **Start a project from stock footage**: every project begins with an upload today (a voice-over file works as the first upload).
-8. **Blur areas that follow a face**: blur areas stay where they are placed.
+8. **Auto-reframe for wide shots**: BlazeFace short-range misses small faces (far from the camera); those scenes are centred. A full-range model or a person detector could cover them.
