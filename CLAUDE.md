@@ -25,7 +25,9 @@ npm run build:server
 # Build frontend/backend bundles and run the native Electron desktop window
 npm run desktop
 
-# Package a Windows installer into dist-desktop/
+# Package a Windows installer into dist-desktop/. If an installer for the current version is
+# already there, scripts/bump-version.mjs first raises the patch number (1.2.0 -> 1.2.1).
+# For a bigger step set it yourself first: npm version 1.3.0 --no-git-tag-version
 npm run desktop:exe
 
 # Score caption accuracy against hand-corrected clips in eval/clips/ (needs npm run dev running; see eval/README.md)
