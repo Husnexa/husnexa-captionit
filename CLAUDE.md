@@ -100,7 +100,7 @@ npm run eval
         ├── MediaPanel.tsx           # Media tab: upload own files, Pexels search/import, add to Video / Voice-over / Music
         ├── SystemSetupModal.tsx     # Gemini key, Python/Whisper/ffmpeg status and installer
         ├── StyleGallery.tsx         # Styles gallery: previews on a real frame of the clip, categories, My presets
-        ├── ShortcutsModal.tsx       # Keyboard shortcut cheat sheet (press ?)
+        ├── ShortcutsModal.tsx       # Keyboard shortcut cheat sheet (press ?, or ⋯ menu → Keyboard shortcuts)
         ├── ProjectsModal.tsx        # Saved clips list (open/delete), storage use, "delete my clips on exit" switch
         └── ProjectFileModal.tsx     # Import and export .ucs.json project files
 ```
@@ -213,7 +213,7 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 | `GET` | `/api/jobs/:id/waveform` | Loudness peaks (~100/s, 0-255) of the uploaded clip, cached in the job folder (the timeline now uses `/api/media-waveform/:file`) |
 | `PUT` / `DELETE` | `/api/app-settings/pexels-api-key` | Save (encrypted, desktop app only) or remove the Pexels key |
 | `GET` | `/api/storage` | Saved-clip count, disk use, and clips whose video file is missing |
-| `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) / `hideSamples` (default `true`: the built-in sample clips are left out of the clip menu; More → Show sample videos or "Try a sample video" turns them on) / `customWords` (My words) |
+| `PUT` | `/api/app-settings` | Update `tourSeen` / `clearOnExit` (when `true`, uploaded clips are erased on app quit and next start; default `false`) / `hideSamples` (default `true`: the built-in sample clips are left out of the clip menu; "Try a sample video" on the start screen turns them on) / `customWords` (My words) |
 | `POST` | `/api/fonts/upload` | Upload custom `.ttf` / `.otf` / `.woff2` Urdu font |
 | `POST` | `/api/transliterate` | Convert Roman Urdu/Punjabi text into Urdu Nastaliq script |
 | `GET` | `/api/jobs/:id/events` | SSE stream for live job progress updates |

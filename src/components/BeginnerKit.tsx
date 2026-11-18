@@ -7,6 +7,7 @@ import {
   Download,
   FileText,
   HelpCircle,
+  Keyboard,
   KeyRound,
   Loader2,
   MoreHorizontal,
@@ -511,9 +512,10 @@ export const HelpAndMore: React.FC<{
   onOpenProjectFile: () => void;
   /** Load captions from an .srt / .vtt file into the open clip (left out on the start screen). */
   onImportSubtitles?: () => void;
+  onOpenShortcuts: () => void;
   onOpenApiSettings: () => void;
   onOpenSystemSetup: () => void;
-}> = ({ onTour, onOpenProjectFile, onImportSubtitles, onOpenApiSettings, onOpenSystemSetup }) => {
+}> = ({ onTour, onOpenProjectFile, onImportSubtitles, onOpenShortcuts, onOpenApiSettings, onOpenSystemSetup }) => {
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const { isInstallable, isInstalled, install } = usePWAInstall();
@@ -611,6 +613,18 @@ export const HelpAndMore: React.FC<{
                 Import subtitles (SRT / VTT)
               </button>
             )}
+            <button
+              type="button"
+              className={item}
+              onClick={() => {
+                setOpen(false);
+                onOpenShortcuts();
+              }}
+            >
+              <Keyboard className="w-3.5 h-3.5 text-slate-400" />
+              Keyboard shortcuts
+              <kbd className="ml-auto rounded border border-slate-600 bg-slate-800 px-1 font-mono text-[10px]">?</kbd>
+            </button>
           </div>
         )}
       </div>

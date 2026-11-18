@@ -417,17 +417,6 @@ export default function App() {
     }
   };
 
-  const handleDeleteActiveJob = async () => {
-    if (activeJob.sampleType) return;
-    if (!window.confirm(`Remove "${activeJob.title}" and all its captions? This can't be undone.`)) return;
-    try {
-      await deleteJob(activeJob);
-      showMessage(`Removed clip "${activeJob.title}".`);
-    } catch {
-      showMessage('Failed to remove clip', 'error');
-    }
-  };
-
   const showMessage = (text: string, type: 'info' | 'error' = 'info') => {
     setBanner({ type, text });
     setTimeout(() => {
@@ -794,6 +783,7 @@ export default function App() {
           <HelpAndMore
             onTour={() => setTourOpen(true)}
             onOpenProjectFile={() => setIsProjectFileOpen(true)}
+            onOpenShortcuts={() => setIsShortcutsOpen(true)}
             onImportSubtitles={showWelcome ? undefined : () => subtitleInputRef.current?.click()}
             onOpenApiSettings={() => {
               setApiKeyDraft('');
@@ -952,40 +942,6 @@ export default function App() {
               <span className="hidden lg:inline">{isTranscribing ? 'Writing…' : activeJob.project.captions.length > 0 ? 'Transcribe again' : 'Transcribe'}</span>
             </button>
           </div>
-          <details className="group relative shrink-0">
-            <summary className="list-none cursor-pointer select-none rounded-lg border border-slate-700 bg-app px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800">
-              More
-            </summary>
-            <div className="absolute right-0 top-full z-40 mt-2 w-[min(88vw,320px)] rounded-xl border border-slate-700 bg-panel p-3 shadow-2xl">
-              <button
-                type="button"
-                onClick={() => setIsShortcutsOpen(true)}
-                className="w-full rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-200 hover:bg-slate-800"
-              >
-                Keyboard shortcuts <kbd className="ml-1 rounded border border-slate-600 bg-slate-800 px-1 font-mono text-[10px]">?</kbd>
-              </button>
-              {!activeJob.sampleType && (
-                <button type="button" onClick={handleDeleteActiveJob} className="mt-1 w-full rounded-lg px-2.5 py-2 text-left text-xs text-rose-300 hover:bg-rose-500/10">
-                  Remove this video
-                </button>
-              )}
-              <label className="mt-1 flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-slate-300 hover:bg-slate-800" title="The built-in example clips. Hiding them only takes them out of the clip menu; your own clips are not touched.">
-                <input type="checkbox" checked={!hideSamples} onChange={(e) => changeHideSamples(!e.target.checked)} className="rounded border-slate-700 bg-slate-900 text-amber-500" />
-                Show sample videos
-              </label>
-              <div className="mt-3 border-t border-slate-800 pt-3">
-                <p className="mb-2 text-xs font-medium text-slate-300">Appearance</p>
-                <label className="mt-3 flex items-center gap-2 text-xs text-slate-300">
-                  <input type="checkbox" checked={activeJob.project.style.retro} onChange={(e) => handleUpdateProject({ ...activeJob.project, style: { ...activeJob.project.style, retro: e.target.checked } })} className="rounded border-slate-700 bg-slate-900 text-amber-500" />
-                  VHS look
-                </label>
-                <label className="mt-2 flex items-center gap-2 text-xs text-slate-300">
-                  <input type="checkbox" checked={activeJob.project.style.emojiBlink} onChange={(e) => handleUpdateProject({ ...activeJob.project, style: { ...activeJob.project.style, emojiBlink: e.target.checked } })} className="rounded border-slate-700 bg-slate-900 text-amber-500" />
-                  Show emojis in silent pauses
-                </label>
-              </div>
-            </div>
-          </details>
         </div>
       </div>
 
