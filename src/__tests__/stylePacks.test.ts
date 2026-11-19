@@ -2,6 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { STYLE_PACKS, STYLE_CATEGORIES, applyStylePack, applyCustomPreset, NO_GRADING } from '../utils/stylePacks.ts';
 import { createInitialSampleJobs } from '../utils/samplePresets.ts';
+import { FILTERS, FRAMES, PARTICLES } from '../utils/overlayFx.ts';
+import { CAPTION_ANIMATIONS } from '../utils/captionAnimation.ts';
 
 const byId = (id: string) => {
   const pack = STYLE_PACKS.find((p) => p.id === id);
@@ -87,6 +89,44 @@ describe('style packs', () => {
     assert.equal(fromPreset.style.position, 0.7);
     assert.equal(fromPreset.style.positionX, 0.8);
     assert.equal(fromPreset.style.positionLocked, false);
+  });
+});
+
+describe('poetry and drama styles', () => {
+  it('every category has styles, Drama included', () => {
+    for (const category of STYLE_CATEGORIES) {
+      assert.ok(STYLE_PACKS.some((p) => p.category === category), `no styles in ${category}`);
+    }
+    assert.ok(STYLE_PACKS.filter((p) => p.category === 'Drama').length >= 5);
+  });
+
+  it('only uses filters, overlays, frames and animations the canvas can draw', () => {
+    const filters = new Set(FILTERS.map((f) => f.id));
+    const particles = new Set(PARTICLES.map((p) => p.id));
+    const frames = new Set(FRAMES.map((f) => f.id));
+    for (const pack of STYLE_PACKS) {
+      const ov = pack.overlay;
+      if (ov.filter) assert.ok(filters.has(ov.filter), `${pack.id} filter ${ov.filter}`);
+      if (ov.particles) assert.ok(particles.has(ov.particles), `${pack.id} particles ${ov.particles}`);
+      if (ov.frameOverlay) assert.ok(frames.has(ov.frameOverlay), `${pack.id} frame ${ov.frameOverlay}`);
+      if (ov.animation) assert.ok(CAPTION_ANIMATIONS.includes(ov.animation), `${pack.id} animation ${ov.animation}`);
+      for (const key of ['grain', 'lightLeaks', 'glow', 'vignette', 'tintAmount', 'filterAmount', 'particleAmount', 'fade'] as const) {
+        const v = ov[key];
+        if (v !== undefined) assert.ok(v >= 0 && v <= 1, `${pack.id} ${key} ${v}`);
+      }
+      if (ov.letterbox !== undefined) assert.ok(ov.letterbox >= 0 && ov.letterbox <= 0.2, `${pack.id} letterbox`);
+    }
+  });
+
+  it('a filter, moving overlay and frame do not leak into the next style', () => {
+    const project = createInitialSampleJobs()[0].project;
+    const diary = applyStylePack(project, byId('purani-diary'));
+    assert.equal(diary.style.overlay?.filter, 'vintage');
+    assert.equal(diary.style.overlay?.frameOverlay, 'film');
+    const next = applyStylePack(diary, byId('drama-subtitles'));
+    assert.equal(next.style.overlay?.filter, 'teal-orange');
+    assert.equal(next.style.overlay?.particles, undefined);
+    assert.equal(next.style.overlay?.frameOverlay, undefined);
   });
 });
 
