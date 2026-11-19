@@ -28,7 +28,7 @@ import {
   segmentWordsToCaptions,
 } from './src/utils/urduSegmenter';
 import { createInitialSampleJobs, REFERENCE_PUNJABI_WORDS } from './src/utils/samplePresets';
-import { geminiQuotaResetsAt, isGeminiDailyLimitError, quotaDateKey } from './src/utils/geminiQuota';
+import { GeminiTimeoutError, geminiCallTimeoutMs, geminiQuotaResetsAt, isGeminiDailyLimitError, quotaDateKey, SlowModels, withGeminiTimeout } from './src/utils/geminiQuota';
 import { myWordsTag, sanitizeMyWords } from './src/utils/myWords';
 import { batchLines, normalizeTargetLanguage, parseTranslationReply, TranslationItem } from './src/utils/translation';
 import {
@@ -1185,35 +1185,58 @@ function transcriptionConfig(modelName: string): { temperature?: number } {
   return /^gemini-2\./.test(modelName) ? { temperature: 0 } : {};
 }
 
+/** Models that just took too long to answer; skipped for a few minutes (see geminiCallTimeoutMs). */
+const slowGeminiModels = new SlowModels();
+
+function geminiTooSlowMessage(): string {
+  return "Gemini is very slow right now (Google's servers are busy). Try again in a few minutes, or use Offline Whisper.";
+}
+
 /**
- * Resilient multi-model caller with exponential backoff across all available free Gemini models
+ * Resilient multi-model caller with exponential backoff across all available free Gemini models.
+ * Each request has a time limit (`timeoutMs`); a model that runs past it is left for the next one.
  */
 async function generateWithFallback(
   models: string[],
   buildParams: (modelName: string) => any,
   /** Told which model gave the answer (models fall back when one is busy or used up). */
-  onModel?: (modelName: string) => void
+  onModel?: (modelName: string) => void,
+  timeoutMs = geminiCallTimeoutMs()
 ): Promise<string> {
   const ai = getGenAIClient();
   let lastError: any = null;
   // Models that already said their free daily quota is used up are skipped until it resets.
   const usedUp = new Set(todaysGeminiUsage().limitHitModels);
-  const available = models.filter((m) => !usedUp.has(m));
-  if (models.length > 0 && available.length === 0) throw new Error(geminiDailyLimitMessage());
+  const notUsedUp = models.filter((m) => !usedUp.has(m));
+  if (models.length > 0 && notUsedUp.length === 0) throw new Error(geminiDailyLimitMessage());
+  // Models that just ran out of time are skipped for a few minutes, so the other parts of a clip
+  // do not wait on them again.
+  const available = notUsedUp.filter((m) => !slowGeminiModels.isSlow(m));
+  if (available.length === 0) throw new Error(geminiTooSlowMessage());
   let dailyLimitHits = 0;
+  let timeouts = 0;
 
   for (const modelName of available) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const params = buildParams(modelName);
         noteGeminiCall();
-        const resp = await ai.models.generateContent(params);
+        const resp = await withGeminiTimeout(modelName, timeoutMs, (abortSignal) =>
+          ai.models.generateContent({ ...params, config: { ...(params.config || {}), abortSignal } })
+        );
         if (resp.text && resp.text.trim().length > 0) {
+          slowGeminiModels.markOk(modelName);
           onModel?.(modelName);
           return resp.text.trim();
         }
       } catch (err: any) {
         lastError = err;
+        if (err instanceof GeminiTimeoutError) {
+          console.warn(`Gemini: ${err.message} Trying the next model.`);
+          slowGeminiModels.markSlow(modelName);
+          timeouts++;
+          break;
+        }
         if (isGeminiDailyLimitError(err)) {
           noteGeminiDailyLimit(modelName);
           dailyLimitHits++;
@@ -1245,6 +1268,7 @@ async function generateWithFallback(
 
   // Every model we tried is out of free quota for today: say so plainly instead of Google's raw error.
   if (dailyLimitHits > 0 && dailyLimitHits === available.length) throw new Error(geminiDailyLimitMessage());
+  if (timeouts > 0 && timeouts + dailyLimitHits === available.length) throw new Error(geminiTooSlowMessage());
   throw lastError || new Error('Transcription service temporarily busy');
 }
 
@@ -1335,7 +1359,7 @@ ${rules.example}${customWords.length ? `\nThese names and words may be spoken; w
         model: modelName,
         contents: { parts: [mediaPart, { text: compactPrompt }] },
         config: transcriptionConfig(modelName),
-      }), (m) => opts.modelsUsed?.push(m));
+      }), (m) => opts.modelsUsed?.push(m), geminiCallTimeoutMs(chunkDurationSec));
 
       if (!rules.urduScript || !containsDevanagari(transcribed)) return transcribed;
 

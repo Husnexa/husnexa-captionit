@@ -1,6 +1,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { geminiQuotaResetsAt, isGeminiDailyLimitError, quotaDateKey } from '../utils/geminiQuota.ts';
+import {
+  GEMINI_TEXT_TIMEOUT_MS,
+  GeminiTimeoutError,
+  geminiCallTimeoutMs,
+  geminiQuotaResetsAt,
+  isGeminiDailyLimitError,
+  quotaDateKey,
+  SlowModels,
+  withGeminiTimeout,
+} from '../utils/geminiQuota.ts';
 
 describe('Gemini daily quota', () => {
   it('resets at the next midnight in California', () => {
@@ -38,5 +47,42 @@ describe('Gemini daily quota', () => {
     assert.equal(isGeminiDailyLimitError(perMinute), false);
     assert.equal(isGeminiDailyLimitError(new Error('503 The model is overloaded')), false);
     assert.equal(isGeminiDailyLimitError(new Error('API key not valid')), false);
+  });
+});
+
+describe('Gemini time limit', () => {
+  it('gives longer audio more time, within 45-90 s', () => {
+    assert.equal(geminiCallTimeoutMs(), GEMINI_TEXT_TIMEOUT_MS);
+    assert.equal(geminiCallTimeoutMs(5), 45_000);
+    assert.equal(geminiCallTimeoutMs(24.5), 54_500);
+    assert.equal(geminiCallTimeoutMs(31.5), 61_500);
+    assert.equal(geminiCallTimeoutMs(600), 90_000);
+  });
+
+  it('gives up on a request that hangs and cancels it', async () => {
+    let aborted = false;
+    await assert.rejects(
+      withGeminiTimeout('m', 20, (signal) => new Promise((_, reject) => {
+        signal.addEventListener('abort', () => { aborted = true; reject(new Error('aborted')); });
+      })),
+      (err) => err instanceof GeminiTimeoutError && err.model === 'm'
+    );
+    assert.equal(aborted, true);
+  });
+
+  it('passes a quick answer through, and its own errors', async () => {
+    assert.equal(await withGeminiTimeout('m', 1000, async () => 'ok'), 'ok');
+    await assert.rejects(withGeminiTimeout('m', 1000, async () => { throw new Error('503'); }), /503/);
+  });
+
+  it('skips a slow model for a while, then tries it again', () => {
+    const slow = new SlowModels(1000);
+    slow.markSlow('a', 0);
+    assert.equal(slow.isSlow('a', 500), true);
+    assert.equal(slow.isSlow('b', 500), false);
+    assert.equal(slow.isSlow('a', 1000), false);
+    slow.markSlow('a', 2000);
+    slow.markOk('a');
+    assert.equal(slow.isSlow('a', 2100), false);
   });
 });

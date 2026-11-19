@@ -61,3 +61,77 @@ export function isGeminiDailyLimitError(err: any): boolean {
     text.includes('limit: 20')
   );
 }
+
+/** Longest wait for one Gemini answer with no audio (translation, Roman-to-Urdu, emoji ideas). */
+export const GEMINI_TEXT_TIMEOUT_MS = 45_000;
+/** How long a model that took too long is left out before it is tried again. */
+export const GEMINI_SLOW_SKIP_MS = 5 * 60_000;
+
+/**
+ * Longest wait for one Gemini answer. A healthy model answers a 30 s part in well under a minute;
+ * when Google's servers are overloaded a request can hang for minutes instead of failing, so the
+ * app gives up on it and moves to the next model.
+ */
+export function geminiCallTimeoutMs(audioSec?: number): number {
+  if (!audioSec || !Number.isFinite(audioSec) || audioSec <= 0) return GEMINI_TEXT_TIMEOUT_MS;
+  return Math.round(Math.min(90_000, Math.max(45_000, 30_000 + audioSec * 1_000)));
+}
+
+/** Remembers models that just took too long, so the next parts of a clip go straight to another one. */
+export class SlowModels {
+  private until = new Map<string, number>();
+
+  constructor(private skipMs = GEMINI_SLOW_SKIP_MS) {}
+
+  markSlow(model: string, now = Date.now()): void {
+    this.until.set(model, now + this.skipMs);
+  }
+
+  /** A model that answered again is no longer slow. */
+  markOk(model: string): void {
+    this.until.delete(model);
+  }
+
+  isSlow(model: string, now = Date.now()): boolean {
+    const until = this.until.get(model);
+    if (until === undefined) return false;
+    if (now >= until) {
+      this.until.delete(model);
+      return false;
+    }
+    return true;
+  }
+}
+
+/** Thrown when Gemini did not answer within the time limit. */
+export class GeminiTimeoutError extends Error {
+  constructor(public model: string, public timeoutMs: number) {
+    super(`${model} did not answer within ${Math.round(timeoutMs / 1000)} s (Google's servers are busy).`);
+    this.name = 'GeminiTimeoutError';
+  }
+}
+
+/**
+ * Runs one request with a time limit. `run` gets a signal that is aborted when the time is up, so
+ * the request itself is cancelled too.
+ */
+export async function withGeminiTimeout<T>(
+  model: string,
+  timeoutMs: number,
+  run: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      // Reject first: aborting makes the request fail at once with its own error, which would win.
+      reject(new GeminiTimeoutError(model, timeoutMs));
+      controller.abort();
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([run(controller.signal), timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
