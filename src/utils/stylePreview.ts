@@ -3,7 +3,17 @@ import { drawVideoEffects } from '../components/VideoStageCompositor';
 import { normalizeUrduText } from './urduSegmenter';
 import { clampCaptionPos, clampCenter } from './frameGeometry';
 import { wrapTranslation } from './translation';
-import { ENTRY_SECONDS, WORD_POP_SECONDS, captionPoseAt, clampSpeed, wordPopScale } from './captionAnimation';
+import {
+  ENTRY_SECONDS,
+  TYPE_CHAR_SECONDS,
+  WORD_POP_SECONDS,
+  captionPoseAt,
+  clampSpeed,
+  letterClusters,
+  typedPart,
+  typewriterCounts,
+  wordPopScale,
+} from './captionAnimation';
 
 export const PREVIEW_WIDTH = 520;
 export const PREVIEW_HEIGHT = 293;
@@ -144,10 +154,16 @@ export function drawStylePreview(
     };
 
     const wordPop = ov.animation === 'word-pop';
-    if ((ov.wordHighlight || wordPop) && tokens.length > 0) {
+    // Typewriter: a still shows the caption about 60% typed (same maths as the stage)
+    const letters = tokens.reduce((n, tok) => n + letterClusters(tok).length, 0);
+    const typed =
+      ov.animation === 'typewriter' ? typewriterCounts((0.6 * letters * TYPE_CHAR_SECONDS) / speed, { start: 0, end: 1e6 }, tokens, speed) : null;
+    if ((ov.wordHighlight || wordPop || typed) && tokens.length > 0) {
       // Urdu reads right to left: the first word sits at the right edge. Show the second word lit.
       const lit = tokens.length > 1 ? 1 : 0;
       tokens.forEach((tok, i) => {
+        const shown = typed ? typedPart(tok, typed[i]) : tok;
+        if (!shown) return;
         const before = i === 0 ? 0 : ctx.measureText(`${tokens.slice(0, i).join(' ')} `).width;
         const wordRight = fullW / 2 - before;
         const color = i === lit && ov.wordHighlight ? ov.accentColor : ov.captionColor;
@@ -157,10 +173,10 @@ export function drawStylePreview(
           ctx.save();
           ctx.translate(wordRight - wordW / 2, 0);
           ctx.scale(popScale, popScale);
-          paint(tok, wordW / 2, 'right', color);
+          paint(shown, wordW / 2, 'right', color);
           ctx.restore();
         } else {
-          paint(tok, wordRight, 'right', color);
+          paint(shown, wordRight, 'right', color);
         }
       });
     } else {

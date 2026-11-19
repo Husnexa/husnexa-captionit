@@ -37,7 +37,7 @@ import {
 } from '../utils/urduSegmenter';
 import { useMediaEngine, Visual, TransitionFrame } from './useMediaEngine';
 import { drawTransition } from '../utils/transitionDraw';
-import { captionPoseAt, wordPopScale } from '../utils/captionAnimation';
+import { captionPoseAt, typedPart, typewriterCounts, wordPopScale } from '../utils/captionAnimation';
 import { translationToShow, wrapTranslation } from '../utils/translation';
 import { batchFileName, batchPatch, framingSnapshot } from '../utils/exportPresets';
 import { clipAt, clipEnd, mediaTimeAt, transitionAt as findTransition } from '../utils/clipTimeline';
@@ -1267,6 +1267,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
         const wordPop = ov.animation === 'word-pop';
         const spokenIdx = ov.wordHighlight || wordPop ? activeWordIndex(activeCaption, tokens.length, t) : -1;
+        // Typewriter: letters appear as the words are spoken; words keep their final places so nothing shifts
+        const typed = ov.animation === 'typewriter' ? typewriterCounts(t, activeCaption, tokens, ov.animationSpeed) : null;
 
         lines.forEach((line, lineIdx) => {
           ctx.save();
@@ -1279,10 +1281,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           ctx.translate(0, lineY - anchorY);
           ctx.scale(lineFit, lineFit);
 
-          if (spokenIdx >= 0 && line.tokens.length > 0) {
+          if ((spokenIdx >= 0 || typed) && line.tokens.length > 0) {
             // Urdu reads right to left: first word sits at the right edge
             line.tokens.forEach((tok, i) => {
               const globalWordIdx = line.startWordIdx + i;
+              const shown = typed ? typedPart(tok, typed[globalWordIdx] ?? 0) : tok;
+              if (!shown) return;
               const isWordSpoken = globalWordIdx === spokenIdx;
               const before = i === 0 ? 0 : ctx.measureText(`${line.tokens.slice(0, i).join(' ')} `).width;
               const wordRight = line.width / 2 - before;
@@ -1296,10 +1300,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                 ctx.save();
                 ctx.translate(cx, 0);
                 ctx.scale(popScale, popScale);
-                paint(tok, wordW / 2, 0, 'right', color);
+                paint(shown, wordW / 2, 0, 'right', color);
                 ctx.restore();
               } else {
-                paint(tok, wordRight, 0, 'right', color);
+                paint(shown, wordRight, 0, 'right', color);
               }
             });
           } else {

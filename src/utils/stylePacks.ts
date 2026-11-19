@@ -316,6 +316,26 @@ const NEW_PACKS: StylePack[] = [
       fade: 0.08,
     },
   },
+  {
+    id: 'qalam',
+    name: 'Qalam',
+    hint: 'Each line types out as it is spoken, warm matte film',
+    category: 'Poetry',
+    style: { ...PLAIN, emojis: '🖋️🥀', emojiBlink: false, position: 0.66, fontScale: 1.05 },
+    overlay: {
+      captionLook: 'classic',
+      captionColor: '#FFF8EC',
+      accentColor: '#E9B872',
+      animation: 'typewriter',
+      animationSpeed: 1,
+      filter: 'matte',
+      tint: 'warm',
+      tintAmount: 0.18,
+      glow: 0.2,
+      grain: 0.2,
+      vignette: 0.4,
+    },
+  },
   // Drama: scene and dialogue edits. Cinema bars, film grades, subtitle-style or punchy captions.
   {
     id: 'drama-subtitles',
