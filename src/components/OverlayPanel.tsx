@@ -32,6 +32,7 @@ const ANIMATIONS: { id: CaptionAnimation; label: string; hint: string }[] = [
   { id: 'slide-up', label: 'Slide up', hint: 'Rises into place' },
   { id: 'slide-in', label: 'Slide in', hint: 'Slides in from the right' },
   { id: 'word-pop', label: 'Word pop', hint: 'Each spoken word pops' },
+  { id: 'typewriter', label: 'Typewriter', hint: 'Letters type out as spoken' },
 ];
 
 const TINTS: { id: OverlayTint; label: string }[] = [

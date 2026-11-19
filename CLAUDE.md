@@ -159,6 +159,7 @@ npm run eval
 
 ### A4. Karaoke
 `style.overlay.wordHighlight` colours the spoken word with `accentColor`, from the per-word times. The canvas preview and Save Video draw it directly.
+**Typewriter** (`overlay.animation: 'typewriter'`, used by the "Qalam" poetry style): `typewriterCounts` in `captionAnimation.ts` gives how many letters of each word show at `t` (each word types out while it is spoken when the word timings match the words, else evenly from the caption start, done within 80% of it); `typedPart` keeps vowel marks with their letter and adds a zero-width joiner so a half-typed word keeps its joined Nastaliq shapes. Words keep their final places, so nothing shifts while typing. The translation line is not typed.
 
 ### A4b. Filters and overlays (`style.overlay`)
 `OverlayConfig` also holds `filter` (`FilterId`) + `filterAmount`, adjustments `brightness`/`contrast`/`saturation`/`warmth` (-1..1) and `fade` (0..1), `particles` (`ParticleKind`) + `particleAmount`, and `frameOverlay` (`'none' | 'rec' | 'film'`); old projects get the defaults (all off) from `DEFAULT_OVERLAY`. `drawVideoEffects` draws, in order: filter (the picture redrawn through a canvas `filter` string, then soft-light/multiply colour layers and lifted blacks), tint, glow, light leaks, moving overlay, grain, vignette, cinema bars, frame; captions come after. Particle positions and the REC blink/timecode are pure functions of t, so the preview, Save Video and style previews match frame for frame. To add a filter, add an entry to `FILTERS` (a partial `FilterRecipe`).

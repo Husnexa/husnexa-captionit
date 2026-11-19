@@ -9,6 +9,10 @@ import {
   easeOutCubic,
   entryPose,
   wordPopScale,
+  letterClusters,
+  typedPart,
+  typewriterCounts,
+  TYPE_CHAR_SECONDS,
   CAPTION_ANIMATIONS,
   REST_POSE,
 } from '../utils/captionAnimation.ts';
@@ -77,5 +81,50 @@ describe('word pop', () => {
     near(wordPopScale(0.9, 1), 1);
     assert.ok(wordPopScale(1.08, 1) > 1.1);
     near(wordPopScale(1.5, 1), 1);
+  });
+});
+
+describe('typewriter', () => {
+  it('keeps vowel marks with their letter', () => {
+    // mim + shad + zabar, then alif
+    assert.deepEqual(letterClusters('مَّا'), ['مَّ', 'ا']);
+    assert.deepEqual(letterClusters(''), []);
+  });
+
+  it('a half-typed word keeps its joined shape, a whole word is unchanged', () => {
+    const word = 'دیکھ'; // dekh
+    assert.equal(typedPart(word, 0), '');
+    assert.equal(typedPart(word, 2), 'دی‍');
+    assert.equal(typedPart(word, 4), word);
+    assert.equal(typedPart(word, 9), word);
+  });
+
+  it('types each word while it is spoken when the timings match the words', () => {
+    const tokens = ['آنکھ', 'دیکھ'];
+    const caption = { start: 1, end: 3, words: [{ start: 1, end: 1.8 }, { start: 2, end: 3 }] };
+    assert.deepEqual(typewriterCounts(0.9, caption, tokens), [0, 0]);
+    const mid = typewriterCounts(1 + 2 * TYPE_CHAR_SECONDS, caption, tokens);
+    assert.equal(mid[0], 2);
+    assert.equal(mid[1], 0, 'the next word waits until it is spoken');
+    assert.deepEqual(typewriterCounts(1.9, caption, tokens), [4, 0]);
+    assert.deepEqual(typewriterCounts(3, caption, tokens), [4, 4]);
+  });
+
+  it('spreads letters evenly without word timings and finishes inside the caption', () => {
+    const tokens = ['اب', 'تثج'];
+    const caption = { start: 0, end: 0.2 };
+    assert.deepEqual(typewriterCounts(0, caption, tokens), [0, 0]);
+    assert.deepEqual(typewriterCounts(0.16, caption, tokens), [2, 3], 'done by 80% of a short caption');
+    const slow = { start: 0, end: 10 };
+    assert.deepEqual(typewriterCounts(3 * TYPE_CHAR_SECONDS, slow, tokens), [2, 1]);
+    assert.deepEqual(typewriterCounts(3 * TYPE_CHAR_SECONDS / 2, slow, tokens, 2), [2, 1], 'speed 2 types twice as fast');
+  });
+
+  it('is pure: the same time gives the same letters, and it never moves the caption', () => {
+    const tokens = ['ابپ'];
+    const caption = { start: 0, end: 2 };
+    assert.deepEqual(typewriterCounts(0.1, caption, tokens), typewriterCounts(0.1, caption, tokens));
+    assert.deepEqual(captionPoseAt('typewriter', 0.01, 0), REST_POSE);
+    assert.ok(CAPTION_ANIMATIONS.includes('typewriter'));
   });
 });

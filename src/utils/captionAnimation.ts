@@ -2,9 +2,18 @@
  * Caption animation maths. Pure: everything depends only on the time passed in, so the live preview,
  * Save Video (frame by frame) and the style previews all draw exactly the same pose.
  */
-export type CaptionAnimation = 'none' | 'fade' | 'pop' | 'bounce' | 'slide-up' | 'slide-in' | 'word-pop';
+export type CaptionAnimation = 'none' | 'fade' | 'pop' | 'bounce' | 'slide-up' | 'slide-in' | 'word-pop' | 'typewriter';
 
-export const CAPTION_ANIMATIONS: CaptionAnimation[] = ['none', 'fade', 'pop', 'bounce', 'slide-up', 'slide-in', 'word-pop'];
+export const CAPTION_ANIMATIONS: CaptionAnimation[] = [
+  'none',
+  'fade',
+  'pop',
+  'bounce',
+  'slide-up',
+  'slide-in',
+  'word-pop',
+  'typewriter',
+];
 
 /** Seconds an entry animation takes at speed 1. */
 export const ENTRY_SECONDS = 0.3;
@@ -90,7 +99,7 @@ export function entryPose(animation: CaptionAnimation | undefined, p: number): C
 
 /** Caption pose at time `t` for a caption that starts at `captionStart`. */
 export function captionPoseAt(animation: CaptionAnimation | undefined, t: number, captionStart: number, speed = 1): CaptionPose {
-  if (!animation || animation === 'none' || animation === 'word-pop') return REST_POSE;
+  if (!animation || animation === 'none' || animation === 'word-pop' || animation === 'typewriter') return REST_POSE;
   return entryPose(animation, animationProgress(t, captionStart, ENTRY_SECONDS, speed));
 }
 
@@ -99,4 +108,54 @@ export function wordPopScale(t: number, wordStart: number, speed = 1): number {
   const p = animationProgress(t, wordStart, WORD_POP_SECONDS, speed);
   if (p <= 0 || p >= 1) return 1;
   return 1 + 0.28 * Math.sin(Math.PI * easeOutCubic(p));
+}
+
+/** Seconds one letter takes to type at speed 1. */
+export const TYPE_CHAR_SECONDS = 0.06;
+/** Zero-width joiner: keeps the last typed letter in its joined shape while the rest of the word is still to come. */
+const ZWJ = '‍';
+
+/** Splits a word into letters, keeping vowel marks (zabar, zer, pesh, shad...) with the letter they sit on. */
+export function letterClusters(word: string): string[] {
+  return word.match(/\P{M}\p{M}*/gu) ?? [];
+}
+
+/**
+ * Typewriter: how many letters of each word are showing at `t`. With word timings that match the words, each
+ * word types out while it is spoken (so the typing follows the voice); otherwise the letters are spread evenly
+ * from the caption's start, finishing within 80% of the caption at most.
+ */
+export function typewriterCounts(
+  t: number,
+  caption: { start: number; end: number; words?: { start: number; end: number }[] },
+  tokens: string[],
+  speed = 1,
+): number[] {
+  const sizes = tokens.map((tok) => letterClusters(tok).length);
+  const sp = clampSpeed(speed);
+  const words = caption.words;
+  if (words && words.length === tokens.length && tokens.length > 0) {
+    return sizes.map((n, i) => {
+      const w = words[i];
+      const dur = Math.max(0.08, Math.min(Math.max(0, w.end - w.start), (n * TYPE_CHAR_SECONDS) / sp));
+      return Math.floor(clamp01((t - w.start) / dur) * n + 1e-9);
+    });
+  }
+  const total = sizes.reduce((a, b) => a + b, 0);
+  const span = Math.max(0.01, caption.end - caption.start);
+  const dur = Math.max(0.01, Math.min(span * 0.8, (total * TYPE_CHAR_SECONDS) / sp));
+  let left = Math.floor(clamp01((t - caption.start) / dur) * total + 1e-9);
+  return sizes.map((n) => {
+    const shown = Math.min(n, left);
+    left -= shown;
+    return shown;
+  });
+}
+
+/** The typed part of a word ('' when none). A half-typed word keeps its joined letter shapes. */
+export function typedPart(word: string, count: number): string {
+  const letters = letterClusters(word);
+  if (count <= 0) return '';
+  if (count >= letters.length) return word;
+  return letters.slice(0, count).join('') + ZWJ;
 }
