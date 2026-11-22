@@ -293,10 +293,16 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
               e.preventDefault();
               void uploadFiles(e.dataTransfer.files);
             }}
-            className="mb-3 flex flex-col items-center gap-2 rounded-xl border border-dashed border-slate-700 bg-app px-4 py-5 text-center"
+            className="mb-3 flex flex-col items-center gap-2 rounded-xl border border-dashed border-slate-700 bg-app px-4 py-4 text-center"
           >
             <Upload className="h-5 w-5 text-amber-400" />
             <p className="text-xs text-slate-300">Drop videos, pictures, a voice-over or music here</p>
+            <div className="flex flex-wrap justify-center items-center gap-1.5 my-0.5">
+              <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">🎬 Video</span>
+              <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">🎵 Music</span>
+              <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">🎙️ Voiceover</span>
+              <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">🖼️ Image</span>
+            </div>
             <button type="button" onClick={() => fileInputRef.current?.click()} className={btn}>
               <Plus className="h-3.5 w-3.5" /> Choose files
             </button>
@@ -441,6 +447,36 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                   {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Search'}
                 </button>
               </form>
+
+              {/* Quick Inspiration Search Pills */}
+              <div className="mb-2.5 flex flex-wrap items-center gap-1">
+                <span className="text-[10px] text-slate-500 font-medium mr-0.5">Popular:</span>
+                {['rain poetry', 'city night', 'sad sunset', 'coffee & book', 'neon drive', 'candle light'].map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => {
+                      setQuery(tag);
+                      const params = new URLSearchParams({ q: tag, type: stockType, page: '1', ...(orientation ? { orientation } : {}) });
+                      setSearching(true);
+                      fetch(`/api/stock/pexels?${params}`)
+                        .then((res) => res.json())
+                        .then((data) => {
+                          if (data.results) {
+                            setResults(data.results);
+                            setPage(1);
+                            setHasMore(Boolean(data.hasMore));
+                          }
+                        })
+                        .catch(() => {})
+                        .finally(() => setSearching(false));
+                    }}
+                    className="text-[10px] px-2 py-0.5 rounded bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700/60 transition-colors"
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
               {stockError && <p className="mb-2 text-xs text-red-300">{stockError}</p>}
 
               <ul className="grid grid-cols-2 gap-2 lg:grid-cols-3">

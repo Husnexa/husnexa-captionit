@@ -2810,16 +2810,19 @@ app.post('/api/render/:id/finish', express.json(), async (req, res) => {
   // phones and social video). loudnorm resamples to 192 kHz, so go back to 48 kHz after it.
   const cleanFilter = hasAudio && req.body?.cleanVoice === true ? ['-af', 'afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000'] : [];
   const outPath = path.join(dir, 'out.mp4');
-  // Raw H.264 has no timestamps of its own: -framerate gives every frame its time. (No -shortest:
-  // with copied raw H.264 it cuts the sound to nothing, and picture and sound are equally long.)
+  // Re-encode with libx264 to guarantee standard monotonic timestamps, clean keyframe indices,
+  // and universal player compatibility across devices (preventing video freeze at GOP boundaries).
   const videoIn =
     codec === 'h264'
-      ? ['-fflags', '+genpts', '-f', 'h264', '-framerate', String(RENDER_FPS), '-i', path.join(dir, 'video.bin')]
+      ? ['-fflags', '+genpts', '-framerate', String(RENDER_FPS), '-f', 'h264', '-i', path.join(dir, 'video.bin')]
       : ['-f', 'ivf', '-i', path.join(dir, 'video.bin')];
-  const videoOut =
-    codec === 'h264'
-      ? ['-c:v', 'copy']
-      : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p'];
+  const videoOut = [
+    '-c:v', 'libx264',
+    '-preset', 'veryfast',
+    '-crf', '18',
+    '-pix_fmt', 'yuv420p',
+    '-max_muxing_queue_size', '1024',
+  ];
   try {
     await execFileAsync(
       process.env.FFMPEG_PATH || 'ffmpeg',
@@ -2894,7 +2897,7 @@ app.post(
   try {
     fs.writeFileSync(inPath, body);
     await execFileAsync(
-      'ffmpeg',
+      process.env.FFMPEG_PATH || 'ffmpeg',
       [
         '-y',
         '-i',
@@ -2904,7 +2907,7 @@ app.post(
         '-preset',
         'veryfast',
         '-crf',
-        '20',
+        '18',
         '-pix_fmt',
         'yuv420p',
         '-c:a',

@@ -139,3 +139,26 @@ describe('caption animation in styles', () => {
     assert.equal(next.style.overlay?.animation, undefined, 'animation must not leak into the next style');
   });
 });
+
+describe('brush and paper banner styles', () => {
+  it('includes the drama brush and other brush templates with valid brush looks', () => {
+    const drama = byId('drama-brush');
+    assert.ok(drama);
+    assert.equal(drama.overlay.captionLook, 'brush');
+    assert.equal(drama.category, 'Drama');
+    assert.equal(drama.style.emojis, '🥺❤️‍🩹🥀🙏');
+
+    const shayari = byId('shayari-brush');
+    assert.ok(shayari);
+    assert.equal(shayari.overlay.captionLook, 'brush');
+
+    const parchment = byId('torn-parchment');
+    assert.ok(parchment);
+    assert.equal(parchment.overlay.captionLook, 'paper');
+
+    const noir = byId('noir-ink-brush');
+    assert.ok(noir);
+    assert.equal(noir.overlay.captionLook, 'noir-brush');
+  });
+});
+

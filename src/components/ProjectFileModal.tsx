@@ -217,6 +217,8 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
     ...(typeof rawStyle.creditY === 'number' && Number.isFinite(rawStyle.creditY)
       ? { creditY: Math.min(0.95, Math.max(0.05, rawStyle.creditY)) }
       : {}),
+    ...(rawStyle.creditUnderBanner === false ? { creditUnderBanner: false } : {}),
+    ...(rawStyle.bannerEmojis === false ? { bannerEmojis: false } : {}),
     playLabel: rawStyle.playLabel !== false,
     roundedFrame: rawStyle.roundedFrame !== false,
     position: Math.min(0.95, Math.max(0.05, asNumber(rawStyle.position, 0.58))),

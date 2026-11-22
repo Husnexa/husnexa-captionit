@@ -8,6 +8,12 @@ import {
   Wand2,
   Upload,
   BookmarkPlus,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  Move,
+  Languages,
+  Film,
 } from 'lucide-react';
 import {
   ASPECT_DIMENSIONS,
@@ -26,7 +32,7 @@ import { applyStylePack, applyCustomPreset, STYLE_PACKS } from '../utils/stylePa
 
 interface StyleAndEmojiPanelProps {
   jobId: string;
-  mode: 'emojis' | 'style';
+  mode: 'emojis' | 'style' | 'templates';
   project: CaptionsProject;
   onUpdateProject: (next: CaptionsProject) => void;
   onSeek: (timeSec: number) => void;
@@ -315,6 +321,131 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
           </div>
         </div>
 
+        {/* Independent Emoji Screen Placement & Size */}
+        <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-1.5">
+                <span>📍</span> Emoji Screen Placement &amp; Size
+              </h3>
+              <p className="text-xs text-slate-400">
+                Position and resize silent-gap emojis independently of spoken captions.
+              </p>
+            </div>
+          </div>
+
+          {/* Quick presets */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="text-[11px] font-medium text-slate-400 mr-1">Presets:</span>
+            <button
+              type="button"
+              onClick={() => updateStyle({ emojiPosition: 0.18, emojiPositionX: 0.5 })}
+              className="px-2 py-1 text-xs rounded-md bg-panel border border-slate-800 hover:bg-slate-800 text-slate-200"
+            >
+              Top Center
+            </button>
+            <button
+              type="button"
+              onClick={() => updateStyle({ emojiPosition: 0.5, emojiPositionX: 0.5 })}
+              className="px-2 py-1 text-xs rounded-md bg-panel border border-slate-800 hover:bg-slate-800 text-slate-200"
+            >
+              Dead Center
+            </button>
+            <button
+              type="button"
+              onClick={() => updateStyle({ emojiPosition: 0.82, emojiPositionX: 0.5 })}
+              className="px-2 py-1 text-xs rounded-md bg-panel border border-slate-800 hover:bg-slate-800 text-slate-200"
+            >
+              Bottom Center
+            </button>
+            <button
+              type="button"
+              onClick={() => updateStyle({ emojiPosition: undefined, emojiPositionX: undefined })}
+              className="px-2 py-1 text-xs rounded-md bg-panel border border-slate-800 hover:bg-slate-800 text-slate-400"
+              title="Align emojis with the caption spot"
+            >
+              Follow Captions
+            </button>
+          </div>
+
+          <div className="space-y-3 pt-1">
+            {/* Height (Y) */}
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1">
+                <span className="text-slate-300 font-medium">Vertical Height (Y)</span>
+                <span className="font-mono tabular-nums text-slate-400">
+                  {Math.round((project.style.emojiPosition ?? project.style.position) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0.10"
+                max="0.90"
+                step="0.01"
+                value={project.style.emojiPosition ?? project.style.position}
+                onChange={(e) => updateStyle({ emojiPosition: parseFloat(e.target.value) })}
+                className="w-full accent-amber-500"
+                aria-label="Emoji vertical placement"
+              />
+              <div className="flex justify-between text-[10px] text-slate-500 mt-0.5">
+                <span>Top (10%)</span>
+                <span>Center (50%)</span>
+                <span>Bottom (90%)</span>
+              </div>
+            </div>
+
+            {/* Across (X) */}
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1">
+                <span className="text-slate-300 font-medium">Horizontal Position (X)</span>
+                <span className="font-mono tabular-nums text-slate-400">
+                  {Math.round((project.style.emojiPositionX ?? project.style.positionX ?? 0.5) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0.10"
+                max="0.90"
+                step="0.01"
+                value={project.style.emojiPositionX ?? project.style.positionX ?? 0.5}
+                onChange={(e) => updateStyle({ emojiPositionX: parseFloat(e.target.value) })}
+                className="w-full accent-amber-500"
+                aria-label="Emoji horizontal placement"
+              />
+              <div className="flex justify-between text-[10px] text-slate-500 mt-0.5">
+                <span>Left (10%)</span>
+                <span>Center (50%)</span>
+                <span>Right (90%)</span>
+              </div>
+            </div>
+
+            {/* Size / Scale */}
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1">
+                <span className="text-slate-300 font-medium">Emoji Size</span>
+                <span className="font-mono tabular-nums text-slate-400">
+                  {Math.round((project.style.emojiScale ?? 1.0) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0.6"
+                max="2.0"
+                step="0.05"
+                value={project.style.emojiScale ?? 1.0}
+                onChange={(e) => updateStyle({ emojiScale: parseFloat(e.target.value) })}
+                className="w-full accent-amber-500"
+                aria-label="Emoji size scale"
+              />
+              <div className="flex justify-between text-[10px] text-slate-500 mt-0.5">
+                <span>Small (60%)</span>
+                <span>Normal (100%)</span>
+                <span>Large (200%)</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* AI Sentiment Emoji Suggestions (Zero-Cost Gemini 3.8 Flash, Manual Override) */}
         <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -496,218 +627,502 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
     );
   }
 
-  // Style, Nastaliq Font & Retro VHS Sliders View
-  return (
-    <div className="p-4 space-y-5 overflow-y-auto h-full">
-      {/* Style Presets & Custom Save */}
-      <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-            <Sliders className="w-4 h-4 text-amber-400" />
-            Styles & Aspect Ratio
-          </h3>
-        </div>
+  if (mode === 'templates') {
+    return (
+      <div className="p-4 space-y-5 overflow-y-auto h-full">
+        {/* Style Presets & Custom Save */}
+        <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+              <Sliders className="w-4 h-4 text-amber-400" />
+              Templates & Aspect Ratio
+            </h3>
+            <span className="text-[11px] font-semibold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+              {STYLE_PACKS.length} Presets
+            </span>
+          </div>
 
-        <StyleGallery
-          project={project}
-          currentTime={currentTime ?? 0}
-          onApply={(pack) => onUpdateProject(applyStylePack(project, pack))}
-          customPresets={customPresets}
-          onApplyCustom={(name) => onUpdateProject(applyCustomPreset(project, customPresets[name]))}
-          onDeleteCustom={handleDeleteCustomPreset}
-        />
+          <StyleGallery
+            project={project}
+            currentTime={currentTime ?? 0}
+            onApply={(pack) => onUpdateProject(applyStylePack(project, pack))}
+            customPresets={customPresets}
+            onApplyCustom={(name) => onUpdateProject(applyCustomPreset(project, customPresets[name]))}
+            onDeleteCustom={handleDeleteCustomPreset}
+          />
 
-        {/* Aspect Ratio Selector */}
-        <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-medium text-slate-300">Target Aspect Ratio:</span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(Object.keys(ASPECT_DIMENSIONS) as AspectRatioPreset[]).map((ar) => (
-              <button
-                key={ar}
-                type="button"
-                onClick={() => handleAspectChange(ar)}
-                className={`px-3 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                  project.video.aspect === ar
-                    ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
-                    : 'bg-panel text-slate-300 border-slate-800 hover:border-slate-700'
-                }`}
-              >
-                {ASPECT_DIMENSIONS[ar].label}
-              </button>
-            ))}
+          {/* Aspect Ratio Selector */}
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80">
+            <span className="text-xs font-medium text-slate-300">Target Aspect Ratio:</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(Object.keys(ASPECT_DIMENSIONS) as AspectRatioPreset[]).map((ar) => (
+                <button
+                  key={ar}
+                  type="button"
+                  onClick={() => handleAspectChange(ar)}
+                  className={`px-3 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                    project.video.aspect === ar
+                      ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
+                      : 'bg-panel text-slate-300 border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  {ASPECT_DIMENSIONS[ar].label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Save / Load Custom User Preset */}
+          <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={newPresetName}
+              onChange={(e) => setNewPresetName(e.target.value)}
+              placeholder="Save current style as custom preset..."
+              className="flex-1 min-w-[180px] px-3 py-1.5 text-xs bg-panel border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-amber-500"
+            />
+            <button
+              type="button"
+              onClick={handleSaveCustomPreset}
+              className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <BookmarkPlus className="w-3.5 h-3.5 text-amber-400" />
+              Save Preset
+            </button>
           </div>
         </div>
+      </div>
+    );
+  }
 
-        {/* Save / Load Custom User Preset */}
-        <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
-          <input
-            type="text"
-            value={newPresetName}
-            onChange={(e) => setNewPresetName(e.target.value)}
-            placeholder="Save current style as preset..."
-            className="flex-1 min-w-[180px] px-3 py-1.5 text-xs bg-panel border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-amber-500"
-          />
-          <button
-            type="button"
-            onClick={handleSaveCustomPreset}
-            className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0"
+  // mode === 'style': Typography, Nastaliq Font, Layout & Styling Studio
+  const FONTS = [
+    { id: 'Noto Nastaliq Urdu', name: 'Noto Nastaliq', urdu: 'نستعلیق', hint: 'Default crisp Nastaliq' },
+    { id: 'Jameel Noori Nastaleeq', name: 'Jameel Noori', urdu: 'جمیل نوری', hint: 'Classic poetry style' },
+    { id: 'Gulzar', name: 'Gulzar', urdu: 'گلزار', hint: 'Stylized display script' },
+    { id: 'Amiri', name: 'Amiri', urdu: 'امیری', hint: 'Traditional Naskh style' },
+  ];
+
+  return (
+    <div className="p-4 space-y-4 overflow-y-auto h-full">
+      {/* 1. Urdu Typography & Font Picker */}
+      <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3.5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+            <TypeIcon className="w-4 h-4 text-amber-400" />
+            Urdu Font &amp; Script
+          </h3>
+          <label
+            className="px-2.5 py-1 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg cursor-pointer flex items-center gap-1.5 transition-colors"
+            title="Use your own font file (.ttf, .otf or .woff2)"
           >
-            <BookmarkPlus className="w-3.5 h-3.5 text-amber-400" />
-            Save Preset
-          </button>
+            <Upload className="w-3.5 h-3.5 text-amber-400" />
+            <span>Upload Font</span>
+            <input type="file" accept=".ttf,.otf,.woff2" onChange={handleCustomFontUpload} className="hidden" />
+          </label>
+        </div>
+
+        {/* Font Chips */}
+        <div className="grid grid-cols-2 gap-2">
+          {FONTS.map((font) => {
+            const isSelected = project.style.fontFamily === font.id;
+            return (
+              <button
+                key={font.id}
+                type="button"
+                onClick={() => updateStyle({ fontFamily: font.id })}
+                className={`p-2.5 rounded-lg border text-left transition-all ${
+                  isSelected
+                    ? 'border-amber-400 bg-amber-500/10 ring-1 ring-amber-400/40 shadow-sm'
+                    : 'border-slate-800 bg-panel hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-100">{font.name}</span>
+                  <span
+                    className="text-base text-amber-300 font-urdu leading-none"
+                    dir="rtl"
+                    lang="ur"
+                    style={{ fontFamily: font.id }}
+                  >
+                    {font.urdu}
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-400 mt-1 truncate">{font.hint}</p>
+              </button>
+            );
+          })}
+
+          {project.style.customFontName && (
+            <button
+              type="button"
+              onClick={() => updateStyle({ fontFamily: project.style.customFontName })}
+              className={`p-2.5 rounded-lg border text-left transition-all ${
+                project.style.fontFamily === project.style.customFontName
+                  ? 'border-amber-400 bg-amber-500/10 ring-1 ring-amber-400/40 shadow-sm'
+                  : 'border-slate-800 bg-panel hover:border-slate-700'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-amber-200 truncate">
+                  {project.style.customFontName}
+                </span>
+                <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded font-medium">
+                  Custom
+                </span>
+              </div>
+              <p className="text-[10px] text-slate-400 mt-1 truncate">User uploaded font</p>
+            </button>
+          )}
+        </div>
+
+        {/* Font Scale / Size */}
+        <div className="space-y-2 pt-1 border-t border-slate-800/80">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-slate-300">Caption Font Scale</span>
+            <span className="font-mono tabular-nums text-amber-300 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+              {Math.round((project.style.fontScale ?? 1) * 100)}%
+            </span>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {[
+              { label: 'Small', scale: 0.85 },
+              { label: 'Normal', scale: 1.0 },
+              { label: 'Large', scale: 1.2 },
+              { label: 'Hero', scale: 1.4 },
+            ].map((preset) => {
+              const active = Math.abs((project.style.fontScale ?? 1) - preset.scale) < 0.05;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => updateStyle({ fontScale: preset.scale })}
+                  className={`py-1 text-xs rounded-lg border font-medium transition-colors ${
+                    active
+                      ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
+                      : 'bg-panel border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+          <input
+            id="caption-size"
+            type="range"
+            min="0.70"
+            max="1.60"
+            step="0.05"
+            value={project.style.fontScale ?? 1}
+            onChange={(e) => updateStyle({ fontScale: parseFloat(e.target.value) })}
+            className="w-full accent-amber-500"
+            aria-label="Caption font scale"
+          />
         </div>
       </div>
 
-      {/* Text: font, size, the name line, caption spot and two small extras */}
-      <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-4">
-        <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-          <TypeIcon className="w-4 h-4 text-amber-400" />
-          Text
-        </h3>
+      {/* 2. Position & Alignment */}
+      <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3.5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+            <Move className="w-4 h-4 text-amber-400" />
+            Position &amp; Alignment
+          </h3>
+          <span className="text-[11px] text-slate-400">Interactive stage positioning</span>
+        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label htmlFor="caption-font" className="block text-xs font-medium text-slate-300">Font</label>
-            <div className="flex items-center gap-2">
-              <select
-                id="caption-font"
-                value={project.style.fontFamily}
-                onChange={(e) => updateStyle({ fontFamily: e.target.value })}
-                className="min-w-0 flex-1 px-3 py-2 text-xs bg-panel border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-amber-500"
-              >
-                <option value="Noto Nastaliq Urdu">Noto Nastaliq</option>
-                <option value="Jameel Noori Nastaleeq">Jameel Noori (if installed)</option>
-                {project.style.customFontName && (
-                  <option value={project.style.fontFamily}>{project.style.customFontName}</option>
-                )}
-              </select>
-              <label
-                className="px-2.5 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
-                title="Use your own font file (.ttf, .otf or .woff2)"
-              >
-                <Upload className="w-3.5 h-3.5 text-amber-400" />
-                Add font
-                <input type="file" accept=".ttf,.otf,.woff2" onChange={handleCustomFontUpload} className="hidden" />
-              </label>
-            </div>
+        {/* Quick Position Presets */}
+        <div className="space-y-1.5">
+          <span className="text-xs font-medium text-slate-300">Vertical Quick Placement</span>
+          <div className="grid grid-cols-4 gap-1.5">
+            {[
+              { label: 'Top (18%)', pos: 0.18 },
+              { label: 'Center (50%)', pos: 0.50 },
+              { label: 'Bottom (78%)', pos: 0.78 },
+            ].map((p) => {
+              const active = Math.abs((project.style.position ?? 0.6) - p.pos) < 0.05;
+              return (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => updateStyle({ position: p.pos, positionLocked: true })}
+                  className={`py-1.5 text-xs rounded-lg border font-medium transition-colors ${
+                    active
+                      ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
+                      : 'bg-panel border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() =>
+                updateStyle({
+                  positionLocked: false,
+                  positionX: 0.5,
+                  position: STYLE_PACKS.find((p) => p.id === project.style.preset)?.style.position ?? 0.58,
+                })
+              }
+              className="py-1.5 text-xs rounded-lg border border-slate-800 bg-panel text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
+              title="Reset to template default position"
+            >
+              Reset
+            </button>
           </div>
+        </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="caption-size" className="font-medium text-slate-300">Size</label>
-              <span className="font-mono tabular-nums text-slate-400">{Math.round((project.style.fontScale ?? 1) * 100)}%</span>
-            </div>
-            <input
-              id="caption-size"
-              type="range"
-              min="0.70"
-              max="1.60"
-              step="0.05"
-              value={project.style.fontScale ?? 1}
-              onChange={(e) => updateStyle({ fontScale: parseFloat(e.target.value) })}
-              className="w-full accent-amber-500"
-            />
+        {/* Vertical Slider */}
+        <div>
+          <div className="flex items-center justify-between text-xs mb-1">
+            <span className="text-slate-300 font-medium">Vertical Height (Y)</span>
+            <span className="font-mono tabular-nums text-slate-400">
+              {Math.round((project.style.position ?? 0.58) * 100)}%
+            </span>
           </div>
+          <input
+            type="range"
+            min="0.10"
+            max="0.90"
+            step="0.01"
+            value={project.style.position ?? 0.58}
+            onChange={(e) => updateStyle({ position: parseFloat(e.target.value), positionLocked: true })}
+            className="w-full accent-amber-500"
+            aria-label="Vertical height position"
+          />
+        </div>
 
-          <div className="space-y-1.5">
-            <label htmlFor="credit-line" className="block text-xs font-medium text-slate-300">Your name on the video</label>
+        {/* Horizontal Alignment */}
+        <div>
+          <div className="flex items-center justify-between text-xs mb-1">
+            <span className="text-slate-300 font-medium">Horizontal Position (X)</span>
+            <span className="font-mono tabular-nums text-slate-400">
+              {Math.round((project.style.positionX ?? 0.5) * 100)}%
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 mb-1.5">
+            <button
+              type="button"
+              onClick={() => updateStyle({ positionX: 0.25, positionLocked: true })}
+              className={`flex-1 py-1 text-xs rounded border transition-colors flex items-center justify-center gap-1 ${
+                Math.abs((project.style.positionX ?? 0.5) - 0.25) < 0.05
+                  ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
+                  : 'bg-panel border-slate-800 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <AlignLeft className="w-3 h-3" /> Left
+            </button>
+            <button
+              type="button"
+              onClick={() => updateStyle({ positionX: 0.50, positionLocked: true })}
+              className={`flex-1 py-1 text-xs rounded border transition-colors flex items-center justify-center gap-1 ${
+                Math.abs((project.style.positionX ?? 0.5) - 0.50) < 0.05
+                  ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
+                  : 'bg-panel border-slate-800 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <AlignCenter className="w-3 h-3" /> Center
+            </button>
+            <button
+              type="button"
+              onClick={() => updateStyle({ positionX: 0.75, positionLocked: true })}
+              className={`flex-1 py-1 text-xs rounded border transition-colors flex items-center justify-center gap-1 ${
+                Math.abs((project.style.positionX ?? 0.5) - 0.75) < 0.05
+                  ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
+                  : 'bg-panel border-slate-800 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <AlignRight className="w-3 h-3" /> Right
+            </button>
+          </div>
+          <input
+            type="range"
+            min="0.10"
+            max="0.90"
+            step="0.01"
+            value={project.style.positionX ?? 0.5}
+            onChange={(e) => updateStyle({ positionX: parseFloat(e.target.value), positionLocked: true })}
+            className="w-full accent-amber-500"
+            aria-label="Horizontal position"
+          />
+        </div>
+      </div>
+
+      {/* 3. Creator Branding / Watermark */}
+      <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3.5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-amber-400" />
+            Creator Watermark &amp; Handle
+          </h3>
+          {project.style.credit && (
+            <span className="text-[10px] text-amber-300 font-semibold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+              Active on stage
+            </span>
+          )}
+        </div>
+
+        <div className="space-y-1.5">
+          <label htmlFor="credit-line" className="block text-xs font-medium text-slate-300">
+            Handle / Signature Bar
+          </label>
+          <div className="relative">
             <input
               id="credit-line"
               type="text"
-              value={project.style.credit}
+              value={project.style.credit ?? ''}
               onChange={(e) => updateStyle({ credit: e.target.value })}
-              placeholder="@yourname (leave empty for none)"
-              className="w-full px-3 py-2 text-xs bg-panel border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-amber-500"
+              placeholder="@yourhandle or ✨ REELS • @URDUSTUDIO ✨"
+              className="w-full px-3 py-2 text-xs bg-panel border border-slate-800 rounded-lg text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500"
             />
-          </div>
-
-          <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-slate-300">Position</span>
-            <p className="text-[11px] leading-relaxed text-slate-500">
-              Drag the captions or your name on the video to move them.
-            </p>
-            {(project.style.positionLocked ||
-              project.style.creditX !== undefined ||
-              project.style.creditY !== undefined) && (
-              <div className="flex flex-wrap gap-1.5">
-                {project.style.positionLocked && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateStyle({
-                        positionLocked: false,
-                        positionX: 0.5,
-                        position: STYLE_PACKS.find((p) => p.id === project.style.preset)?.style.position ?? 0.58,
-                      })
-                    }
-                    className="px-2 py-0.5 text-[11px] rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800"
-                    title="Put the captions back where the chosen style places them"
-                  >
-                    Reset captions
-                  </button>
-                )}
-                {(project.style.creditX !== undefined || project.style.creditY !== undefined) && (
-                  <button
-                    type="button"
-                    onClick={() => updateStyle({ creditX: undefined, creditY: undefined })}
-                    className="px-2 py-0.5 text-[11px] rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800"
-                    title="Put your name back at the bottom centre"
-                  >
-                    Reset name
-                  </button>
-                )}
-              </div>
+            {project.style.credit && (
+              <button
+                type="button"
+                onClick={() => updateStyle({ credit: '' })}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 text-xs px-1"
+              >
+                Clear
+              </button>
             )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-slate-800 pt-3">
-          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer" title="A small “PLAY ▶” label in the top-right corner">
+        {/* Watermark position presets */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-slate-300 font-medium">Watermark Location</span>
+            {(project.style.creditX !== undefined || project.style.creditY !== undefined) && (
+              <button
+                type="button"
+                onClick={() => updateStyle({ creditX: undefined, creditY: undefined })}
+                className="text-[10px] text-amber-400 hover:underline"
+              >
+                Reset to default
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {[
+              { label: 'Top Left', x: 0.15, y: 0.08 },
+              { label: 'Top Right', x: 0.85, y: 0.08 },
+              { label: 'Bottom Ctr', x: 0.50, y: 0.92 },
+              { label: 'Bottom Right', x: 0.85, y: 0.92 },
+            ].map((loc) => {
+              const active =
+                project.style.creditX !== undefined &&
+                Math.abs(project.style.creditX - loc.x) < 0.08 &&
+                project.style.creditY !== undefined &&
+                Math.abs(project.style.creditY - loc.y) < 0.08;
+              return (
+                <button
+                  key={loc.label}
+                  type="button"
+                  onClick={() => updateStyle({ creditX: loc.x, creditY: loc.y, creditUnderBanner: false })}
+                  className={`py-1.5 text-xs rounded-lg border font-medium transition-colors ${
+                    active
+                      ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
+                      : 'bg-panel border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  {loc.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* 4. Subtitles & Visual Extras */}
+      <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3">
+        <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+          <Languages className="w-4 h-4 text-amber-400" />
+          Subtitles &amp; Visual Accents
+        </h3>
+
+        <div className="space-y-2">
+          <label className="flex items-center justify-between p-2.5 bg-panel border border-slate-800 rounded-lg cursor-pointer hover:border-slate-700 transition-colors">
+            <div>
+              <span className="block text-xs font-semibold text-slate-200">Bilingual Subtitles</span>
+              <span className="block text-[11px] text-slate-400">
+                Show English translation below the Urdu caption lines (if translated)
+              </span>
+            </div>
             <input
               type="checkbox"
-              checked={project.style.playLabel}
-              onChange={(e) => updateStyle({ playLabel: e.target.checked })}
-              className="rounded border-slate-700 bg-slate-900 text-amber-500"
+              checked={project.style.showTranslation !== false}
+              onChange={(e) => updateStyle({ showTranslation: e.target.checked })}
+              className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-amber-500"
             />
-            “PLAY ▶” label
           </label>
-          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer" title="A thin black frame with rounded corners around the video">
+
+          <label className="flex items-center justify-between p-2.5 bg-panel border border-slate-800 rounded-lg cursor-pointer hover:border-slate-700 transition-colors">
+            <div>
+              <span className="block text-xs font-semibold text-slate-200">“PLAY ▶” retro label</span>
+              <span className="block text-[11px] text-slate-400">
+                Small vintage camcorder play indicator in the top-right corner
+              </span>
+            </div>
             <input
               type="checkbox"
-              checked={project.style.roundedFrame}
-              onChange={(e) => updateStyle({ roundedFrame: e.target.checked })}
-              className="rounded border-slate-700 bg-slate-900 text-amber-500"
+              checked={!!project.style.playLabel}
+              onChange={(e) => updateStyle({ playLabel: e.target.checked })}
+              className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-amber-500"
             />
-            Rounded corners
+          </label>
+
+          <label className="flex items-center justify-between p-2.5 bg-panel border border-slate-800 rounded-lg cursor-pointer hover:border-slate-700 transition-colors">
+            <div>
+              <span className="block text-xs font-semibold text-slate-200">Rounded video corners</span>
+              <span className="block text-[11px] text-slate-400">
+                A sleek cinematic rounded frame around the video edges
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={!!project.style.roundedFrame}
+              onChange={(e) => updateStyle({ roundedFrame: e.target.checked })}
+              className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-amber-500"
+            />
           </label>
         </div>
       </div>
 
-      {/* Old VHS tape look: one switch and one amount (all the tape effects move together) */}
+      {/* 5. Vintage VHS & CRT Atmosphere */}
       <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3">
-        <label className="flex items-center justify-between gap-3 cursor-pointer">
-          <span>
-            <span className="block text-sm font-semibold text-slate-100">Old VHS tape look</span>
-            <span className="block text-xs text-slate-400">Lines, colour bleed and noise, like an old video tape.</span>
-          </span>
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+              <Film className="w-4 h-4 text-amber-400" />
+              Vintage VHS &amp; CRT Look
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Retro tape lines, scanlines, color bleed, and noise.
+            </p>
+          </div>
           <input
             type="checkbox"
-            checked={project.style.retro}
+            checked={!!project.style.retro}
             onChange={(e) => {
               const on = e.target.checked;
-              // Styles without VHS keep every effect at 0; switching it on then starts from the normal amount
-              if (on && vhsAmount(project.style.grading) < 0.05) updateStyle({ retro: true, grading: { ...project.style.grading, ...vhsAtAmount(1) } });
-              else updateStyle({ retro: on });
+              if (on && vhsAmount(project.style.grading) < 0.05) {
+                updateStyle({ retro: true, grading: { ...project.style.grading, ...vhsAtAmount(1) } });
+              } else {
+                updateStyle({ retro: on });
+              }
             }}
             className="h-4 w-4 shrink-0 rounded border-slate-700 bg-slate-900 text-amber-500"
           />
-        </label>
+        </div>
 
         {project.style.retro && (
-          <div className="space-y-1">
+          <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
             <div className="flex items-center justify-between text-xs">
-              <label htmlFor="vhs-amount" className="font-medium text-slate-300">Amount</label>
-              <span className="font-mono tabular-nums text-slate-400">{Math.round(vhsAmount(project.style.grading) * 100)}%</span>
+              <span className="font-medium text-slate-300">VHS Intensity</span>
+              <span className="font-mono tabular-nums text-amber-300 font-semibold">
+                {Math.round(vhsAmount(project.style.grading) * 100)}%
+              </span>
             </div>
             <input
               id="vhs-amount"
@@ -718,9 +1133,14 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
               value={Math.max(0.1, vhsAmount(project.style.grading))}
               onChange={(e) => updateGrading(vhsAtAmount(parseFloat(e.target.value)))}
               className="w-full accent-amber-500"
+              aria-label="VHS effect amount"
             />
           </div>
         )}
+
+        <p className="text-[11px] text-slate-500 bg-slate-900/60 p-2.5 rounded-lg border border-slate-800/80">
+          💡 <strong className="text-slate-300">Effects Tip:</strong> For advanced color grading, 35mm film grain, glowing particles, and cinema letterbox bars, head to the <span className="text-amber-400 font-semibold">Effects</span> tab!
+        </p>
       </div>
     </div>
   );

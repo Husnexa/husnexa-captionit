@@ -25,7 +25,8 @@ export async function pickVideoEncoder(width: number, height: number): Promise<{
   const pixels = width * height;
   // About 4.4 Mbit/s for 1080x1350 and 6.2 Mbit/s for 1080x1920: sharp, and small enough for WhatsApp
   const bitrate = Math.round(Math.min(12_000_000, Math.max(2_500_000, pixels * 3)));
-  const base = { width, height, bitrate, framerate: EXPORT_FPS, latencyMode: 'quality' as const };
+  // latencyMode: 'realtime' forces sequential presentation order without B-frame reordering
+  const base = { width, height, bitrate, framerate: EXPORT_FPS, latencyMode: 'realtime' as const };
   // Level 5.1 covers frames up to 4096x2304
   const options: { codec: EncodedCodec; config: VideoEncoderConfig }[] = [
     { codec: 'h264', config: { ...base, codec: 'avc1.640033', avc: { format: 'annexb' } } },

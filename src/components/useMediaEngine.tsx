@@ -262,7 +262,9 @@ export function useMediaEngine(
                 .catch(() => playAskedAt.current.set(el, 0))
                 .finally(() => startingPlayers.current.delete(el));
             }
-          } else if (drift > 0.3) el.currentTime = want;
+          } else if (drift > 0.25 && !el.seeking) {
+            el.currentTime = want;
+          }
         } else {
           if (!el.paused) el.pause();
           if (drift > 0.03) el.currentTime = want;

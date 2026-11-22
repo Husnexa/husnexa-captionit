@@ -17,6 +17,9 @@ import {
   AlertTriangle,
   Clapperboard,
   X,
+  Palette,
+  Type,
+  Smile,
 } from 'lucide-react';
 import {
   AsrProviderId,
@@ -52,7 +55,7 @@ import {
   UndoRedo,
 } from './components/BeginnerKit';
 
-type WorkspaceTab = 'captions' | 'style-emojis' | 'media';
+type WorkspaceTab = 'captions' | 'templates' | 'style' | 'effects' | 'emojis' | 'media';
 
 const TOUR_KEY = 'ucs.tour.v1';
 const HISTORY_LIMIT = 60;
@@ -124,6 +127,12 @@ export default function App() {
 
   const [currentTime, setCurrentTime] = useState<number>(1.1);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [seekRequest, setSeekRequest] = useState<{ time: number; token: number } | null>(null);
+
+  const handleSeek = useCallback((t: number) => {
+    setCurrentTime(t);
+    setSeekRequest({ time: t, token: Date.now() + Math.random() });
+  }, []);
   const [asrProvider, setAsrProvider] = useState<AsrProviderId>('local-whisper');
   const [transcriptionLanguage, setTranscriptionLanguage] = useState<'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru'>('ur');
   const providerTouchedRef = useRef(false);
@@ -771,32 +780,194 @@ export default function App() {
 
   return (
     <div className="min-h-screen lg:h-screen lg:max-h-screen lg:overflow-hidden flex flex-col bg-app text-slate-100">
-      {/* Clean 3-Zone Top Bar Contract */}
-      <header className="shrink-0 flex items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 py-3 border-b border-slate-800 bg-panel shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-        {/* Zone 1: Brand Title */}
-        <a href="#studio" className="whitespace-nowrap shrink-0" aria-label={APP_NAME}>
-          <BrandWordmark />
-        </a>
+      {/* Unified Single-Deck Pro Studio Header */}
+      <header className="shrink-0 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5 py-2 border-b border-slate-800 bg-panel shadow-sm min-h-[48px] z-30">
+        {/* Zone 1: Brand & Active Project Context */}
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
+          <a href="#studio" className="whitespace-nowrap shrink-0" aria-label={APP_NAME}>
+            <BrandWordmark />
+          </a>
 
+          {!showWelcome && (
+            <>
+              <span className="hidden sm:block h-4 w-px bg-slate-700/60" />
+              <div className="flex items-center gap-1.5 min-w-0">
+                <label className="sr-only" htmlFor="active-clip">Current video</label>
+                <select
+                  id="active-clip"
+                  value={activeJob.id}
+                  onChange={(e) => {
+                    setActiveJobId(e.target.value);
+                    setCurrentTime(0);
+                    setIsPlaying(false);
+                  }}
+                  className="min-w-0 max-w-[130px] sm:max-w-[180px] md:max-w-[220px] truncate rounded-lg border border-slate-700/80 bg-app px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-500 focus:outline-none"
+                >
+                  {jobs.some((job) => !job.sampleType) && (
+                    <optgroup label="My clips">
+                      {jobs.filter((job) => !job.sampleType).map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
+                    </optgroup>
+                  )}
+                  {(!hideSamples || activeJob.sampleType) && (
+                    <optgroup label="Samples">
+                      {jobs
+                        .filter((job) => job.sampleType && (!hideSamples || job.id === activeJob.id))
+                        .map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
+                    </optgroup>
+                  )}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => setIsProjectsOpen(true)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700/80 bg-app px-2 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                  title="Your saved clips"
+                >
+                  <FolderOpen className="h-3.5 w-3.5 text-amber-400" />
+                  <span className="hidden md:inline">Projects</span>
+                </button>
+
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className={`hidden xl:inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                    saveState === 'error'
+                      ? 'text-rose-300 bg-rose-500/10 border border-rose-500/20'
+                      : saveState === 'saving'
+                      ? 'text-slate-400 bg-slate-800/50'
+                      : 'text-emerald-300 bg-emerald-500/10 border border-emerald-500/20'
+                  }`}
+                  title={saveState === 'error' ? 'Your last change could not be saved. Retrying...' : 'Changes are saved automatically.'}
+                >
+                  {saveState === 'saving' && <><Loader2 className="h-2.5 w-2.5 animate-spin" /> Saving…</>}
+                  {saveState === 'saved' && <><CheckCircle2 className="h-2.5 w-2.5" /> Saved</>}
+                  {saveState === 'error' && <><AlertCircle className="h-2.5 w-2.5" /> Retrying save</>}
+                </span>
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Zone 2: Navigation Steps */}
         {!showWelcome && (
-          <StepBar
-            step={flowStep}
-            hasCaptions={hasCaptions}
-            onGo={(s) => {
-              if (s === 1) {
-                setForceWelcome(true);
-              } else {
-                setForceWelcome(false);
-                setWelcomeDismissed(true);
-                setFlowStage(s === 3 ? 'export' : 'edit');
-                setIsPlaying(false);
-              }
-            }}
-          />
+          <div className="hidden lg:flex items-center justify-center">
+            <StepBar
+              step={flowStep}
+              hasCaptions={hasCaptions}
+              onGo={(s) => {
+                if (s === 1) {
+                  setForceWelcome(true);
+                } else {
+                  setForceWelcome(false);
+                  setWelcomeDismissed(true);
+                  setFlowStage(s === 3 ? 'export' : 'edit');
+                  setIsPlaying(false);
+                }
+              }}
+            />
+          </div>
         )}
 
-        {/* Zone 3: Help + More menu + Upload Video */}
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        {/* Zone 3: Studio Controls & Actions */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {!showWelcome && flowStage === 'edit' && (
+            <>
+              <div className="hidden sm:flex items-center gap-1 rounded-lg border border-slate-800 bg-app px-1 py-0.5">
+                <UndoRedo canUndo={canUndo} canRedo={canRedo} onUndo={handleUndo} onRedo={handleRedo} />
+                <span className="mx-0.5 h-4 w-px bg-slate-800" />
+                <SyncHelper onShift={handleShiftAll} resetKey={activeJob.id} />
+              </div>
+
+              {hasCaptions && !redoOpen && !isTranscribing ? (
+                <button
+                  type="button"
+                  onClick={() => setRedoOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-app px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                  title="Listen to the video again and write new captions"
+                >
+                  <Mic className="h-3.5 w-3.5 text-amber-400" />
+                  <span className="hidden md:inline">Redo captions</span>
+                </button>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-app p-0.5">
+                  <label className="sr-only" htmlFor="asr-engine">Transcription engine</label>
+                  <select
+                    id="asr-engine"
+                    value={asrProvider}
+                    onChange={(event) => {
+                      providerTouchedRef.current = true;
+                      setAsrProvider(event.target.value as AsrProviderId);
+                    }}
+                    className="rounded-md border border-slate-700/80 bg-panel px-1.5 py-1 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                    title="Gemini writes the best Urdu and Punjabi. Offline Whisper needs no internet but is much weaker."
+                  >
+                    <option value="gemini-free">Gemini</option>
+                    <option value="local-whisper">Whisper</option>
+                  </select>
+
+                  {asrProvider === 'gemini-free' && geminiUsage.dailyLimitReached ? (
+                    <span
+                      role="status"
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-200"
+                      title={`Gemini's free daily limit is used up. Back at ${formatResetTime(geminiUsage.resetsAt)}.`}
+                    >
+                      <AlertTriangle className="h-3 w-3 text-amber-400" />
+                    </span>
+                  ) : asrProvider === 'gemini-free' && geminiCallsToday > 0 ? (
+                    <span
+                      className={`hidden xl:inline text-[10px] tabular-nums ${geminiUsage.limitedModels > 0 ? 'text-amber-300' : 'text-slate-500'}`}
+                      title={`${geminiCallsToday} Gemini requests today.`}
+                    >
+                      {geminiCallsToday}
+                    </span>
+                  ) : null}
+
+                  <label className="sr-only" htmlFor="asr-language">Spoken language and script</label>
+                  <select
+                    id="asr-language"
+                    value={transcriptionLanguage}
+                    onChange={(event) => setTranscriptionLanguage(event.target.value as typeof transcriptionLanguage)}
+                    className="rounded-md border border-slate-700/80 bg-panel px-1.5 py-1 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                    title="Language and script the captions are written in"
+                  >
+                    <option value="ur">Urdu</option>
+                    <option value="pa-Arab">Shahmukhi</option>
+                    <option value="pa-Guru">Gurmukhi</option>
+                    <option value="hi">Hindi</option>
+                    <option value="auto">Auto</option>
+                  </select>
+
+                  <button
+                    type="button"
+                    disabled={isTranscribing || !jobsLoaded}
+                    onClick={() => {
+                      if (activeJob.project.captions.length > 0 && !window.confirm('Replace the current captions and edits?')) return;
+                      const provider = pickProviderForRun();
+                      if (provider) runTranscriptionForJob(activeJob.id, provider);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2 py-1 text-xs font-semibold text-on-accent hover:bg-amber-400 disabled:opacity-60"
+                    title={activeJob.project.captions.length > 0 ? 'Listen again and write new captions' : 'Listen to the video and write the captions'}
+                  >
+                    {isTranscribing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
+                    <span className="hidden lg:inline">{isTranscribing ? 'Writing…' : 'Transcribe'}</span>
+                  </button>
+
+                  {hasCaptions && !isTranscribing && (
+                    <button
+                      type="button"
+                      onClick={() => setRedoOpen(false)}
+                      className="rounded-md px-1 py-1 text-slate-400 hover:bg-slate-800 hover:text-ink"
+                      title="Close"
+                      aria-label="Close"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+
           <HelpAndMore
             onTour={() => setTourOpen(true)}
             onOpenProjectFile={() => setIsProjectFileOpen(true)}
@@ -819,172 +990,26 @@ export default function App() {
             tabIndex={-1}
           />
 
-          {!showWelcome && <label className="px-3.5 sm:px-4 py-2 text-xs font-semibold text-on-accent bg-amber-500 hover:bg-amber-400 rounded-lg cursor-pointer transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5">
-            {isUploading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Upload className="w-3.5 h-3.5" />
-            )}
-            <span className="hidden min-[480px]:inline">{isUploading ? 'Uploading...' : 'Upload Video'}</span>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="video/mp4,video/webm,video/quicktime,audio/*"
-              multiple
-              onChange={handleFileUpload}
-              className="hidden"
-            />
-          </label>}
-        </div>
-      </header>
-
-      {/* Clip controls: keep everyday editing tools visible and tuck destructive actions away. */}
-      <div hidden={showWelcome || flowStage === 'export'} className="relative z-20 shrink-0 px-4 sm:px-6 py-2 bg-subbar border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <label className="sr-only" htmlFor="active-clip">Current video</label>
-          <select
-            id="active-clip"
-            value={activeJob.id}
-            onChange={(e) => {
-              setActiveJobId(e.target.value);
-              setCurrentTime(0);
-              setIsPlaying(false);
-            }}
-            className="min-w-0 max-w-[min(40vw,240px)] rounded-lg border border-slate-700/80 bg-app px-3 py-2 text-xs font-medium text-slate-100 focus:border-amber-500 focus:outline-none"
-          >
-            {jobs.some((job) => !job.sampleType) && (
-              <optgroup label="My clips">
-                {jobs.filter((job) => !job.sampleType).map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
-              </optgroup>
-            )}
-            {(!hideSamples || activeJob.sampleType) && (
-              <optgroup label="Samples">
-                {jobs
-                  .filter((job) => job.sampleType && (!hideSamples || job.id === activeJob.id))
-                  .map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
-              </optgroup>
-            )}
-          </select>
-          <button
-            type="button"
-            onClick={() => setIsProjectsOpen(true)}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700/80 bg-app px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
-            title="Your saved clips"
-          >
-            <FolderOpen className="h-3.5 w-3.5 text-amber-400" />
-            <span className="hidden sm:inline">Projects</span>
-          </button>
-          <span
-            role="status"
-            aria-live="polite"
-            className={`hidden md:inline-flex items-center gap-1.5 text-[11px] ${
-              saveState === 'error' ? 'text-rose-300' : saveState === 'saving' ? 'text-slate-400' : 'text-emerald-300/80'
-            }`}
-            title={saveState === 'error' ? 'Your last change could not be saved. Your edits are kept here and the app keeps retrying.' : 'Changes are saved automatically.'}
-          >
-            {saveState === 'saving' && <><Loader2 className="h-3 w-3 animate-spin" /> Saving…</>}
-            {saveState === 'saved' && <><CheckCircle2 className="h-3 w-3" /> Saved</>}
-            {saveState === 'error' && <><AlertCircle className="h-3 w-3" /> Can’t save — retrying</>}
-          </span>
-        </div>
-
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-app px-1.5 py-1">
-            <UndoRedo canUndo={canUndo} canRedo={canRedo} onUndo={handleUndo} onRedo={handleRedo} />
-            <span className="mx-0.5 h-5 w-px bg-slate-800" />
-            <SyncHelper onShift={handleShiftAll} resetKey={activeJob.id} />
-          </div>
-          {/* Once a clip has captions, the engine / language / transcribe controls fold into one button */}
-          {hasCaptions && !redoOpen && !isTranscribing ? (
-            <button
-              type="button"
-              onClick={() => setRedoOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-app px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
-              title="Listen to the video again and write new captions"
-            >
-              <Mic className="h-3.5 w-3.5 text-amber-400" />
-              Redo captions
-            </button>
-          ) : (
-          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-app p-1">
-            <label className="sr-only" htmlFor="asr-engine">Transcription engine</label>
-            <select
-              id="asr-engine"
-              value={asrProvider}
-              onChange={(event) => {
-                providerTouchedRef.current = true;
-                setAsrProvider(event.target.value as AsrProviderId);
-              }}
-              className="rounded-md border border-slate-700/80 bg-panel px-2 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
-              title="Gemini writes the best Urdu and Punjabi. Offline Whisper needs no internet but is much weaker."
-            >
-              <option value="gemini-free">Gemini (best)</option>
-              <option value="local-whisper">Offline Whisper</option>
-            </select>
-            {asrProvider === 'gemini-free' && geminiUsage.dailyLimitReached ? (
-              <span
-                role="status"
-                className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-[10px] font-medium text-amber-200"
-                title={`Gemini's free daily limit is used up (${geminiCallsToday} requests today). It starts again at ${formatResetTime(geminiUsage.resetsAt)}. Until then use Offline Whisper, or add a different API key in System Setup.`}
-              >
-                <AlertTriangle className="h-3 w-3 text-amber-400" />
-                <span className="hidden sm:inline">Limit reached · back {formatResetTime(geminiUsage.resetsAt)}</span>
-              </span>
-            ) : asrProvider === 'gemini-free' && geminiCallsToday > 0 ? (
-              <span
-                className={`hidden xl:inline text-[10px] tabular-nums ${geminiUsage.limitedModels > 0 ? 'text-amber-300' : 'text-slate-500'}`}
-                title={
-                  geminiUsage.limitedModels > 0
-                    ? `${geminiCallsToday} Gemini requests today. ${geminiUsage.limitedModels} of ${geminiUsage.totalModels} Gemini models have used up their free daily limit; the app is using the others. Everything starts again at ${formatResetTime(geminiUsage.resetsAt)}.`
-                    : `Gemini requests this app made today. The free tier has a daily limit (it starts again at ${formatResetTime(geminiUsage.resetsAt)}); the app will tell you if it runs out.`
-                }
-              >
-                {geminiCallsToday} today{geminiUsage.limitedModels > 0 ? ' · limit near' : ''}
-              </span>
-            ) : null}
-            <label className="sr-only" htmlFor="asr-language">Spoken language and script</label>
-            <select
-              id="asr-language"
-              value={transcriptionLanguage}
-              onChange={(event) => setTranscriptionLanguage(event.target.value as typeof transcriptionLanguage)}
-              className="rounded-md border border-slate-700/80 bg-panel px-2 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
-              title="Language and script the captions are written in"
-            >
-              <option value="ur">Urdu</option>
-              <option value="pa-Arab">Punjabi (Shahmukhi)</option>
-              <option value="pa-Guru">Punjabi (Gurmukhi)</option>
-              <option value="hi">Hindi</option>
-              <option value="auto">Auto detect</option>
-            </select>
-            <button
-              type="button"
-              disabled={isTranscribing || !jobsLoaded}
-              onClick={() => {
-                if (activeJob.project.captions.length > 0 && !window.confirm('Replace the current captions and edits?')) return;
-                const provider = pickProviderForRun();
-                if (provider) runTranscriptionForJob(activeJob.id, provider);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-on-accent hover:bg-amber-400 disabled:opacity-60"
-              title={activeJob.project.captions.length > 0 ? 'Listen again and write new captions (replaces the current ones)' : 'Listen to the video and write the captions'}
-            >
-              {isTranscribing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
-              <span className="hidden lg:inline">{isTranscribing ? 'Writing…' : activeJob.project.captions.length > 0 ? 'Transcribe again' : 'Transcribe'}</span>
-            </button>
-            {hasCaptions && !isTranscribing && (
-              <button
-                type="button"
-                onClick={() => setRedoOpen(false)}
-                className="rounded-md px-1.5 py-1 text-slate-400 hover:bg-slate-800 hover:text-ink"
-                title="Close"
-                aria-label="Close"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+          {!showWelcome && (
+            <label className="px-3 py-1.5 text-xs font-semibold text-on-accent bg-amber-500 hover:bg-amber-400 rounded-lg cursor-pointer transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 shadow-sm">
+              {isUploading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">{isUploading ? 'Uploading...' : 'Upload Video'}</span>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="video/mp4,video/webm,video/quicktime,audio/*"
+                multiple
+                onChange={handleFileUpload}
+                className="hidden"
+              />
+            </label>
           )}
         </div>
-      </div>
+      </header>
 
       {/* Clean Status / Feedback Banner */}
       {banner && (
@@ -1063,6 +1088,7 @@ export default function App() {
             isPlaying={isPlaying}
             onTimeUpdate={setCurrentTime}
             onTogglePlay={() => setIsPlaying((p) => !p)}
+            seekRequest={seekRequest}
             onUpdateVideoMeta={(patch) =>
               handleUpdateProject({
                 ...activeJob.project,
@@ -1142,87 +1168,102 @@ export default function App() {
         <div className="h-[600px] lg:h-full min-h-0 flex flex-col bg-panel border border-slate-800 rounded-xl overflow-hidden">
           {flowStage === 'edit' ? (
             <>
-              {/* Two simple tabs: the words, and how they look */}
-              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-1.5 border-b border-slate-800 bg-app/80">
-                <div className="flex items-center gap-1.5 overflow-x-auto">
+              {/* Pro Studio Navigation Rail */}
+              <div className="shrink-0 flex items-center justify-between gap-1 px-2.5 sm:px-3 py-1.5 border-b border-slate-800 bg-app/90 overflow-x-auto no-scrollbar">
+                <div className="flex items-center gap-1 min-w-max">
                   <button
                     type="button"
                     onClick={() => setActiveTab('captions')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       activeTab === 'captions'
-                        ? 'bg-amber-500 text-on-accent font-semibold'
-                        : 'text-slate-400 hover:text-slate-200'
+                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
                     }`}
                   >
                     <Subtitles className="w-3.5 h-3.5" />
-                    Captions ({activeJob.project.captions.length})
+                    <span>Captions</span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                        activeTab === 'captions' ? 'bg-black/25 text-on-accent' : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {activeJob.project.captions.length}
+                    </span>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => setActiveTab('style-emojis')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                      activeTab === 'style-emojis'
-                        ? 'bg-amber-500 text-on-accent font-semibold'
-                        : 'text-slate-400 hover:text-slate-200'
+                    onClick={() => setActiveTab('templates')}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      activeTab === 'templates'
+                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                    }`}
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>Templates</span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                        activeTab === 'templates' ? 'bg-black/25 text-on-accent' : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      45
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('style')}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      activeTab === 'style'
+                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                    }`}
+                  >
+                    <Type className="w-3.5 h-3.5" />
+                    <span>Typography</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('effects')}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      activeTab === 'effects'
+                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
                     }`}
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    Style &amp; effects
+                    <span>Effects</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('emojis')}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      activeTab === 'emojis'
+                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                    }`}
+                  >
+                    <Smile className="w-3.5 h-3.5" />
+                    <span>Emojis</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setActiveTab('media')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       activeTab === 'media'
-                        ? 'bg-amber-500 text-on-accent font-semibold'
-                        : 'text-slate-400 hover:text-slate-200'
+                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
                     }`}
                     title="Add your own footage, pictures, voice-over and music, or free stock footage from Pexels"
                   >
                     <Clapperboard className="w-3.5 h-3.5" />
-                    Media
+                    <span>Media</span>
                   </button>
                 </div>
-
-                {activeTab === 'style-emojis' && (
-                  <div className="flex items-center gap-1 bg-panel p-0.5 rounded-lg border border-slate-800 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setStyleSubTab('style')}
-                      className={`px-2.5 py-1 text-xs rounded-md whitespace-nowrap ${
-                        styleSubTab === 'style'
-                          ? 'bg-slate-800 text-ink font-medium'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Text style
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setStyleSubTab('emojis')}
-                      className={`px-2.5 py-1 text-xs rounded-md whitespace-nowrap ${
-                        styleSubTab === 'emojis'
-                          ? 'bg-slate-800 text-ink font-medium'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Emojis
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setStyleSubTab('overlays')}
-                      className={`px-2.5 py-1 text-xs rounded-md whitespace-nowrap ${
-                        styleSubTab === 'overlays'
-                          ? 'bg-slate-800 text-ink font-medium'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Video effects
-                    </button>
-                  </div>
-                )}
               </div>
 
               {/* Whisper's Urdu is often wrong even when its timing is fine, so say so after it writes captions. */}
@@ -1318,10 +1359,51 @@ export default function App() {
                         captions: nextCaptions,
                       })
                     }
-                    onSeek={(t) => setCurrentTime(t)}
+                    onSeek={handleSeek}
                     project={activeJob.project}
                     onApplyProject={(next) => handleUpdateProject(withTimelineLength(next))}
                     jobId={activeJob.id}
+                  />
+                )}
+
+                {activeTab === 'templates' && (
+                  <StyleAndEmojiPanel
+                    jobId={activeJob.id}
+                    mode="templates"
+                    project={activeJob.project}
+                    onUpdateProject={handleUpdateProject}
+                    onSeek={handleSeek}
+                    currentTime={currentTime}
+                  />
+                )}
+
+                {activeTab === 'style' && (
+                  <StyleAndEmojiPanel
+                    jobId={activeJob.id}
+                    mode="style"
+                    project={activeJob.project}
+                    onUpdateProject={handleUpdateProject}
+                    onSeek={handleSeek}
+                    currentTime={currentTime}
+                  />
+                )}
+
+                {activeTab === 'effects' && (
+                  <OverlayPanel
+                    project={activeJob.project}
+                    onUpdateProject={handleUpdateProject}
+                    onSeek={handleSeek}
+                  />
+                )}
+
+                {activeTab === 'emojis' && (
+                  <StyleAndEmojiPanel
+                    jobId={activeJob.id}
+                    mode="emojis"
+                    project={activeJob.project}
+                    onUpdateProject={handleUpdateProject}
+                    onSeek={handleSeek}
+                    currentTime={currentTime}
                   />
                 )}
 
@@ -1334,7 +1416,7 @@ export default function App() {
                     canStoreKey={canSecurelyStoreApiKey}
                     onPexelsKeyChange={setPexelsKeyConfigured}
                     onUpdateProject={(next) => handleUpdateProject(next)}
-                    onSeek={(t) => setCurrentTime(t)}
+                    onSeek={handleSeek}
                     onTranscribe={() => {
                       if (activeJob.project.captions.length > 0 && !window.confirm('Make new captions from the new sound? This replaces the current captions and edits.')) return;
                       const provider = pickProviderForRun();
@@ -1342,25 +1424,6 @@ export default function App() {
                     }}
                     isTranscribing={isTranscribing}
                     showMessage={showMessage}
-                  />
-                )}
-
-                {activeTab === 'style-emojis' && styleSubTab === 'overlays' && (
-                  <OverlayPanel
-                    project={activeJob.project}
-                    onUpdateProject={handleUpdateProject}
-                    onSeek={(t) => setCurrentTime(t)}
-                  />
-                )}
-
-                {activeTab === 'style-emojis' && styleSubTab !== 'overlays' && (
-                  <StyleAndEmojiPanel
-                    jobId={activeJob.id}
-                    mode={styleSubTab}
-                    project={activeJob.project}
-                    onUpdateProject={handleUpdateProject}
-                    onSeek={(t) => setCurrentTime(t)}
-                    currentTime={currentTime}
                   />
                 )}
               </div>
@@ -1441,8 +1504,12 @@ export default function App() {
           media={timelineMedia}
           videoClips={timelineVideoClips}
           audioClips={timelineAudioClips}
-          onSeek={(t) => setCurrentTime(t)}
+          onSeek={handleSeek}
           onUpdateTimeline={(patch) => handleUpdateProject(withTimelineLength({ ...activeJob.project, ...patch }))}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
         />
       </div>
 

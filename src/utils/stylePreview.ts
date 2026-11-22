@@ -4,6 +4,15 @@ import { normalizeUrduText } from './urduSegmenter';
 import { clampCaptionPos, clampCenter } from './frameGeometry';
 import { wrapTranslation } from './translation';
 import {
+  brushBannerBox,
+  creditFollowsBanner,
+  drawBrushBanner,
+  drawBrushBottomCredit,
+  drawBrushTopQuote,
+  isBrushLook,
+  showsBannerEmojis,
+} from './brushBanner';
+import {
   ENTRY_SECONDS,
   TYPE_CHAR_SECONDS,
   WORD_POP_SECONDS,
@@ -115,14 +124,6 @@ export function drawStylePreview(
     ctx.scale(pose.scale, pose.scale);
     ctx.scale(fit, fit);
 
-    if (retro && g && g.chromaticAberration > 0.02) {
-      const shift = Math.max(1, Math.round(g.chromaticAberration * 12 * scale));
-      ctx.fillStyle = 'rgba(255, 50, 80, 0.42)';
-      ctx.fillText(text, -shift, 0);
-      ctx.fillStyle = 'rgba(0, 230, 255, 0.42)';
-      ctx.fillText(text, shift, 0);
-    }
-
     if (ov.captionLook === 'box') {
       const padX = 30 * scale;
       const boxW = Math.max(fullW, transWidth / fit) + padX * 2;
@@ -132,7 +133,31 @@ export function drawStylePreview(
       ctx.beginPath();
       ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH / 2 + boxBottom, 18 * scale);
       ctx.fill();
+    } else if (isBrushLook(ov.captionLook)) {
+      // Same layout as renderFrame; drawn without the caption's fit so the banner, emoji row and credit
+      // keep their own size
+      ctx.save();
+      ctx.scale(1 / fit, 1 / fit);
+      const banner = brushBannerBox(Math.max(fullW * fit, transWidth), (fontSize * 1.5) / 2, transBottom + 6 * scale, scale);
+      drawBrushBanner(ctx, 0, banner.centerY, banner.w, banner.h, scale, ov.captionLook);
+      if (showsBannerEmojis(style)) drawBrushTopQuote(ctx, 0, banner.top, scale, style.emojis ?? '');
+      if (creditFollowsBanner(style, ov.captionLook)) drawBrushBottomCredit(ctx, 0, banner.bottom, scale, style.credit ?? '');
+      ctx.restore();
     }
+
+    if (retro && g && g.chromaticAberration > 0.02) {
+      const shift = Math.max(1, Math.round(g.chromaticAberration * 12 * scale));
+      ctx.fillStyle = 'rgba(255, 50, 80, 0.42)';
+      ctx.fillText(text, -shift, 0);
+      ctx.fillStyle = 'rgba(0, 230, 255, 0.42)';
+      ctx.fillText(text, shift, 0);
+    }
+
+
+    const isBrush = isBrushLook(ov.captionLook);
+    const captionColor = (ov.captionLook === 'brush' || ov.captionLook === 'paper')
+      ? (ov.captionColor === '#FFFFFF' || !ov.captionColor ? '#0f0f12' : ov.captionColor)
+      : ov.captionColor;
 
     const paint = (str: string, x: number, align: CanvasTextAlign, color: string, y = 0, size = fontSize) => {
       ctx.textAlign = align;
@@ -145,9 +170,15 @@ export function drawStylePreview(
         ctx.strokeText(str, x, y);
         ctx.restore();
       }
-      ctx.shadowColor = ov.captionLook === 'neon' ? ov.accentColor : ov.captionLook === 'box' ? 'rgba(0,0,0,0.35)' : 'rgba(0, 0, 0, 0.94)';
-      ctx.shadowBlur = (ov.captionLook === 'neon' ? 26 : ov.captionLook === 'box' ? 6 : 16) * scale;
-      ctx.shadowOffsetY = (ov.captionLook === 'neon' ? 0 : 3) * scale;
+      if (isBrush && (ov.captionLook === 'brush' || ov.captionLook === 'paper')) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.12)';
+        ctx.shadowBlur = 2 * scale;
+        ctx.shadowOffsetY = 1 * scale;
+      } else {
+        ctx.shadowColor = ov.captionLook === 'neon' ? ov.accentColor : ov.captionLook === 'box' ? 'rgba(0,0,0,0.35)' : 'rgba(0, 0, 0, 0.94)';
+        ctx.shadowBlur = (ov.captionLook === 'neon' ? 26 : ov.captionLook === 'box' ? 6 : 16) * scale;
+        ctx.shadowOffsetY = (ov.captionLook === 'neon' ? 0 : 3) * scale;
+      }
       ctx.fillStyle = color;
       ctx.fillText(str, x, y);
       if (ov.captionLook === 'neon') ctx.fillText(str, x, y);
@@ -166,7 +197,7 @@ export function drawStylePreview(
         if (!shown) return;
         const before = i === 0 ? 0 : ctx.measureText(`${tokens.slice(0, i).join(' ')} `).width;
         const wordRight = fullW / 2 - before;
-        const color = i === lit && ov.wordHighlight ? ov.accentColor : ov.captionColor;
+        const color = i === lit && ov.wordHighlight ? ov.accentColor : captionColor;
         const popScale = wordPop && i === lit ? wordPopScale(WORD_POP_SECONDS * 0.4 / speed, 0, speed) : 1;
         if (popScale !== 1) {
           const wordW = ctx.measureText(tok).width;
@@ -180,7 +211,7 @@ export function drawStylePreview(
         }
       });
     } else {
-      paint(text, 0, 'center', ov.captionColor);
+      paint(text, 0, 'center', captionColor);
     }
     if (transLines.length > 0) {
       ctx.save();
@@ -188,7 +219,8 @@ export function drawStylePreview(
       ctx.font = transFont;
       // Undo the caption's fit so the second line keeps its own size
       ctx.scale(1 / fit, 1 / fit);
-      transLines.forEach((tl, i) => paint(tl, 0, 'center', 'rgba(255, 255, 255, 0.95)', mainBottom + transSize * 0.7 + i * transLineH, transSize));
+      const transColor = isBrush && ov.captionLook !== 'noir-brush' ? captionColor : 'rgba(255, 255, 255, 0.95)';
+      transLines.forEach((tl, i) => paint(tl, 0, 'center', transColor, mainBottom + transSize * 0.7 + i * transLineH, transSize));
       ctx.restore();
     }
     ctx.restore();
@@ -204,9 +236,22 @@ export function drawStylePreview(
   }
 
   if (ov.progressBar) {
+    const py = ov.progressPosition === 'top' ? 2 * scale : H - 5 * scale;
     ctx.fillStyle = 'rgba(255,255,255,0.18)';
-    ctx.fillRect(0, H - 5 * scale, W, 5 * scale);
+    ctx.fillRect(0, py, W, 5 * scale);
     ctx.fillStyle = ov.progressColor;
-    ctx.fillRect(0, H - 5 * scale, W * 0.42, 5 * scale);
+    ctx.fillRect(0, py, W * 0.42, 5 * scale);
+  }
+
+  if (style.roundedFrame && typeof ctx.roundRect === 'function') {
+    ctx.save();
+    ctx.fillStyle = '#000000';
+    const inset = 4 * scale;
+    const radius = 12 * scale;
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    ctx.roundRect(inset, inset, W - inset * 2, H - inset * 2, radius);
+    ctx.fill('evenodd');
+    ctx.restore();
   }
 }

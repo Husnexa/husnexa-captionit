@@ -28,6 +28,10 @@ export interface EmojiSegment {
   end: number;
   emojis: string;
   reason?: string;
+  /** Optional per-segment override for vertical placement (0.05 to 0.95) */
+  y?: number;
+  /** Optional per-segment override for horizontal placement (0.05 to 0.95) */
+  x?: number;
 }
 
 export interface RetroGrading {
@@ -47,7 +51,7 @@ export interface RetroGrading {
 import type { CaptionAnimation } from '../utils/captionAnimation';
 import type { FilterId, FrameOverlay, ParticleKind } from '../utils/overlayFx';
 export type { CaptionAnimation, FilterId, FrameOverlay, ParticleKind };
-export type CaptionLook = 'classic' | 'box' | 'outline' | 'neon';
+export type CaptionLook = 'classic' | 'box' | 'outline' | 'neon' | 'brush' | 'paper' | 'noir-brush';
 export type OverlayTint = 'none' | 'warm' | 'cool' | 'sepia' | 'mono' | 'rose';
 
 /** Extra layers drawn on top of the video: effects, a progress bar, a title card and caption looks. */
@@ -141,6 +145,11 @@ export interface StyleConfig {
    *  captions; left out = centred near the bottom (CREDIT_DEFAULT_X / CREDIT_DEFAULT_Y). */
   creditX?: number;
   creditY?: number;
+  /** Brush/paper caption looks: the credit sits right under the banner and moves with it (default
+   *  true). Dragging the credit or picking a watermark spot sets it false. */
+  creditUnderBanner?: boolean;
+  /** Brush/paper caption looks: draw `emojis` in quotes above the banner (default true). */
+  bannerEmojis?: boolean;
   playLabel: boolean;
   roundedFrame: boolean;
   position: number; // caption height: 0.05 to 0.95 of the frame (styles use 0.15 to 0.80), default 0.58
@@ -156,6 +165,12 @@ export interface StyleConfig {
   fontFamily: string;
   customFontUrl?: string;
   customFontName?: string;
+  /** Independent vertical placement for silent-gap emojis (0.05 to 0.95 of frame). Left out = follows captions. */
+  emojiPosition?: number;
+  /** Independent horizontal center for silent-gap emojis (0.05 to 0.95 of frame). Left out = follows captions. */
+  emojiPositionX?: number;
+  /** Independent scale/size multiplier for silent-gap emojis (0.6 to 2.5, default 1.0). */
+  emojiScale?: number;
   grading: RetroGrading;
 }
 

@@ -17,6 +17,8 @@ import {
   Plus,
   ScanFace,
   X,
+  ChevronDown,
+  Minimize2,
 } from 'lucide-react';
 import {
   ASPECT_DIMENSIONS,
@@ -47,6 +49,15 @@ import { blurRectAt, moveTrackedRegion, reframedFraming, reframeTrackFor, should
 import { useAutoReframe } from './useAutoReframe';
 import { cssFilterString, filterRecipe, isNeutralRecipe, particleAt, particleCount, recDotOn, recTimecode } from '../utils/overlayFx';
 import type { ParticleKind } from '../utils/overlayFx';
+import {
+  brushBannerBox,
+  creditFollowsBanner,
+  drawBrushBanner,
+  drawBrushBottomCredit,
+  drawBrushTopQuote,
+  isBrushLook,
+  showsBannerEmojis,
+} from '../utils/brushBanner';
 
 /** Where renderFrame gets its pictures: the live players (preview) or prepared frames (Save Video). */
 interface FrameSource {
@@ -710,6 +721,7 @@ interface VideoStageCompositorProps {
   /** `batch` = aspect ratios to save one after the other (MP4, frame by frame); the project's own shape is put back after. */
   exportRequest?: { nonce: number; mode: 'composite' | 'overlay'; format: 'mp4' | 'webm'; batch?: string[] };
   onExportStateChange?: (state: { recording: boolean; converting: boolean; error?: string; progress?: number; phase?: string }) => void;
+  seekRequest?: { time: number; token: number } | null;
 }
 
 const ASPECT_CHOICES: { id: AspectRatioPreset; label: string; hint: string }[] = [
@@ -738,23 +750,26 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   onExportBrowserVideo,
   exportRequest,
   onExportStateChange,
+  seekRequest,
 }) => {
   const exportFormatRef = useRef<'mp4' | 'webm'>('webm');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const lastTickRef = useRef<number>(performance.now());
   const dragStateRef = useRef<{ startX: number; startY: number; initPanX: number; initPanY: number } | null>(null);
-  /** Dragging the captions or the credit line (each has its own spot). */
+  /** Dragging the captions, emojis, or the credit line (each has its own spot). */
   const captionDragRef = useRef<
-    { target: 'caption' | 'credit'; startX: number; startY: number; initX: number; initY: number } | null
+    { target: 'caption' | 'emoji' | 'credit'; startX: number; startY: number; initX: number; initY: number } | null
   >(null);
-  /** Where the caption (or emoji) was last drawn, in frame pixels, for dragging it. */
+  /** Where the caption was last drawn, in frame pixels, for dragging it. */
   const captionBoxRef = useRef<FrameRect | null>(null);
+  /** Where the emoji cluster was last drawn, in frame pixels, for dragging it. */
+  const emojiBoxRef = useRef<FrameRect | null>(null);
   /** Where the credit line was last drawn, in frame pixels. */
   const creditBoxRef = useRef<FrameRect | null>(null);
   const captionOutlineRef = useRef<HTMLDivElement | null>(null);
-  /** What the pointer is over: the captions, the credit line, or neither. */
-  const captionHoverRef = useRef<'caption' | 'credit' | null>(null);
+  /** What the pointer is over: the captions, emojis, the credit line, or neither. */
+  const captionHoverRef = useRef<'caption' | 'emoji' | 'credit' | null>(null);
   /** Moving or resizing a crop or blur box: what was grabbed and where it started. */
   const boxDragRef = useRef<
     | {
@@ -795,12 +810,13 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const [cropDraft, setCropDraft] = useState<FrameRect>(FULL_RECT);
   const [cropRatioId, setCropRatioId] = useState<string>('free');
   const [selectedBlurId, setSelectedBlurId] = useState<string | null>(null);
-  const [captionHover, setCaptionHover] = useState<'caption' | 'credit' | null>(null);
+  const [captionHover, setCaptionHover] = useState<'caption' | 'emoji' | 'credit' | null>(null);
   const [captionGuides, setCaptionGuides] = useState<{ v: boolean; h: boolean } | null>(null);
   // Bumped when the hidden video has a new picture ready, so a paused stage redraws after a seek.
   const [frameTick, setFrameTick] = useState<number>(0);
   const stageRootRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [aspectMenuOpen, setAspectMenuOpen] = useState<boolean>(false);
 
   useEffect(() => {
     const onChange = () => setIsFullscreen(document.fullscreenElement === stageRootRef.current);
@@ -937,6 +953,16 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const playheadRef = useRef(currentTime);
   playheadRef.current = Number(currentTime.toFixed(3));
 
+  const lastHandledSeek = useRef<number>(0);
+  const seekTargetRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!seekRequest || seekRequest.token === lastHandledSeek.current) return;
+    lastHandledSeek.current = seekRequest.token;
+    seekTargetRef.current = seekRequest.time;
+    engine.sync(seekRequest.time, isPlaying);
+  }, [seekRequest, isPlaying, engine.sync]);
+
   useEffect(() => {
     if (!isPlaying) {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
@@ -953,14 +979,28 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       const dt = (now - lastTickRef.current) / 1000;
       lastTickRef.current = now;
 
-      const outside = playheadRef.current;
-      if (!recent.includes(outside)) {
-        currentLocalTime = Math.max(0, Math.min(outside, duration));
+      // Handle direct seek requests (e.g. from timeline or scrubber clicks)
+      if (seekTargetRef.current !== null) {
+        currentLocalTime = Math.max(0, Math.min(seekTargetRef.current, duration));
+        seekTargetRef.current = null;
         recent.length = 0;
-        recent.push(outside);
+        recent.push(Number(currentLocalTime.toFixed(3)));
         engine.sync(currentLocalTime, true);
         animFrameRef.current = requestAnimationFrame(step);
         return;
+      }
+
+      const outside = playheadRef.current;
+      if (!recent.includes(outside)) {
+        // Only jump if it's a significant outside change (not just batched frame lag <= 0.4s)
+        if (Math.abs(outside - currentLocalTime) > 0.4) {
+          currentLocalTime = Math.max(0, Math.min(outside, duration));
+          recent.length = 0;
+          recent.push(outside);
+          engine.sync(currentLocalTime, true);
+          animFrameRef.current = requestAnimationFrame(step);
+          return;
+        }
       }
 
       // The playing footage is the clock when there is one; otherwise real time
@@ -1102,6 +1142,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       }
 
       captionBoxRef.current = null;
+      emojiBoxRef.current = null;
       creditBoxRef.current = null;
       if (cropEditing && !transparentMode) {
         if (captionOutlineRef.current) captionOutlineRef.current.style.display = 'none';
@@ -1131,6 +1172,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       const activeCaption = project.layers?.captions?.hidden ? undefined : captions.find((c) => t >= c.start && t <= c.end);
       const activeEmojiSeg = project.layers?.emojis?.hidden ? undefined : emojiSegments.find((s) => t >= s.start && t <= s.end);
 
+      // Where a brush banner ends (frame pixels), for the credit that sits under it
+      let bannerBottomY: number | null = null;
       if (activeCaption) {
         let alpha = 1.0;
         if (activeCaption.fadeOut && activeCaption.end - t <= 0.3 && activeCaption.end - activeCaption.start > 0.35) {
@@ -1218,18 +1261,6 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         anchorY = clampCenter(wantY, hitH, H, edgeMargin);
         captionBoxRef.current = { x: anchorX - hitW / 2, y: anchorY - hitH / 2, w: hitW, h: hitH };
 
-        // Chromatic aberration for retro look
-        if (style.retro && style.grading.chromaticAberration > 0.02) {
-          const shift = Math.round(style.grading.chromaticAberration * 12 * scale);
-          lines.forEach((line, lineIdx) => {
-            const yOff = lines.length === 1 ? anchorY : anchorY - lineHeight * 0.45 + lineIdx * lineHeight;
-            ctx.fillStyle = 'rgba(255, 50, 80, 0.42)';
-            ctx.fillText(line.text, anchorX - shift, yOff, maxTextWidth);
-            ctx.fillStyle = 'rgba(0, 230, 255, 0.42)';
-            ctx.fillText(line.text, anchorX + shift, yOff, maxTextWidth);
-          });
-        }
-
         // "Box" look: a rounded dark plate behind the text
         if (ov.captionLook === 'box') {
           const padX = 30 * scale;
@@ -1242,9 +1273,43 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           ctx.roundRect(anchorX - boxW / 2, anchorY - boxH / 2, boxW, boxH / 2 + boxBottom, 18 * scale);
           ctx.fill();
           ctx.restore();
+        } else if (isBrushLook(ov.captionLook)) {
+          // Brush / paper banner (and the quoted emoji row) move with the caption's animation.
+          // Same layout as drawStylePreview (stylePreview.ts).
+          const banner = brushBannerBox(
+            Math.max(maxLineWidth * overallFit, transWidth),
+            (totalHeight * 1.5) / 2,
+            transBottom + 6 * scale,
+            scale
+          );
+          ctx.save();
+          ctx.translate(anchorX + pose.dx * captionFontSize, anchorY + pose.dy * captionFontSize);
+          ctx.scale(pose.scale, pose.scale);
+          drawBrushBanner(ctx, 0, banner.centerY, banner.w, banner.h, scale, ov.captionLook);
+          if (showsBannerEmojis(style)) drawBrushTopQuote(ctx, 0, banner.top, scale, style.emojis);
+          ctx.restore();
+          // The credit (drawn below, at full strength) hangs from the banner's resting place
+          bannerBottomY = anchorY + banner.bottom;
         }
 
-        const baseColor = ov.captionColor;
+        // Chromatic aberration for retro look (over the plate / banner)
+        if (style.retro && style.grading.chromaticAberration > 0.02) {
+          const shift = Math.round(style.grading.chromaticAberration * 12 * scale);
+          lines.forEach((line, lineIdx) => {
+            const yOff = lines.length === 1 ? anchorY : anchorY - lineHeight * 0.45 + lineIdx * lineHeight;
+            ctx.fillStyle = 'rgba(255, 50, 80, 0.42)';
+            ctx.fillText(line.text, anchorX - shift, yOff, maxTextWidth);
+            ctx.fillStyle = 'rgba(0, 230, 255, 0.42)';
+            ctx.fillText(line.text, anchorX + shift, yOff, maxTextWidth);
+          });
+        }
+
+
+        const isBrush = isBrushLook(ov.captionLook);
+        const baseColor = (ov.captionLook === 'brush' || ov.captionLook === 'paper')
+          ? (ov.captionColor === '#FFFFFF' || !ov.captionColor ? '#0f0f12' : ov.captionColor)
+          : ov.captionColor;
+
         const paint = (str: string, x: number, y: number, align: CanvasTextAlign, color: string, size = captionFontSize) => {
           ctx.textAlign = align;
           if (ov.captionLook === 'outline') {
@@ -1256,15 +1321,23 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             ctx.strokeText(str, x, y);
             ctx.restore();
           }
-          ctx.shadowColor =
-            ov.captionLook === 'neon' ? ov.accentColor : ov.captionLook === 'box' ? 'rgba(0,0,0,0.35)' : 'rgba(0, 0, 0, 0.94)';
-          ctx.shadowBlur = (ov.captionLook === 'neon' ? 26 : ov.captionLook === 'box' ? 6 : 16) * scale;
-          ctx.shadowOffsetY = (ov.captionLook === 'neon' ? 0 : 3) * scale;
+          if (isBrush && (ov.captionLook === 'brush' || ov.captionLook === 'paper')) {
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.12)';
+            ctx.shadowBlur = 2 * scale;
+            ctx.shadowOffsetY = 1 * scale;
+          } else {
+            ctx.shadowColor =
+              ov.captionLook === 'neon' ? ov.accentColor : ov.captionLook === 'box' ? 'rgba(0,0,0,0.35)' : 'rgba(0, 0, 0, 0.94)';
+            ctx.shadowBlur = (ov.captionLook === 'neon' ? 26 : ov.captionLook === 'box' ? 6 : 16) * scale;
+            ctx.shadowOffsetY = (ov.captionLook === 'neon' ? 0 : 3) * scale;
+          }
           ctx.fillStyle = color;
           ctx.fillText(str, x, y);
           if (ov.captionLook === 'neon') ctx.fillText(str, x, y);
         };
 
+        // On a light banner the translation is dark like the caption; elsewhere it stays white
+        const transColor = isBrush && ov.captionLook !== 'noir-brush' ? baseColor : 'rgba(255, 255, 255, 0.95)';
         const wordPop = ov.animation === 'word-pop';
         const spokenIdx = ov.wordHighlight || wordPop ? activeWordIndex(activeCaption, tokens.length, t) : -1;
         // Typewriter: letters appear as the words are spoken; words keep their final places so nothing shifts
@@ -1320,13 +1393,18 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           ctx.translate(anchorX + pose.dx * captionFontSize, anchorY + pose.dy * captionFontSize);
           ctx.scale(pose.scale, pose.scale);
           transLines.forEach((tl, i) => {
-            paint(tl, 0, mainBottom + transSize * 0.7 + i * transLineH, 'center', 'rgba(255, 255, 255, 0.95)', transSize);
+            paint(tl, 0, mainBottom + transSize * 0.7 + i * transLineH, 'center', transColor, transSize);
           });
           ctx.restore();
         }
 
         ctx.restore();
       } else if (activeEmojiSeg) {
+        const emojiFontScale = (style.emojiScale ?? 1.0) * fontScale;
+        const emojiFontSize = Math.round(46 * scale * emojiFontScale);
+        const wantEmojiX = W * clampCaptionPos(activeEmojiSeg.x ?? style.emojiPositionX ?? style.positionX ?? 0.5);
+        const wantEmojiY = H * clampCaptionPos(activeEmojiSeg.y ?? style.emojiPosition ?? style.position);
+
         const blinkAlpha = getEmojiBlinkOpacity(t, style.emojiBlink);
         if (blinkAlpha > 0) {
           ctx.save();
@@ -1339,21 +1417,29 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           const emojiText = activeEmojiSeg.emojis || style.emojis;
           const emojiW = ctx.measureText(emojiText).width + 20 * scale;
           const emojiH = emojiFontSize * 1.5;
-          anchorX = clampCenter(wantX, emojiW, W, edgeMargin);
-          anchorY = clampCenter(wantY, emojiH, H, edgeMargin);
-          ctx.fillText(emojiText, anchorX, anchorY);
+          const emojiAnchorX = clampCenter(wantEmojiX, emojiW, W, edgeMargin);
+          const emojiAnchorY = clampCenter(wantEmojiY, emojiH, H, edgeMargin);
+          ctx.fillText(emojiText, emojiAnchorX, emojiAnchorY);
           ctx.restore();
         }
         // Grabbable even while the emoji blinks off
-        const emojiBoxW = emojiFontSize * 4;
+        const emojiText = activeEmojiSeg.emojis || style.emojis;
+        ctx.font = `${emojiFontSize}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+        const emojiW = ctx.measureText(emojiText).width + 24 * scale;
+        const emojiBoxW = Math.max(emojiW, emojiFontSize * 2.5);
         const emojiBoxH = emojiFontSize * 1.5;
-        const ex = clampCenter(wantX, emojiBoxW, W, edgeMargin);
-        const ey = clampCenter(wantY, emojiBoxH, H, edgeMargin);
-        captionBoxRef.current = { x: ex - emojiBoxW / 2, y: ey - emojiBoxH / 2, w: emojiBoxW, h: emojiBoxH };
+        const ex = clampCenter(wantEmojiX, emojiBoxW, W, edgeMargin);
+        const ey = clampCenter(wantEmojiY, emojiBoxH, H, edgeMargin);
+        emojiBoxRef.current = { x: ex - emojiBoxW / 2, y: ey - emojiBoxH / 2, w: emojiBoxW, h: emojiBoxH };
       }
 
-      // 3. Credit Handle Line: its own spot, so moving the captions never moves it
-      if (style.credit) {
+      // 3. Credit Handle Line. With a brush/paper look it hangs under the banner (between lines it stays
+      // where a one-line banner would end, so it does not jump); otherwise it has its own spot, so moving
+      // the captions never moves it.
+      if (creditFollowsBanner(style, ov.captionLook)) {
+        const bottom = bannerBottomY ?? anchorY + (captionFontSize * 1.5) / 2;
+        creditBoxRef.current = drawBrushBottomCredit(ctx, anchorX, bottom, scale, style.credit);
+      } else if (style.credit) {
         ctx.save();
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -1375,7 +1461,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       const outline = captionOutlineRef.current;
       if (outline) {
         const target = captionDragRef.current?.target ?? captionHoverRef.current;
-        const box = target === 'credit' ? creditBoxRef.current : target === 'caption' ? captionBoxRef.current : null;
+        const box = target === 'credit' ? creditBoxRef.current : target === 'emoji' ? emojiBoxRef.current : target === 'caption' ? captionBoxRef.current : null;
         if (box && !transparentMode) {
           outline.style.display = 'block';
           outline.style.left = `${(box.x / W) * 100}%`;
@@ -1389,20 +1475,27 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
       // 4. PLAY ▶ Top-Right Chrome
       if (style.playLabel) {
-        ctx.save();
-        const playX = W - Math.round(52 * scale);
-        const playY = Math.round(52 * scale);
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'top';
-        ctx.font = `700 ${Math.round(26 * scale)}px "JetBrains Mono", monospace`;
+        // While playing or exporting, blink at retro ~1.25 Hz (on 0.5s, off 0.3s). While paused, stay steadily visible.
+        const isActivelyPlaying = isPlaying || source !== undefined;
+        const cycle = ((t % 0.8) + 0.8) % 0.8;
+        const isPlayVisible = !isActivelyPlaying || cycle < 0.5;
 
-        ctx.fillStyle = 'rgba(255, 45, 85, 0.85)';
-        ctx.fillText('PLAY ▶', playX - 2 * scale, playY);
-        ctx.fillStyle = 'rgba(0, 235, 255, 0.85)';
-        ctx.fillText('PLAY ▶', playX + 2 * scale, playY);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillText('PLAY ▶', playX, playY);
-        ctx.restore();
+        if (isPlayVisible) {
+          ctx.save();
+          const playX = W - Math.round(52 * scale);
+          const playY = Math.round(52 * scale);
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'top';
+          ctx.font = `700 ${Math.round(26 * scale)}px "JetBrains Mono", monospace`;
+
+          ctx.fillStyle = 'rgba(255, 45, 85, 0.85)';
+          ctx.fillText('PLAY ▶', playX - 2 * scale, playY);
+          ctx.fillStyle = 'rgba(0, 235, 255, 0.85)';
+          ctx.fillText('PLAY ▶', playX + 2 * scale, playY);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillText('PLAY ▶', playX, playY);
+          ctx.restore();
+        }
       }
 
       // 5. Retro VHS / CRT Filter Effects
@@ -1477,7 +1570,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dims.width, dims.height, project, sampleType, isRecordingBrowser, fitMode, zoom, panX, panY, blurPadding, video, duration, cropEditing]
+    [dims.width, dims.height, project, sampleType, isRecordingBrowser, fitMode, zoom, panX, panY, blurPadding, video, duration, cropEditing, isPlaying]
   );
 
   useEffect(() => {
@@ -1486,7 +1579,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     renderFrame(ctx, currentTime, overlayOnlyPreview);
-  }, [currentTime, project, overlayOnlyPreview, renderFrame, frameTick, captionHover, captionGuides]);
+  }, [currentTime, isPlaying, project, overlayOnlyPreview, renderFrame, frameTick, captionHover, captionGuides]);
 
   /** Pointer position in frame pixels. */
   const toFramePoint = (e: React.PointerEvent<HTMLElement>) => {
@@ -1505,20 +1598,27 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     return pointInRect(x, y, cap, (8 * dims.width) / Math.max(1, rectWidth));
   };
 
+  const isOverEmoji = (x: number, y: number, rectWidth: number) => {
+    const emo = emojiBoxRef.current;
+    if (!emo) return false;
+    return pointInRect(x, y, emo, (8 * dims.width) / Math.max(1, rectWidth));
+  };
+
   const isOverCredit = (x: number, y: number, rectWidth: number) => {
     const box = creditBoxRef.current;
     return !!box && pointInRect(x, y, box, (8 * dims.width) / Math.max(1, rectWidth));
   };
 
   /** Which draggable text is under the pointer; the captions win where the two overlap. */
-  const textUnder = (x: number, y: number, rectWidth: number): 'caption' | 'credit' | null => {
+  const textUnder = (x: number, y: number, rectWidth: number): 'caption' | 'emoji' | 'credit' | null => {
     if (!onUpdateStyle) return null;
     if (isOverCaption(x, y, rectWidth)) return 'caption';
+    if (isOverEmoji(x, y, rectWidth)) return 'emoji';
     if (isOverCredit(x, y, rectWidth)) return 'credit';
     return null;
   };
 
-  const setHover = (over: 'caption' | 'credit' | null) => {
+  const setHover = (over: 'caption' | 'emoji' | 'credit' | null) => {
     if (captionHoverRef.current === over) return;
     captionHoverRef.current = over;
     setCaptionHover(over);
@@ -1530,7 +1630,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     if (e.button !== 0 || isRecordingBrowser) return;
     const p = toFramePoint(e);
     const target = textUnder(p.x, p.y, p.rect.width);
-    const box = target === 'credit' ? creditBoxRef.current : target === 'caption' ? captionBoxRef.current : null;
+    const box = target === 'credit' ? creditBoxRef.current : target === 'emoji' ? emojiBoxRef.current : target === 'caption' ? captionBoxRef.current : null;
     if (target && box) {
       captionDragRef.current = {
         target,
@@ -1564,7 +1664,13 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       }
       if (!captionGuides || captionGuides.v !== v || captionGuides.h !== h) setCaptionGuides({ v, h });
       if (capDrag.target === 'credit') {
-        onUpdateStyle?.({ creditX: Math.round(nx * 1000) / 1000, creditY: Math.round(ny * 1000) / 1000 });
+        // Dragging the credit off a brush banner gives it its own spot from then on
+        onUpdateStyle?.({ creditX: Math.round(nx * 1000) / 1000, creditY: Math.round(ny * 1000) / 1000, creditUnderBanner: false });
+      } else if (capDrag.target === 'emoji') {
+        onUpdateStyle?.({
+          emojiPositionX: Math.round(nx * 1000) / 1000,
+          emojiPosition: Math.round(ny * 1000) / 1000,
+        });
       } else {
         onUpdateStyle?.({
           positionX: Math.round(nx * 1000) / 1000,
@@ -2683,9 +2789,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             title={
               captionHover === 'caption'
                 ? 'Drag to move the captions'
-                : captionHover === 'credit'
-                  ? 'Drag to move the credit line (it stays put when you move the captions)'
-                  : 'Drag to move the picture'
+                : captionHover === 'emoji'
+                  ? 'Drag to place emojis'
+                  : captionHover === 'credit'
+                    ? 'Drag to move the credit line (it stays put when you move the captions)'
+                    : 'Drag to move the picture'
             }
           />
 
@@ -2829,6 +2937,77 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               </button>
             </div>
           )}
+
+          {/* Floating On-Stage Controls (Aspect ratio pill + Theater toggle) */}
+          {!frameExport && !isRecordingBrowser && !faces.job && (
+            <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5 select-none">
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setAspectMenuOpen((v) => !v)}
+                  className="flex items-center gap-1.5 rounded-full bg-black/75 hover:bg-black/90 backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold tracking-wide text-slate-200 hover:text-white shadow-lg border border-white/10 transition-colors"
+                  title="Change video aspect ratio"
+                >
+                  <span className="text-amber-400">🎬</span>
+                  <span>{video.aspect || '9:16'}</span>
+                  <ChevronDown className="w-3 h-3 text-slate-400" />
+                </button>
+
+                {aspectMenuOpen && (
+                  <div className="absolute left-0 mt-1.5 w-48 rounded-xl bg-slate-900/95 backdrop-blur-md border border-slate-700/80 shadow-2xl p-1.5 z-30 space-y-0.5">
+                    <p className="px-2 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                      Aspect Ratio
+                    </p>
+                    {ASPECT_CHOICES.map((choice) => (
+                      <button
+                        key={choice.id}
+                        type="button"
+                        onClick={() => {
+                          onUpdateVideoMeta?.({ aspect: choice.id });
+                          setAspectMenuOpen(false);
+                        }}
+                        className={`w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors ${
+                          (video.aspect || 'original') === choice.id
+                            ? 'bg-amber-500 text-on-accent font-semibold'
+                            : 'text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <span>{choice.label}</span>
+                        {choice.hint && (
+                          <span className="text-[10px] opacity-70 truncate max-w-[80px]">
+                            {choice.hint.split(':')[0]}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="flex items-center justify-center h-6 w-6 rounded-full bg-black/75 hover:bg-black/90 backdrop-blur-md text-slate-300 hover:text-white shadow-lg border border-white/10 transition-colors"
+                title={isFullscreen ? 'Exit full screen' : 'Full screen stage'}
+              >
+                {isFullscreen ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+              </button>
+            </div>
+          )}
+
+          {/* Active playback badge on the video canvas */}
+          {isPlaying && !frameExport && !isRecordingBrowser && !faces.job && (
+            <div
+              aria-label="Video is playing"
+              className="pointer-events-none absolute top-3 right-3 z-20 flex items-center gap-1.5 rounded-full bg-black/75 backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold tracking-wider text-amber-300 shadow-lg border border-white/10 select-none"
+            >
+              <span className="relative flex h-2 w-2 shrink-0">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500" />
+              </span>
+              <span>PLAYING</span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -2837,10 +3016,30 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         <button
           type="button"
           onClick={onTogglePlay}
-          className="px-3.5 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-on-accent rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          aria-label={isPlaying ? 'Pause video (Space)' : 'Play video (Space)'}
+          title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+          className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm ${
+            isPlaying
+              ? 'bg-amber-500 hover:bg-amber-400 text-on-accent ring-2 ring-amber-400/60 ring-offset-1 ring-offset-panel shadow-amber-500/25'
+              : 'bg-amber-500 hover:bg-amber-400 text-on-accent'
+          }`}
         >
-          {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-          {isPlaying ? 'Pause' : 'Play'}
+          {isPlaying ? (
+            <>
+              <Pause className="w-3.5 h-3.5 fill-current" />
+              <span>Pause</span>
+              <span className="inline-flex items-end gap-0.5 h-2.5 ml-0.5 opacity-90" aria-hidden="true">
+                <span className="w-0.5 h-full bg-current rounded-full animate-pulse" />
+                <span className="w-0.5 h-3/5 bg-current rounded-full animate-pulse [animation-delay:150ms]" />
+                <span className="w-0.5 h-4/5 bg-current rounded-full animate-pulse [animation-delay:300ms]" />
+              </span>
+            </>
+          ) : (
+            <>
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Play</span>
+            </>
+          )}
         </button>
 
         <button
@@ -2869,14 +3068,33 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           max={duration}
           step={0.05}
           value={Math.min(currentTime, duration)}
-          onChange={(e) => onTimeUpdate(parseFloat(e.target.value))}
+          onChange={(e) => {
+            const t = parseFloat(e.target.value);
+            seekTargetRef.current = t;
+            onTimeUpdate(t);
+            engine.sync(t, isPlaying);
+          }}
           aria-label="Position in the video"
           className="min-w-0 flex-1 accent-amber-500"
         />
 
-        <span className="shrink-0 text-xs font-mono tabular-nums text-slate-400">
-          {formatStageClock(currentTime)} / {formatStageClock(duration)}
-        </span>
+        <div className="shrink-0 flex items-center gap-2">
+          {isPlaying && (
+            <span
+              className="hidden sm:inline-flex items-center gap-1 text-[10px] font-semibold tracking-wider text-amber-500 font-mono"
+              title="Playback in progress"
+            >
+              <span className="relative flex h-1.5 w-1.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-500" />
+              </span>
+              PLAYING
+            </span>
+          )}
+          <span className="text-xs font-mono tabular-nums text-slate-400">
+            {formatStageClock(currentTime)} / {formatStageClock(duration)}
+          </span>
+        </div>
 
         {isRecordingBrowser && (
           <button

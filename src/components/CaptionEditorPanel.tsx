@@ -294,6 +294,13 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
     }, 10);
   };
 
+  // Clean and normalize Urdu text (removes accidental tatweels, harmonizes diacritics & punctuation)
+  const handleCleanUrdu = (id: string) => {
+    const c = captions.find((x) => x.id === id);
+    if (!c) return;
+    handleTextChange(id, normalizeUrduText(c.text));
+  };
+
   // Convert Roman Urdu/Punjabi to Urdu script and insert/append into active line
   const handleConvertRoman = async (mode: 'insert' | 'replace-line') => {
     if (!romanInput.trim()) return;
@@ -1117,6 +1124,49 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                   />
                 </div>
 
+                {/* Quick Contextual Inline Urdu Marks & Ligatures Tray */}
+                {(focusedCapId === cap.id || activeCaption?.id === cap.id) && (
+                  <div
+                    className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-xs bg-slate-900/60 p-1.5 rounded-md border border-slate-800/80"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex flex-wrap items-center gap-1" dir="rtl">
+                      {[
+                        { ch: 'ؔ', name: 'تخلص (Takhallus)' },
+                        { ch: 'ؐ', name: 'صلّی اللہ علیہ والہ وسلّم' },
+                        { ch: 'ؑ', name: 'علیہ السلام' },
+                        { ch: 'ؓ', name: 'رضی اللہ عنہ' },
+                        { ch: 'ء', name: 'ہمزہ (Hamza)' },
+                        { ch: 'ۂ', name: 'ۂ (He Hamza)' },
+                        { ch: 'ں', name: 'نون غنہ' },
+                        { ch: '\u0651', name: 'تشدید' },
+                        { ch: '\u064E', name: 'زبر' },
+                        { ch: '\u0650', name: 'زیر' },
+                        { ch: '\u064F', name: 'پیش' },
+                      ].map(({ ch, name }) => (
+                        <button
+                          key={name}
+                          type="button"
+                          onClick={() => handleInsertChar(ch)}
+                          className="min-w-6 h-6 px-1.5 flex items-center justify-center text-xs font-urdu bg-app hover:bg-amber-500/20 text-slate-300 hover:text-amber-200 border border-slate-800 rounded transition-colors"
+                          title={`Insert ${name}`}
+                        >
+                          {ch === '\u0651' ? 'ـّـ' : ch === '\u064E' ? 'ـَـ' : ch === '\u0650' ? 'ـِـ' : ch === '\u064F' ? 'ـُـ' : ch}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCleanUrdu(cap.id)}
+                      className="px-2 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-medium transition-colors"
+                      title="Remove tatweel (ـ) and normalize Urdu punctuation"
+                    >
+                      Clean Urdu ✨
+                    </button>
+                  </div>
+                )}
+
                 {/* Translation (second line in the video); shown for every line once any line has one */}
                 {(translatedCount > 0 || !!cap.translation) && (
                   <div className="mt-2" onClick={(e) => e.stopPropagation()}>
@@ -1236,6 +1286,11 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                               title="Click to edit this word (or replace across all lines)"
                             >
                               <span className="font-urdu text-sm">{wordText}</span>
+                              {wordMeta?.end !== undefined && wordMeta?.start !== undefined && (
+                                <span className="text-[9px] text-slate-400 font-mono tracking-tighter px-0.5 rounded bg-black/30" dir="ltr">
+                                  {(wordMeta.end - wordMeta.start).toFixed(1)}s
+                                </span>
+                              )}
                               {isLowConf && (
                                 <AlertTriangle className="w-2.5 h-2.5 text-amber-400 shrink-0" />
                               )}

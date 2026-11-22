@@ -23,6 +23,8 @@ import {
   Music,
   AudioLines,
   Blend,
+  Undo2,
+  Redo2,
 } from 'lucide-react';
 import { AudioClip, Caption, EmojiSegment, LayerSettings, MediaItem, VideoClip, Word } from '../types/studio';
 import { captionNeedsCheck } from './CaptionEditorPanel';
@@ -91,6 +93,10 @@ interface TimelineScrubberProps {
   onSeek: (timeSec: number) => void;
   /** One change to the timeline (as one undo step). */
   onUpdateTimeline: (patch: TimelinePatch) => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 type RowId = 'cap' | 'emo' | 'vid' | 'aud' | 'voc' | 'mus';
@@ -343,7 +349,6 @@ const Block = memo(function Block(p: BlockProps) {
   const tone = p.selected ? tones.selected : p.active ? tones.active : isCap && p.rough
     ? 'bg-amber-500/10 border-amber-400/70 border-dashed text-amber-100 hover:bg-amber-500/20'
     : tones.base;
-  const edge = 'absolute top-0 bottom-0 w-2 cursor-ew-resize bg-ink/5 hover:bg-ink/20 z-10';
   return (
     <div
       style={{ left: p.start * p.pxPerSec, width }}
@@ -353,7 +358,25 @@ const Block = memo(function Block(p: BlockProps) {
         p.locked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
       } ${p.hidden ? 'opacity-40' : ''} ${isCap || isClip ? '' : 'justify-center'}`}
     >
-      {!p.locked && <div onPointerDown={(e) => p.api.down(e, p.track, p.id, 'left')} className={`${edge} left-0`} />}
+      {/* CapCut Left Trim Bracket */}
+      {!p.locked && (
+        <div
+          onPointerDown={(e) => p.api.down(e, p.track, p.id, 'left')}
+          className={`absolute top-0 bottom-0 left-0 z-20 flex items-center justify-center cursor-ew-resize transition-all ${
+            p.selected
+              ? 'w-3 bg-amber-400 text-slate-950 shadow-md rounded-l-[5px]'
+              : 'w-2 hover:w-2.5 bg-ink/10 hover:bg-amber-400/80 rounded-l-[5px]'
+          }`}
+          title="Drag to trim start"
+        >
+          {p.selected && (
+            <div className="flex flex-col gap-0.5 pointer-events-none opacity-80" aria-hidden="true">
+              <span className="w-1 h-1 rounded-full bg-slate-950" />
+              <span className="w-1 h-1 rounded-full bg-slate-950" />
+            </div>
+          )}
+        </div>
+      )}
       {isCap &&
         !p.locked &&
         p.words &&
@@ -384,14 +407,32 @@ const Block = memo(function Block(p: BlockProps) {
         )
       ) : isClip ? (
         width >= 40 && (
-          <span className="absolute left-2.5 top-0.5 max-w-[calc(100%-1.25rem)] truncate rounded bg-slate-950/65 px-1 text-[10px] font-medium pointer-events-none">
+          <span className="absolute left-3.5 top-0.5 max-w-[calc(100%-1.75rem)] truncate rounded bg-slate-950/65 px-1 text-[10px] font-medium pointer-events-none">
             {p.label}
           </span>
         )
       ) : (
         <span className="text-xs truncate pointer-events-none">{p.label}</span>
       )}
-      {!p.locked && <div onPointerDown={(e) => p.api.down(e, p.track, p.id, 'right')} className={`${edge} right-0`} />}
+      {/* CapCut Right Trim Bracket */}
+      {!p.locked && (
+        <div
+          onPointerDown={(e) => p.api.down(e, p.track, p.id, 'right')}
+          className={`absolute top-0 bottom-0 right-0 z-20 flex items-center justify-center cursor-ew-resize transition-all ${
+            p.selected
+              ? 'w-3 bg-amber-400 text-slate-950 shadow-md rounded-r-[5px]'
+              : 'w-2 hover:w-2.5 bg-ink/10 hover:bg-amber-400/80 rounded-r-[5px]'
+          }`}
+          title="Drag to trim end"
+        >
+          {p.selected && (
+            <div className="flex flex-col gap-0.5 pointer-events-none opacity-80" aria-hidden="true">
+              <span className="w-1 h-1 rounded-full bg-slate-950" />
+              <span className="w-1 h-1 rounded-full bg-slate-950" />
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 });
@@ -431,6 +472,10 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   audioClips,
   onSeek,
   onUpdateTimeline,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<Drag | null>(null);
@@ -808,10 +853,12 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   const onTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     capture(e);
+    const clickT = timeFromClientX(e.clientX);
+    onSeek(clickT);
     const additive = e.shiftKey || e.ctrlKey || e.metaKey;
     dragRef.current = {
       type: 'marquee',
-      startT: timeFromClientX(e.clientX),
+      startT: clickT,
       startY: contentY(e.clientY),
       startX: e.clientX,
       moved: false,
@@ -921,8 +968,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       setDraft(null);
       setSnapAt(null);
       if (!drag.moved) {
-        const item = (tracks[drag.track] ?? []).find((x) => x.id === drag.id);
-        if (item) onSeek(drag.track === 'cap' || drag.track === 'emo' ? item.start : timeFromClientX(e.clientX));
+        const clickT = timeFromClientX(e.clientX);
+        onSeek(clickT);
         if (drag.collapseOnClick) setSelection(new Set([itemKey(drag.track, drag.id)]));
         return;
       }
@@ -930,7 +977,6 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     } else if (drag.type === 'marquee') {
       setMarquee(null);
       if (!drag.moved) {
-        onSeek(timeFromClientX(e.clientX));
         if (drag.base.size === 0) setSelection(new Set());
       }
     }
@@ -943,6 +989,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   }, [selection]);
   const selectedCaption =
     selectedOnly?.track === 'cap' ? captions.find((c) => c.id === selectedOnly.id) : undefined;
+  const selectedEmoji =
+    selectedOnly?.track === 'emo' ? emojiSegments.find((s) => s.id === selectedOnly.id) : undefined;
   const selectedClip: { track: TrackId; clip: VideoClip | AudioClip } | null = useMemo(() => {
     if (!selectedOnly || !CLIP_TRACKS.includes(selectedOnly.track)) return null;
     const clip =
@@ -1499,6 +1547,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       const layer = row === 'cap' ? capLayer : emoLayer;
       const Icon = row === 'cap' ? Type : Smile;
       const name = row === 'cap' ? 'Captions' : 'Emojis';
+      const badge = row === 'cap' ? '🔤' : '✨';
       const toggle = (key: 'hidden' | 'locked') =>
         setLayer(row === 'cap' ? { captions: { [key]: !layer[key] } } : { emojis: { [key]: !layer[key] } });
       if (compact) {
@@ -1515,7 +1564,9 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       }
       return shell(
         <>
-          <Icon className={`w-3.5 h-3.5 shrink-0 ${row === 'cap' ? 'text-sky-400' : 'text-emerald-400'}`} />
+          <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${
+            row === 'cap' ? 'bg-sky-500/15 text-sky-400 border-sky-500/25' : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25'
+          }`}>{badge}</span>
           <span className={`min-w-0 flex-1 truncate font-medium ${layer.hidden ? 'text-slate-500 line-through' : ''}`}>{name}</span>
           <button
             type="button"
@@ -1537,7 +1588,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       });
       return shell(
         <>
-          <Film className="w-3.5 h-3.5 shrink-0 text-violet-400" />
+          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 bg-violet-500/15 text-violet-400 border-violet-500/25">🎬</span>
           {!compact && <span className="min-w-0 flex-1 truncate font-medium">Video{making ? ' …' : ''}</span>}
           {lockBtn(!!vidLayer.locked, 'the video clips', () => setLayer({ video: { locked: !vidLayer.locked } }))}
         </>
@@ -1549,6 +1600,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     if (row === 'voc') {
       return shell(
         <>
+          <span className="px-1 py-0.5 rounded text-[10px] font-semibold border shrink-0 bg-rose-500/15 text-rose-400 border-rose-500/25">🎙️</span>
           {soundControls(vocLayer, 'Voice-over', Mic, 'text-rose-400', (patch) => setLayer({ voice: patch }))}
           {lockBtn(!!vocLayer.locked, 'the voice-over', () => setLayer({ voice: { locked: !vocLayer.locked } }))}
         </>
@@ -1557,6 +1609,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     const duckOn = musLayer.duck !== false;
     return shell(
       <>
+        <span className="px-1 py-0.5 rounded text-[10px] font-semibold border shrink-0 bg-fuchsia-500/15 text-fuchsia-400 border-fuchsia-500/25">🎵</span>
         {soundControls(musLayer, 'Music', Music, 'text-fuchsia-400', (patch) => setLayer({ music: patch }))}
         <button
           type="button"
@@ -1749,6 +1802,36 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     );
   })();
 
+  const emojiInspector = selectedEmoji && (
+    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-lg border border-slate-800 bg-panel px-2.5 py-1.5 text-[11px] text-slate-300">
+      <div className="flex items-center gap-2">
+        <span className="text-base select-none">{selectedEmoji.emojis}</span>
+        <span className="font-semibold text-slate-100">Emoji Pause</span>
+        <span className="font-mono tabular-nums text-slate-400">
+          {selectedEmoji.start.toFixed(2)}s – {selectedEmoji.end.toFixed(2)}s ({(selectedEmoji.end - selectedEmoji.start).toFixed(2)}s)
+        </span>
+      </div>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => onSeek(selectedEmoji.start)}
+          className="px-2.5 py-0.5 rounded bg-slate-800/80 hover:bg-slate-800 text-slate-200 text-xs transition-colors"
+          title="Jump playhead to this emoji pause"
+        >
+          Jump here
+        </button>
+        <button
+          type="button"
+          onClick={deleteSelected}
+          className="p-1 rounded text-red-400 hover:bg-red-500/10 transition-colors"
+          title="Delete this emoji pause (Delete)"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div className="bg-app border-t border-slate-800 select-none">
       <div
@@ -1770,15 +1853,28 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       <div className="px-3 sm:px-6 pb-2">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
           <div className="flex flex-wrap items-center gap-1.5">
-            <button type="button" className={btn} onClick={addCaptionAtPlayhead} disabled={!!capLayer.locked} title="Add a caption at the playhead">
+            <button
+              type="button"
+              className={btn}
+              onClick={addCaptionAtPlayhead}
+              disabled={!!capLayer.locked}
+              title="Add a caption at the playhead"
+            >
               <PlusCircle className="w-3.5 h-3.5 text-emerald-400" />
               {!compact && 'Add caption'}
             </button>
-            <button type="button" className={btn} disabled={!canSplit} onClick={splitAtPlayhead} title="Split the selected clip or caption at the playhead (S)">
-              <Scissors className="w-3.5 h-3.5 text-amber-400" />
+            <button
+              type="button"
+              className={`${btn} ${canSplit ? 'border-amber-400/80 bg-amber-500/15 text-amber-200 font-semibold ring-1 ring-amber-400/30' : ''}`}
+              disabled={!canSplit}
+              onClick={splitAtPlayhead}
+              title="Split the selected clip or caption at the playhead (S)"
+            >
+              <Scissors className={`w-3.5 h-3.5 ${canSplit ? 'text-amber-300' : 'text-amber-400'}`} />
               {!compact && (
                 <>
-                  Split <span className="text-slate-500">S</span>
+                  <span>Split</span>
+                  <kbd className="text-[10px] font-mono px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700">S</kbd>
                 </>
               )}
             </button>
@@ -1787,24 +1883,74 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               className={btn}
               disabled={!canDuplicate}
               onClick={duplicateSelected}
-              title={editCount === 0 ? 'Select blocks to duplicate them (Ctrl+D)' : canDuplicate ? 'Copy the selected blocks to just after them (Ctrl+D)' : 'No room right after the selection'}
+              title={
+                editCount === 0
+                  ? 'Select blocks to duplicate them (Ctrl+D)'
+                  : canDuplicate
+                  ? 'Copy the selected blocks to just after them (Ctrl+D)'
+                  : 'No room right after the selection'
+              }
             >
               <Copy className="w-3.5 h-3.5 text-sky-400" />
-              {!compact && 'Duplicate'}
+              {!compact && (
+                <>
+                  <span>Duplicate</span>
+                  <kbd className="text-[9px] font-mono px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700">^D</kbd>
+                </>
+              )}
             </button>
-            <button type="button" className={btn} disabled={editCount === 0} onClick={deleteSelected} title="Delete the selected blocks (Delete)">
+            <button
+              type="button"
+              className={`${btn} ${editCount > 0 ? 'border-red-500/50 bg-red-500/15 text-red-200 font-semibold' : ''}`}
+              disabled={editCount === 0}
+              onClick={deleteSelected}
+              title="Delete the selected blocks (Delete / Backspace)"
+            >
               <Trash2 className="w-3.5 h-3.5 text-red-400" />
-              {!compact && (editCount > 1 ? `Delete ${editCount}` : 'Delete')}
+              {!compact && (
+                <>
+                  <span>{editCount > 1 ? `Delete (${editCount})` : 'Delete'}</span>
+                  <kbd className="text-[9px] font-mono px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700">Del</kbd>
+                </>
+              )}
             </button>
             <button
               type="button"
               className={iconBtn(snapOn) + ' border border-slate-700'}
               onClick={() => setSnapOn((v) => !v)}
               aria-pressed={snapOn}
-              title={snapOn ? 'Snapping on: blocks stick to the playhead and other blocks (hold Alt to skip)' : 'Snapping off (hold Alt to snap)'}
+              title={
+                snapOn
+                  ? 'Snapping on: blocks stick to the playhead and other blocks (hold Alt to skip)'
+                  : 'Snapping off (hold Alt to snap)'
+              }
             >
               <Magnet className="w-3.5 h-3.5" />
             </button>
+            {onUndo && (
+              <button
+                type="button"
+                className={btn}
+                disabled={!canUndo}
+                onClick={onUndo}
+                title="Undo last edit (Ctrl+Z)"
+              >
+                <Undo2 className="w-3.5 h-3.5 text-slate-300" />
+                {!compact && 'Undo'}
+              </button>
+            )}
+            {onRedo && (
+              <button
+                type="button"
+                className={btn}
+                disabled={!canRedo}
+                onClick={onRedo}
+                title="Redo edit (Ctrl+Y)"
+              >
+                <Redo2 className="w-3.5 h-3.5 text-slate-300" />
+                {!compact && 'Redo'}
+              </button>
+            )}
           </div>
 
           <div className="flex min-w-0 items-center gap-1.5">
@@ -1842,7 +1988,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           </div>
         </div>
 
-        {!collapsed && inspector}
+        {!collapsed && (inspector || emojiInspector)}
 
         <div
           ref={scrollRef}
@@ -1868,7 +2014,16 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                 className="relative shrink-0 border-b border-slate-800 bg-app cursor-col-resize touch-none"
               >
                 {rulerTicks}
-                <div style={{ left: playheadX }} className="absolute bottom-0 -ml-[6px] w-3 h-3 rounded-sm bg-amber-400 shadow pointer-events-none" />
+                {/* CapCut Teardrop / Diamond Playhead Marker on Ruler */}
+                <div
+                  style={{ left: playheadX }}
+                  className="absolute bottom-0 -ml-[7px] pointer-events-none z-30 flex flex-col items-center"
+                >
+                  <div className="w-3.5 h-3.5 rounded-t-sm rounded-b-full bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 shadow-md shadow-amber-500/40 border border-amber-200/90 flex items-center justify-center">
+                    <div className="w-1 h-1 rounded-full bg-slate-950/90" />
+                  </div>
+                  <div className="w-0 h-0 border-l-[3.5px] border-l-transparent border-r-[3.5px] border-r-transparent border-t-[3.5px] border-t-amber-500" />
+                </div>
               </div>
             </div>
 
@@ -1966,7 +2121,11 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                 className="absolute rounded border border-amber-300/70 bg-amber-400/10 pointer-events-none z-20"
               />
             )}
-            <div style={{ left: HEADER_W + playheadX, top: RULER_H }} className="absolute bottom-0 w-px bg-amber-400 pointer-events-none z-[25]" />
+            {/* CapCut Illuminated Vertical Playhead Needle */}
+            <div
+              style={{ left: HEADER_W + playheadX, top: RULER_H }}
+              className="absolute bottom-0 w-[2px] -ml-[1px] bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.7)] pointer-events-none z-[25]"
+            />
           </div>
         </div>
       </div>
