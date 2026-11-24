@@ -108,6 +108,26 @@ import {
   resolveVideoRadius,
   VideoBox,
 } from '../utils/frameGeometry';
+import {
+  coveredZonesHit,
+  defaultSafeZoneFor,
+  fitsSafeZoneShape,
+  isSafeZonePlatform,
+  SAFE_ZONES,
+  safeZoneSpec,
+  type SafeZonePlatform,
+} from '../utils/safeZones';
+
+/** The platform picked for the safe-zone guides (per viewer; left out = chosen from the frame shape). */
+const SAFE_ZONE_KEY = 'ucs.safeZone.platform';
+function readSafeZoneChoice(): SafeZonePlatform | null {
+  try {
+    const v = window.localStorage.getItem(SAFE_ZONE_KEY);
+    return isSafeZonePlatform(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Blur areas                                                           */
@@ -848,6 +868,9 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [aspectMenuOpen, setAspectMenuOpen] = useState<boolean>(false);
   const [showSafeZones, setShowSafeZones] = useState<boolean>(false);
+  const [safeZoneChoice, setSafeZoneChoice] = useState<SafeZonePlatform | null>(readSafeZoneChoice);
+  /** Ids of the covered zones the caption on screen runs into ("" = none). */
+  const [safeZoneHits, setSafeZoneHits] = useState<string>('');
   const [quickBarPinned, setQuickBarPinned] = useState<boolean>(false);
 
   useEffect(() => {
@@ -1663,7 +1686,21 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     renderFrame(ctx, currentTime, overlayOnlyPreview);
-  }, [currentTime, isPlaying, project, overlayOnlyPreview, renderFrame, frameTick, captionHover, captionGuides, fontReadyTick]);
+    // Which app buttons/text would cover the caption that was just drawn
+    const cap = captionBoxRef.current;
+    const hits =
+      showSafeZones && cap && canvas.width > 0 && canvas.height > 0
+        ? coveredZonesHit(safeZoneSpec(safeZoneChoice ?? defaultSafeZoneFor(canvas.width, canvas.height)), {
+            x: cap.x / canvas.width,
+            y: cap.y / canvas.height,
+            w: cap.w / canvas.width,
+            h: cap.h / canvas.height,
+          })
+            .map((z) => z.id)
+            .join(',')
+        : '';
+    setSafeZoneHits((prev) => (prev === hits ? prev : hits));
+  }, [currentTime, isPlaying, project, overlayOnlyPreview, renderFrame, frameTick, captionHover, captionGuides, fontReadyTick, showSafeZones, safeZoneChoice]);
 
   /** Pointer position in frame pixels. */
   const toFramePoint = (e: React.MouseEvent<HTMLElement>) => {
@@ -2393,6 +2430,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
   const isLandscapeCanvas = dims.width > dims.height;
 
+  const safeZonePlatform = safeZoneChoice ?? defaultSafeZoneFor(dims.width, dims.height);
+  const safeZoneSpec_ = safeZoneSpec(safeZonePlatform);
+  const safeShapeFits = fitsSafeZoneShape(safeZoneSpec_, dims.width, dims.height);
+  const safeHitIds = safeZoneHits ? safeZoneHits.split(',') : [];
+
   const showQuickBar =
     !cropEditing &&
     stageTool !== 'blur' &&
@@ -2516,11 +2558,33 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                 ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300 shadow-sm'
                 : 'border-slate-700 text-slate-300 hover:bg-slate-800'
             }`}
-            title={showSafeZones ? 'Hide platform safe zone guides' : 'Show TikTok & Reels safe zone guides (ensures captions are never covered)'}
+            title={showSafeZones ? 'Hide the safe zone guides' : 'Show where TikTok, Reels or YouTube cover the video with their own buttons and text'}
           >
             <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
             <span>Safe Zones</span>
           </button>
+          {showSafeZones && (
+            <select
+              value={safeZonePlatform}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (!isSafeZonePlatform(next)) return;
+                setSafeZoneChoice(next);
+                try {
+                  window.localStorage.setItem(SAFE_ZONE_KEY, next);
+                } catch {}
+              }}
+              aria-label="Safe zones for which app"
+              title="Safe zones for which app"
+              className="rounded-md border border-emerald-500/50 bg-app px-1.5 py-1 text-xs font-medium text-slate-200 focus:outline-none focus:border-emerald-400"
+            >
+              {SAFE_ZONES.map((z) => (
+                <option key={z.id} value={z.id}>
+                  {z.name}
+                </option>
+              ))}
+            </select>
+          )}
 
           <button
             type="button"
@@ -2985,54 +3049,52 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-amber-400/80" />
           )}
 
-          {/* Safe Zones Guide Overlay */}
+          {/* Safe zones: where the chosen app covers the video (guide only, never exported) */}
           {showSafeZones && (
-            <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden select-none animate-in fade-in duration-200">
-              {video.aspect === '9:16' ? (
-                <>
-                  {/* Top Header Margin (~12%) */}
-                  <div className="absolute top-0 inset-x-0 h-[12%] border-b border-dashed border-rose-500/50 bg-rose-500/10 flex items-end justify-center pb-1">
-                    <span className="text-[10px] font-mono tracking-wider text-rose-300 bg-slate-950/85 px-2 py-0.5 rounded shadow border border-rose-500/30">
-                      TikTok / Reels Header &amp; Search (12%)
-                    </span>
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 overflow-hidden select-none">
+              {safeZoneSpec_.covered.map((z) => {
+                const hit = safeHitIds.includes(z.id);
+                const edge = z.label === 'Edge';
+                return (
+                  <div
+                    key={z.id}
+                    className={`absolute flex items-center justify-center ${
+                      hit ? 'bg-rose-500/35 border border-rose-400' : edge ? 'bg-rose-500/10' : 'bg-rose-500/15 border border-dashed border-rose-400/50'
+                    }`}
+                    style={{ left: `${z.rect.x * 100}%`, top: `${z.rect.y * 100}%`, width: `${z.rect.w * 100}%`, height: `${z.rect.h * 100}%` }}
+                  >
+                    {!edge && (
+                      <span
+                        className={`text-[9px] font-medium text-rose-100 bg-slate-950/80 px-1.5 py-0.5 rounded whitespace-nowrap ${
+                          z.id === 'actions' ? '-rotate-90' : ''
+                        }`}
+                      >
+                        {z.label}
+                      </span>
+                    )}
                   </div>
-
-                  {/* Bottom Captions & Marquee Margin (~20%) */}
-                  <div className="absolute bottom-0 inset-x-0 h-[20%] border-t border-dashed border-rose-500/50 bg-rose-500/10 flex items-start justify-center pt-1">
-                    <span className="text-[10px] font-mono tracking-wider text-rose-300 bg-slate-950/85 px-2 py-0.5 rounded shadow border border-rose-500/30">
-                      Bottom Captions &amp; Audio (20%)
-                    </span>
-                  </div>
-
-                  {/* Right Engagement Column (~16% width, 36% to 80%) */}
-                  <div className="absolute right-0 top-[36%] bottom-[20%] w-[16%] border-l border-dashed border-rose-500/50 bg-rose-500/10 flex items-center justify-center">
-                    <span className="text-[9px] font-mono tracking-wider text-rose-300 bg-slate-950/85 px-1 py-0.5 rounded shadow -rotate-90 whitespace-nowrap border border-rose-500/30">
-                      Actions (❤️ 💬 ↗️)
-                    </span>
-                  </div>
-
-                  {/* Safe Content Area (Center Zone) */}
-                  <div className="absolute inset-x-[6%] top-[12%] bottom-[20%] border border-emerald-400/50 rounded-lg pointer-events-none">
-                    <span className="absolute top-1.5 left-2 text-[9px] font-mono font-semibold text-emerald-300 bg-slate-950/85 px-1.5 py-0.5 rounded shadow border border-emerald-400/40">
-                      ✓ Safe Content Zone
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  {/* General Broadcast/Social Safe Margins */}
-                  <div className="absolute inset-[5%] border border-dashed border-amber-400/40">
-                    <span className="absolute top-1 left-2 text-[9px] font-mono text-amber-300 bg-slate-950/85 px-1.5 py-0.5 rounded">
-                      Action Safe (90%)
-                    </span>
-                  </div>
-                  <div className="absolute inset-[10%] border border-emerald-400/50 rounded-lg">
-                    <span className="absolute top-1 left-2 text-[9px] font-mono font-semibold text-emerald-300 bg-slate-950/85 px-1.5 py-0.5 rounded">
-                      ✓ Title Safe (80%)
-                    </span>
-                  </div>
-                </>
-              )}
+                );
+              })}
+              <div
+                className="absolute border border-emerald-400/70 rounded-md"
+                style={{
+                  left: `${safeZoneSpec_.safe.x * 100}%`,
+                  top: `${safeZoneSpec_.safe.y * 100}%`,
+                  width: `${safeZoneSpec_.safe.w * 100}%`,
+                  height: `${safeZoneSpec_.safe.h * 100}%`,
+                }}
+              >
+                <span className="absolute top-1 left-1 text-[9px] font-semibold text-emerald-200 bg-slate-950/80 px-1.5 py-0.5 rounded whitespace-nowrap">
+                  ✓ Safe on {safeZoneSpec_.name}
+                </span>
+                {(safeHitIds.length > 0 || !safeShapeFits) && (
+                  <span className="absolute bottom-1 inset-x-1 text-center text-[10px] font-medium text-amber-100 bg-slate-950/85 border border-amber-400/60 px-1.5 py-1 rounded">
+                    {safeHitIds.length > 0
+                      ? `Captions run under: ${safeZoneSpec_.covered.filter((z) => safeHitIds.includes(z.id)).map((z) => z.label).join(', ')}`
+                      : `${safeZoneSpec_.name} is made for ${safeZoneSpec_.shape === 'vertical' ? '9:16' : '16:9'} video`}
+                  </span>
+                )}
+              </div>
             </div>
           )}
 

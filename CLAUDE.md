@@ -91,6 +91,7 @@ npm run eval
     │   ├── faceDetect.ts            # Browser side: MediaPipe face detector (offline WASM) on a hidden player, samples + refined cut times
     │   ├── translation.ts           # Bilingual captions: language list, parse the model's JSON reply, mergeTranslations / setTranslation by caption id, wrapTranslation (tested)
     │   ├── exportPresets.ts         # One-click export presets (TikTok, Reels, Shorts, YouTube 16:9), batch ratios, framingSnapshot / batchPatch / batchFileName (tested)
+    │   ├── safeZones.ts             # Safe-zone guides per app (TikTok, Instagram/Facebook Reels = Meta's 14% top / 35% bottom / 6% sides, YouTube Shorts, YouTube 16:9) and coveredZonesHit for the "Captions run under" warning; stage toolbar → Safe Zones + app picker (choice in localStorage `ucs.safeZone.platform`) (tested)
     │   ├── tightenClip.ts           # "Tighten clip": findCuts (silent gaps + filler words from word timings) and applyCuts (ripple-cuts footage, optional voice-over, captions, words, emoji; music untouched; tested). UI: TightenClipPanel.tsx from the caption tool row
     │   ├── chunkPlan.ts             # Silence-based parts for Gemini (planChunks) and merging their phrases
     │   ├── myWords.ts               # "My words" list: sanitize, cache tag, load/save from the browser
