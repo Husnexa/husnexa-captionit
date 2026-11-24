@@ -3,6 +3,7 @@ import {
   DEFAULT_RETRO_GRADING,
   OverlayConfig,
   PRESET_STYLES,
+  resolveOverlay,
   RetroGrading,
   StyleConfig,
 } from '../types/studio';
@@ -1115,7 +1116,7 @@ export function applyCustomPreset(project: CaptionsProject, preset: StyleConfig)
       playLabel: project.style.playLabel || !!preset.playLabel,
       emojiBlink: preset.emojiBlink ?? project.style.emojiBlink ?? true,
       grading: preset.grading ?? NO_GRADING,
-      overlay: { ...(preset.overlay || {}) },
+      overlay: { ...(preset.overlay || {}), ...personalOverlay(project) },
     },
   };
 }
@@ -1124,6 +1125,22 @@ export function applyCustomPreset(project: CaptionsProject, preset: StyleConfig)
  * Applies a pack to a project. Effects from the previous style are cleared (overlay and grading are
  * replaced, not merged) so styles never stack up. Font, credit line and captions are left alone.
  */
+/**
+ * The parts of the effects that belong to the person, not to a style: the opening title (its text and
+ * length) and whether the progress bar is shown. Switching styles keeps them.
+ */
+function personalOverlay(project: CaptionsProject): Partial<OverlayConfig> {
+  const ov = resolveOverlay(project.style);
+  return {
+    progressBar: ov.progressBar,
+    titleCard: ov.titleCard,
+    titleText: ov.titleText,
+    titleSubtext: ov.titleSubtext,
+    titleSeconds: ov.titleSeconds,
+    ...(ov.titleLength ? { titleLength: ov.titleLength } : {}),
+  };
+}
+
 export function applyStylePack(project: CaptionsProject, pack: StylePack): CaptionsProject {
   return {
     ...project,
@@ -1141,7 +1158,7 @@ export function applyStylePack(project: CaptionsProject, pack: StylePack): Capti
       playLabel: project.style.playLabel || !!pack.style.playLabel,
       emojiBlink: pack.style.emojiBlink ?? project.style.emojiBlink ?? true,
       grading: pack.style.grading ?? NO_GRADING,
-      overlay: { ...pack.overlay },
+      overlay: { ...pack.overlay, ...personalOverlay(project) },
     },
   };
 }

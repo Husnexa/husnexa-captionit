@@ -54,6 +54,7 @@ export interface RetroGrading {
   vignette: number;
 }
 
+import type { TitleLength } from '../utils/titleCard';
 import type { CaptionAnimation } from '../utils/captionAnimation';
 import type { FilterId, FrameOverlay, ParticleKind } from '../utils/overlayFx';
 export type { CaptionAnimation, FilterId, FrameOverlay, ParticleKind };
@@ -85,7 +86,10 @@ export interface OverlayConfig {
   titleCard: boolean;
   titleText: string;
   titleSubtext: string;
-  titleSeconds: number; // 1 to 6
+  titleSeconds: number; // 1 to 60, used when titleLength is 'seconds'
+  /** How long the opening title stays: titleSeconds, half the video, or the whole video.
+   *  Left out = 'seconds'. A long title moves to the top after its intro (utils/titleCard.ts). */
+  titleLength?: TitleLength;
   /** Colour filter (see FILTERS in utils/overlayFx.ts) and how strong it is, 0 to 1. */
   filter: FilterId;
   filterAmount: number;
@@ -116,7 +120,7 @@ export const DEFAULT_OVERLAY: OverlayConfig = {
   tint: 'none',
   tintAmount: 0.35,
   letterbox: 0,
-  progressBar: false,
+  progressBar: true,
   progressPosition: 'bottom',
   progressColor: '#FACC15',
   progressThickness: 6,

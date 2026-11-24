@@ -34,7 +34,7 @@ describe('style packs', () => {
     const gold = applyStylePack(punchy, byId('ghazal-gold'));
     assert.equal(gold.style.preset, 'ghazal-gold');
     assert.equal(gold.style.overlay?.wordHighlight, undefined, 'karaoke must not leak into the next style');
-    assert.equal(gold.style.overlay?.progressBar, undefined);
+    assert.equal(gold.style.overlay?.progressBar, true, "the progress bar is the person's switch, kept across styles");
     assert.equal(gold.style.overlay?.captionLook, 'classic');
   });
 
@@ -56,7 +56,32 @@ describe('style packs', () => {
     const retro = applyStylePack(clean, byId('retro-nastaliq'));
     assert.equal(retro.style.retro, true);
     assert.ok(retro.style.grading.scanlines > 0);
-    assert.deepEqual(retro.style.overlay, {});
+    // Only the person's own parts (title, progress bar switch) are left; no effects from the last style
+    const { progressBar, titleCard, titleText, titleSubtext, titleSeconds, ...effects } = retro.style.overlay ?? {};
+    assert.deepEqual(effects, {});
+    assert.equal(progressBar, true);
+    assert.equal(titleCard, false);
+    assert.equal(titleText, '');
+    assert.equal(titleSubtext, '');
+    assert.equal(titleSeconds, 2.5);
+  });
+
+  it('keeps the opening title and a progress bar the person switched off when the style changes', () => {
+    const base = createInitialSampleJobs()[0].project;
+    const project = {
+      ...base,
+      style: {
+        ...base.style,
+        overlay: { ...base.style.overlay, progressBar: false, titleCard: true, titleText: 'میرا عنوان', titleLength: 'whole' as const },
+      },
+    };
+    for (const id of ['street-punjabi', 'ghazal-gold', 'retro-nastaliq']) {
+      const next = applyStylePack(project, byId(id));
+      assert.equal(next.style.overlay?.progressBar, false, `${id} turned the progress bar back on`);
+      assert.equal(next.style.overlay?.titleCard, true);
+      assert.equal(next.style.overlay?.titleText, 'میرا عنوان');
+      assert.equal(next.style.overlay?.titleLength, 'whole');
+    }
   });
 
   it('keeps the person\'s font, credit line and captions', () => {

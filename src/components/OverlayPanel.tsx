@@ -31,6 +31,7 @@ import {
 } from '../types/studio';
 import { cssFilterString, filterRecipe, FILTERS, FRAMES, PARTICLES, FilterId, FrameOverlay, ParticleKind } from '../utils/overlayFx';
 import { isBrushLook, showsBannerEmojis } from '../utils/brushBanner';
+import { TITLE_INTRO_S, TITLE_MAX_S, TITLE_MIN_S, titleEnd } from '../utils/titleCard';
 
 /** One-tap emoji sets for the row above a brush banner. */
 const BANNER_EMOJI_SETS: { label: string; emojis: string }[] = [
@@ -254,6 +255,8 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
           titleText: ov.titleText,
           titleSubtext: ov.titleSubtext,
           titleSeconds: ov.titleSeconds,
+          ...(ov.titleLength ? { titleLength: ov.titleLength } : {}),
+          progressBar: ov.progressBar,
           progressColor: ov.progressColor,
           progressPosition: ov.progressPosition,
           progressThickness: ov.progressThickness,
@@ -1012,20 +1015,72 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                     placeholder="Subtitle / author name (optional)"
                     className="w-full px-3 py-2 text-xs bg-app border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500"
                   />
-                  <div>
-                    <div className="flex items-center justify-between text-xs text-slate-300 mb-1">
-                      <span>Display Duration</span>
-                      <span className="font-mono text-slate-400">{ov.titleSeconds}s</span>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs text-slate-300">
+                      <span>How long it stays</span>
+                      <span className="font-mono text-slate-400">
+                        {titleEnd(ov, project.video.duration).toFixed(1)}s
+                      </span>
                     </div>
-                    <input
-                      type="range"
-                      min={1}
-                      max={6}
-                      step={0.5}
-                      value={ov.titleSeconds}
-                      onChange={(e) => patch({ titleSeconds: parseFloat(e.target.value) })}
-                      className="w-full accent-amber-500 cursor-pointer"
-                    />
+                    <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="How long the title stays">
+                      {(
+                        [
+                          { id: 'seconds', label: 'Seconds' },
+                          { id: 'half', label: 'Half video' },
+                          { id: 'whole', label: 'Whole video' },
+                        ] as const
+                      ).map((opt) => {
+                        const on = (ov.titleLength ?? 'seconds') === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={on}
+                            onClick={() => patch({ titleLength: opt.id })}
+                            className={`py-1 text-[11px] rounded-md border transition-colors ${
+                              on
+                                ? 'border-amber-500 bg-amber-500/20 text-amber-200 font-semibold'
+                                : 'border-slate-700 bg-app text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {(ov.titleLength ?? 'seconds') === 'seconds' && (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="range"
+                          min={TITLE_MIN_S}
+                          max={TITLE_MAX_S}
+                          step={0.5}
+                          value={ov.titleSeconds}
+                          onChange={(e) => patch({ titleSeconds: parseFloat(e.target.value) })}
+                          aria-label="Title seconds"
+                          className="flex-1 accent-amber-500 cursor-pointer"
+                        />
+                        <input
+                          type="number"
+                          min={TITLE_MIN_S}
+                          max={TITLE_MAX_S}
+                          step={0.5}
+                          value={ov.titleSeconds}
+                          onChange={(e) => {
+                            const v = parseFloat(e.target.value);
+                            if (Number.isFinite(v)) patch({ titleSeconds: Math.min(TITLE_MAX_S, Math.max(TITLE_MIN_S, v)) });
+                          }}
+                          aria-label="Title seconds (type a number)"
+                          className="w-14 px-1.5 py-0.5 text-xs font-mono text-right bg-app border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                    )}
+                    {titleEnd(ov, project.video.duration) > TITLE_INTRO_S + 1.6 && (
+                      <p className="text-[11px] text-slate-500">
+                        It opens as a big card, then moves to the top of the video and stays there.
+                      </p>
+                    )}
                   </div>
 
                   <button

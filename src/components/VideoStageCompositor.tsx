@@ -58,6 +58,7 @@ import type { VideoClip } from '../types/studio';
 import { blurRectAt, moveTrackedRegion, reframedFraming, reframeTrackFor, shouldReframe, trackAt } from '../utils/reframe';
 import { useAutoReframe } from './useAutoReframe';
 import { round2 } from '../utils/timelineMath';
+import { titleEnd, titlePoseAt } from '../utils/titleCard';
 import { cssFilterString, filterRecipe, isNeutralRecipe, particleAt, particleCount, recDotOn, recTimecode } from '../utils/overlayFx';
 import type { ParticleKind } from '../utils/overlayFx';
 import {
@@ -694,44 +695,69 @@ function drawTitleCard(
   scale: number,
   ov: OverlayConfig,
   fontFamily: string,
-  transparentMode: boolean
+  transparentMode: boolean,
+  duration: number
 ) {
-  const total = Math.max(0.5, ov.titleSeconds);
-  if (t < 0 || t > total) return;
-  const fadeIn = Math.min(1, t / 0.4);
-  const fadeOut = Math.min(1, (total - t) / 0.5);
-  const alpha = Math.max(0, Math.min(fadeIn, fadeOut));
-  const slide = (1 - Math.min(1, t / 0.6)) * 24 * scale;
+  const pose = titlePoseAt(t, titleEnd(ov, duration));
+  if (!pose) return;
+  const { alpha, settle } = pose;
+  const lerp = (a: number, b: number) => a + (b - a) * settle;
+  const title = ov.titleText.trim();
+  const sub = ov.titleSubtext.trim();
 
   ctx.save();
-  if (!transparentMode) {
-    ctx.fillStyle = `rgba(0, 0, 0, ${(0.55 * alpha).toFixed(3)})`;
+  // The picture is dimmed only while the title is the big card
+  if (!transparentMode && settle < 1) {
+    ctx.fillStyle = `rgba(0, 0, 0, ${(0.55 * alpha * (1 - settle)).toFixed(3)})`;
     ctx.fillRect(0, 0, W, H);
   }
-  ctx.globalAlpha = alpha;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const maxW = W * 0.84;
-  const titleSize = Math.round(76 * scale);
-  ctx.font = `700 ${titleSize}px "${fontFamily || 'Noto Nastaliq Urdu'}", "Noto Nastaliq Urdu", "Plus Jakarta Sans", serif`;
+  const titleSize = Math.round(lerp(76, 50) * scale);
+  const subSize = Math.round(lerp(34, 26) * scale);
+  const font = `"${fontFamily || 'Noto Nastaliq Urdu'}", "Noto Nastaliq Urdu", "Plus Jakarta Sans", serif`;
+  // The header sits below the apps' top bars (TikTok 8%, Reels 14%)
+  const cy = lerp(H * 0.42 + pose.enter * 24 * scale, H * 0.18);
+  ctx.font = `700 ${titleSize}px ${font}`;
+  const textW = Math.min(maxW, ctx.measureText(title).width);
+
+  // As a header, a soft dark band behind it keeps it readable over any picture
+  if (settle > 0) {
+    let subW = 0;
+    if (sub) {
+      ctx.font = `600 ${subSize}px ${font}`;
+      subW = Math.min(maxW, ctx.measureText(sub).width);
+      ctx.font = `700 ${titleSize}px ${font}`;
+    }
+    const padX = 26 * scale;
+    const boxW = Math.min(W * 0.94, Math.max(textW, subW) + padX * 2);
+    const top = cy - titleSize * 0.85;
+    const bottom = cy + titleSize * 0.85 + (sub ? subSize * 1.45 : 0);
+    ctx.globalAlpha = alpha * settle;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.beginPath();
+    ctx.roundRect(W / 2 - boxW / 2, top, boxW, bottom - top, 18 * scale);
+    ctx.fill();
+  }
+
+  ctx.globalAlpha = alpha;
   ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
   ctx.shadowBlur = 18 * scale;
   ctx.fillStyle = ov.captionColor;
-  const cy = H * 0.42 + slide;
-  ctx.fillText(ov.titleText.trim(), W / 2, cy, maxW);
+  ctx.fillText(title, W / 2, cy, maxW);
 
-  const textW = Math.min(maxW, ctx.measureText(ov.titleText.trim()).width);
   ctx.shadowBlur = 0;
   ctx.fillStyle = ov.accentColor;
-  const lineW = textW * Math.min(1, t / 0.8);
-  ctx.fillRect(W / 2 - lineW / 2, cy + titleSize * 0.75, lineW, Math.max(3, 5 * scale));
+  const lineW = textW * pose.underline;
+  ctx.fillRect(W / 2 - lineW / 2, cy + titleSize * 0.75, lineW, Math.max(3, lerp(5, 4) * scale));
 
-  if (ov.titleSubtext.trim()) {
-    ctx.font = `600 ${Math.round(34 * scale)}px "${fontFamily || 'Noto Nastaliq Urdu'}", "Noto Nastaliq Urdu", "Plus Jakarta Sans", sans-serif`;
+  if (sub) {
+    ctx.font = `600 ${subSize}px ${font}`;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = 10 * scale;
     ctx.fillStyle = ov.accentColor;
-    ctx.fillText(ov.titleSubtext.trim(), W / 2, cy + titleSize * 1.45, maxW);
+    ctx.fillText(sub, W / 2, cy + titleSize * 0.75 + subSize * 1.15, maxW);
   }
   ctx.restore();
 }
@@ -1682,7 +1708,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         drawProgressBar(ctx, W, H, t, duration, scale, ov, style.roundedFrame && !transparentMode);
       }
       if (ov.titleCard && ov.titleText.trim()) {
-        drawTitleCard(ctx, W, H, t, scale, ov, style.fontFamily, transparentMode);
+        drawTitleCard(ctx, W, H, t, scale, ov, style.fontFamily, transparentMode, duration);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
