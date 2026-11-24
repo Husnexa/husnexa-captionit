@@ -1034,7 +1034,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     if (!seekRequest || seekRequest.token === lastHandledSeek.current) return;
     lastHandledSeek.current = seekRequest.token;
     seekTargetRef.current = seekRequest.time;
-    engine.sync(seekRequest.time, isPlaying);
+    engine.sync(seekRequest.time, isPlaying, true);
   }, [seekRequest, isPlaying, engine.sync]);
 
   useEffect(() => {
@@ -1059,7 +1059,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         seekTargetRef.current = null;
         recent.length = 0;
         recent.push(Number(currentLocalTime.toFixed(3)));
-        engine.sync(currentLocalTime, true);
+        engine.sync(currentLocalTime, true, true);
         animFrameRef.current = requestAnimationFrame(step);
         return;
       }
@@ -1071,7 +1071,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           currentLocalTime = Math.max(0, Math.min(outside, duration));
           recent.length = 0;
           recent.push(outside);
-          engine.sync(currentLocalTime, true);
+          engine.sync(currentLocalTime, true, true);
           animFrameRef.current = requestAnimationFrame(step);
           return;
         }

@@ -15,6 +15,7 @@ import {
   footageClipAt,
   footageGainAt,
 } from '../utils/clipTimeline';
+import { holdClockForSeek, shouldSeekWhilePlaying } from '../utils/playbackSync';
 
 /**
  * Plays a project made of several clips: one hidden <video>/<audio> per file, kept in step with the
@@ -69,6 +70,8 @@ export function useMediaEngine(
   /** When play() was last asked of each player (it takes a moment to really start). */
   const playAskedAt = useRef(new WeakMap<HTMLMediaElement, number>());
   const startingPlayers = useRef(new WeakSet<HTMLMediaElement>());
+  /** When each player was last moved (seeked) while playing; the clock waits for it to land. */
+  const seekAskedAt = useRef(new WeakMap<HTMLMediaElement, number>());
   const images = useRef(new Map<string, HTMLImageElement>());
   const graph = useRef<AudioGraph | null>(null);
   const latest = useRef({ project, videoClips, audioClips, sortedCaptions, mediaById, opts });
@@ -234,8 +237,11 @@ export function useMediaEngine(
     return cb;
   };
 
-  /** Puts every player at the right spot for time t, plays or pauses it, and sets its loudness. */
-  const sync = useCallback((t: number, playing: boolean) => {
+  /**
+   * Puts every player at the right spot for time t, plays or pauses it, and sets its loudness.
+   * `jumped` = the person moved the playhead (timeline click, slider, keys): playing players move at once.
+   */
+  const sync = useCallback((t: number, playing: boolean, jumped = false) => {
     const { videoClips: vClips, audioClips: aClips, sortedCaptions: caps, project: p, opts: o } = latest.current;
     const g = graph.current;
     const speaking = isSpeakingAt(caps, t);
@@ -253,7 +259,10 @@ export function useMediaEngine(
         if (playing) {
           if (el.paused) {
             if (!startingPlayers.current.has(el)) {
-              if (drift > 0.05) el.currentTime = want;
+              if (drift > 0.05) {
+                el.currentTime = want;
+                seekAskedAt.current.set(el, performance.now());
+              }
               // Ask once and remember when; a refused start (e.g. autoplay rules) clears it so the
               // clock does not wait for a player that will not start
               startingPlayers.current.add(el);
@@ -262,8 +271,16 @@ export function useMediaEngine(
                 .catch(() => playAskedAt.current.set(el, 0))
                 .finally(() => startingPlayers.current.delete(el));
             }
-          } else if (drift > 0.25 && !el.seeking) {
+          } else if (
+            shouldSeekWhilePlaying({
+              drift,
+              seeking: el.seeking,
+              msSinceLastSeek: performance.now() - (seekAskedAt.current.get(el) ?? 0),
+              force: jumped,
+            })
+          ) {
             el.currentTime = want;
+            seekAskedAt.current.set(el, performance.now());
           }
         } else {
           if (!el.paused) el.pause();
@@ -298,6 +315,14 @@ export function useMediaEngine(
     const asked = playAskedAt.current.get(el) ?? 0;
     const starting = performance.now() - asked < 700;
     if ((el.paused || el.readyState < 3) && starting && previous >= clip.start) return previous;
+    // Just moved (a click on the timeline while playing): wait for it to land and play, or the
+    // playhead runs ahead, the player is moved again, and the picture never catches up
+    const moved = holdClockForSeek({
+      msSinceSeek: performance.now() - (seekAskedAt.current.get(el) ?? 0),
+      seeking: el.seeking,
+      readyState: el.readyState,
+    });
+    if (moved && previous >= clip.start) return previous;
     if (el.paused || el.readyState < 2 || el.seeking) return null;
     const derived = clip.start + (el.currentTime - clip.inPoint);
     if (derived >= clipEnd(clip)) return null;
