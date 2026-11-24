@@ -22,6 +22,7 @@ import {
   Smile,
   Trash2,
   Maximize2,
+  Languages,
   Minimize2,
 } from 'lucide-react';
 import {
@@ -42,6 +43,8 @@ import { TimelineScrubber } from './components/TimelineScrubber';
 import { MediaPanel } from './components/MediaPanel';
 import { resolveAudioClips, resolveMedia, resolveVideoClips, withTimelineLength } from './utils/clipTimeline';
 import { STYLE_PACKS } from './utils/stylePacks';
+import { isCaptionLanguage, languageLabel, LAST_LANGUAGE_KEY, type CaptionLanguage } from './utils/captionLanguage';
+import { LanguagePickerModal } from './components/LanguagePickerModal';
 import { SystemSetupModal } from './components/SystemSetupModal';
 import { ProjectsModal } from './components/ProjectsModal';
 import { HomeScreen } from './components/HomeScreen';
@@ -141,7 +144,21 @@ export default function App() {
     setSeekRequest({ time: t, token: Date.now() + Math.random() });
   }, []);
   const [asrProvider, setAsrProvider] = useState<AsrProviderId>('local-whisper');
-  const [transcriptionLanguage, setTranscriptionLanguage] = useState<'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran' | 'ar-dua'>('ur');
+  const [transcriptionLanguage, setTranscriptionLanguage] = useState<CaptionLanguage>(() => {
+    try {
+      const saved = window.localStorage.getItem(LAST_LANGUAGE_KEY);
+      return isCaptionLanguage(saved) ? saved : 'ur';
+    } catch {
+      return 'ur';
+    }
+  });
+  /** "What's in this video?" card: open while it waits for an answer. */
+  const [languageAsk, setLanguageAsk] = useState<{
+    mode: 'upload' | 'redo';
+    fileName?: string;
+    initial: CaptionLanguage;
+    resolve: (answer: { language: CaptionLanguage; engine: AsrProviderId } | null) => void;
+  } | null>(null);
   const providerTouchedRef = useRef(false);
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
   const [isUploading, setIsUploading] = useState<boolean>(false);
@@ -698,8 +715,8 @@ export default function App() {
    * When Gemini's free daily limit is already used up, offer Offline Whisper instead of a request
    * that would only fail. Returns null when the person cancels.
    */
-  const pickProviderForRun = (): AsrProviderId | null => {
-    if (asrProvider !== 'gemini-free' || !geminiUsage.dailyLimitReached) return asrProvider;
+  const pickProviderForRun = (provider: AsrProviderId = asrProvider): AsrProviderId | null => {
+    if (provider !== 'gemini-free' || !geminiUsage.dailyLimitReached) return provider;
     const useWhisper = window.confirm(
       [
         `Gemini's free daily limit is used up until ${formatResetTime(geminiUsage.resetsAt)}.`,
@@ -713,7 +730,49 @@ export default function App() {
     return 'local-whisper';
   };
 
-  const runTranscriptionForJob = async (jobId: string, provider: AsrProviderId) => {
+  // Opening a project selects the language its captions were written in (not saved as the last choice)
+  useEffect(() => {
+    const own = activeJob.asrLanguage;
+    if (isCaptionLanguage(own)) setTranscriptionLanguage(own);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeJob.id]);
+
+  /** Asks "What's in this video?" and waits for the answer (null = cancelled). */
+  const lastLanguage = (): CaptionLanguage => {
+    try {
+      const saved = window.localStorage.getItem(LAST_LANGUAGE_KEY);
+      return isCaptionLanguage(saved) ? saved : transcriptionLanguage;
+    } catch {
+      return transcriptionLanguage;
+    }
+  };
+
+  const askLanguage = (mode: 'upload' | 'redo', fileName?: string, initial: CaptionLanguage = lastLanguage()) =>
+    new Promise<{ language: CaptionLanguage; engine: AsrProviderId } | null>((resolve) =>
+      setLanguageAsk({ mode, fileName, initial, resolve })
+    );
+
+  /** The chosen language is selected first next time, on this computer. */
+  const rememberLanguage = (language: CaptionLanguage) => {
+    setTranscriptionLanguage(language);
+    try {
+      window.localStorage.setItem(LAST_LANGUAGE_KEY, language);
+    } catch {}
+  };
+
+  /** Redo captions: ask the language again (starting from the one this clip used), then transcribe. */
+  const redoWithPicker = async () => {
+    if (isTranscribing || !jobsLoaded) return;
+    const own = activeJob.asrLanguage;
+    const answer = await askLanguage('redo', activeJob.title, isCaptionLanguage(own) ? own : transcriptionLanguage);
+    if (!answer) return;
+    rememberLanguage(answer.language);
+    if (activeJob.project.captions.length > 0 && !window.confirm('Replace the current captions and edits?')) return;
+    const provider = pickProviderForRun(answer.engine);
+    if (provider) runTranscriptionForJob(activeJob.id, provider, answer.language);
+  };
+
+  const runTranscriptionForJob = async (jobId: string, provider: AsrProviderId, language: CaptionLanguage = transcriptionLanguage) => {
     setIsTranscribing(true);
     setSseStatus(null);
     // The server makes captions from the project it has, so send any edit still waiting to be saved
@@ -734,7 +793,7 @@ export default function App() {
       const res = await fetch(`/api/jobs/${jobId}/transcribe`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ asrProvider: provider, language: transcriptionLanguage, force }),
+        body: JSON.stringify({ asrProvider: provider, language, force }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Transcription failed');
@@ -773,6 +832,17 @@ export default function App() {
 
   const processFiles = async (files: File[]) => {
     if (files.length === 0) return;
+    // Ask what is in the video first: it decides how the captions are written
+    const answer = await askLanguage(
+      'upload',
+      files.length === 1 ? files[0].name : `${files[0].name} and ${files.length - 1} more`
+    );
+    if (!answer) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    const language = answer.language;
+    rememberLanguage(language);
     setIsUploading(true);
     setWelcomeDismissed(true);
     setWelcomePreview(false);
@@ -801,8 +871,8 @@ export default function App() {
         formData.append('video', file);
         formData.append('title', file.name);
         formData.append('duration', String(probeDuration));
-        formData.append('asrProvider', asrProvider);
-        formData.append('language', transcriptionLanguage);
+        formData.append('asrProvider', answer.engine);
+        formData.append('language', language);
         formData.append('aspect', activeJob.project.video.aspect);
         formData.append('credit', activeJob.project.style.credit);
 
@@ -821,9 +891,9 @@ export default function App() {
         setActiveJobId(createdJob.id);
         setCurrentTime(0);
 
-        // Automatically start Urdu transcription right after upload
-        const provider = pickProviderForRun();
-        if (provider) await runTranscriptionForJob(createdJob.id, provider);
+        // Write the captions right after upload, in the language chosen above
+        const provider = pickProviderForRun(answer.engine);
+        if (provider) await runTranscriptionForJob(createdJob.id, provider, language);
       } catch (err: any) {
         showMessage(err?.message || 'Upload failed', 'error');
       }
@@ -871,6 +941,20 @@ export default function App() {
                     </optgroup>
                   )}
                 </select>
+
+                {/* Which language wrote this clip's captions; click to redo them in another one */}
+                {languageLabel(activeJob.asrLanguage) && (
+                  <button
+                    type="button"
+                    onClick={redoWithPicker}
+                    disabled={isTranscribing}
+                    className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-60"
+                    title={`Captions written as ${languageLabel(activeJob.asrLanguage)}. Click to redo them in another language.`}
+                  >
+                    <Languages className="h-3 w-3 text-amber-400" />
+                    {languageLabel(activeJob.asrLanguage)}
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -964,9 +1048,9 @@ export default function App() {
               {hasCaptions && !redoOpen && !isTranscribing ? (
                 <button
                   type="button"
-                  onClick={() => setRedoOpen(true)}
+                  onClick={redoWithPicker}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-app px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-                  title="Listen to the video again and write new captions"
+                  title="Listen to the video again and write new captions (you can pick another language)"
                 >
                   <Mic className="h-3.5 w-3.5 text-amber-400" />
                   <span className="hidden md:inline">Redo captions</span>
@@ -1009,7 +1093,7 @@ export default function App() {
                   <select
                     id="asr-language"
                     value={transcriptionLanguage}
-                    onChange={(event) => setTranscriptionLanguage(event.target.value as typeof transcriptionLanguage)}
+                    onChange={(event) => rememberLanguage(event.target.value as CaptionLanguage)}
                     className="rounded-md border border-slate-700/80 bg-panel px-1.5 py-1 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
                     title="Language and script the captions are written in"
                   >
@@ -1811,6 +1895,28 @@ export default function App() {
       )}
 
       {isShortcutsOpen && <ShortcutsModal onClose={() => setIsShortcutsOpen(false)} />}
+
+      {/* "What's in this video?" — asked on every upload and by Redo captions */}
+      {languageAsk && (
+        <LanguagePickerModal
+          mode={languageAsk.mode}
+          fileName={languageAsk.fileName}
+          initial={languageAsk.initial}
+          engine={asrProvider}
+          onEngineChange={(engine) => {
+            providerTouchedRef.current = true;
+            setAsrProvider(engine);
+          }}
+          onPick={(language) => {
+            languageAsk.resolve({ language, engine: asrProvider });
+            setLanguageAsk(null);
+          }}
+          onCancel={() => {
+            languageAsk.resolve(null);
+            setLanguageAsk(null);
+          }}
+        />
+      )}
 
       {isProjectsOpen && (
         <ProjectsModal
