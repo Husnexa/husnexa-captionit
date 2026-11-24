@@ -38,6 +38,15 @@ describe('style packs', () => {
     assert.equal(gold.style.overlay?.captionLook, 'classic');
   });
 
+  it("uses each style's own emoji blinking but keeps the PLAY label the person turned on", () => {
+    const project = createInitialSampleJobs()[0].project;
+    const blinking = applyStylePack({ ...project, style: { ...project.style, playLabel: true } }, byId('golden-hour-cinema'));
+    assert.equal(blinking.style.emojiBlink, true);
+    const still = applyStylePack(blinking, byId('quiet-minimal'));
+    assert.equal(still.style.emojiBlink, false, 'the next style must be able to turn blinking off');
+    assert.equal(still.style.playLabel, true);
+  });
+
   it('turns VHS off for new styles and restores it for the retro presets', () => {
     const project = createInitialSampleJobs()[0].project;
     const clean = applyStylePack(project, byId('midnight-poetry'));

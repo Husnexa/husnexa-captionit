@@ -50,3 +50,6 @@ runtime/
 # Caption accuracy clips and results (eval/README.md)
 eval/clips/
 eval/results/
+
+# Bundled fonts are copied here from public/fonts at start
+data/fonts/

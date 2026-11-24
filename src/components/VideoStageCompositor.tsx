@@ -19,12 +19,22 @@ import {
   X,
   ChevronDown,
   Minimize2,
+  Smartphone,
+  Pin,
+  PinOff,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  Type,
+  Sparkles,
+  Square,
 } from 'lucide-react';
 import {
   ASPECT_DIMENSIONS,
   AspectRatioPreset,
   BlurRegion,
   Caption,
+  CaptionLook,
   CaptionsProject,
   FrameRect,
   OverlayConfig,
@@ -47,6 +57,7 @@ import { EncodedVideoSink, EXPORT_FPS, pickVideoEncoder, renderSoundMix } from '
 import type { VideoClip } from '../types/studio';
 import { blurRectAt, moveTrackedRegion, reframedFraming, reframeTrackFor, shouldReframe, trackAt } from '../utils/reframe';
 import { useAutoReframe } from './useAutoReframe';
+import { round2 } from '../utils/timelineMath';
 import { cssFilterString, filterRecipe, isNeutralRecipe, particleAt, particleCount, recDotOn, recTimecode } from '../utils/overlayFx';
 import type { ParticleKind } from '../utils/overlayFx';
 import {
@@ -94,6 +105,7 @@ import {
   RectHandle,
   sanitizeCrop,
   snapTo,
+  resolveVideoRadius,
   VideoBox,
 } from '../utils/frameGeometry';
 
@@ -114,6 +126,21 @@ function scratchCanvas(which: 'blur' | 'pixel', w: number, h: number): HTMLCanva
   if (c.width !== w) c.width = w;
   if (c.height !== h) c.height = h;
   return c;
+}
+
+/** Draws a rounded rectangle path on ctx, clamping radius safely and falling back cleanly if ctx.roundRect is not present. */
+function drawRoundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  const radius = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, radius);
+  } else {
+    ctx.moveTo(x + radius, y);
+    ctx.arcTo(x + w, y, x + w, y + h, radius);
+    ctx.arcTo(x + w, y + h, x, y + h, radius);
+    ctx.arcTo(x, y + h, x, y, radius);
+    ctx.arcTo(x, y, x + w, y, radius);
+    ctx.closePath();
+  }
 }
 
 /** Blurs the whole frame and/or the active blur areas, on top of the picture drawn so far. */
@@ -722,6 +749,8 @@ interface VideoStageCompositorProps {
   exportRequest?: { nonce: number; mode: 'composite' | 'overlay'; format: 'mp4' | 'webm'; batch?: string[] };
   onExportStateChange?: (state: { recording: boolean; converting: boolean; error?: string; progress?: number; phase?: string }) => void;
   seekRequest?: { time: number; token: number } | null;
+  /** Context-aware navigation to studio tabs */
+  onSelectTarget?: (target: 'captions' | 'style' | 'effects' | 'emojis' | 'media') => void;
 }
 
 const ASPECT_CHOICES: { id: AspectRatioPreset; label: string; hint: string }[] = [
@@ -751,6 +780,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   exportRequest,
   onExportStateChange,
   seekRequest,
+  onSelectTarget,
 }) => {
   const exportFormatRef = useRef<'mp4' | 'webm'>('webm');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -817,6 +847,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const stageRootRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [aspectMenuOpen, setAspectMenuOpen] = useState<boolean>(false);
+  const [showSafeZones, setShowSafeZones] = useState<boolean>(false);
+  const [quickBarPinned, setQuickBarPinned] = useState<boolean>(false);
 
   useEffect(() => {
     const onChange = () => setIsFullscreen(document.fullscreenElement === stageRootRef.current);
@@ -841,7 +873,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     };
   }, []);
 
-  const { video } = project;
+  const { video, style } = project;
+  const ov = resolveOverlay(style);
+  const activeCaption = project.layers?.captions?.hidden
+    ? undefined
+    : project.captions.find((c) => currentTime >= c.start && currentTime <= c.end);
   // Latest values for the batch export, which changes the shape and then waits for the new render
   const videoNowRef = useRef(video);
   videoNowRef.current = video;
@@ -937,16 +973,31 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     else engine.sync(currentTime, false);
   }, [currentTime, isPlaying, project, isMuted, engine.sync, engine.ensureAudio]);
 
-  // Load custom font into document.fonts if customFontUrl is configured
+  const [fontReadyTick, setFontReadyTick] = useState(0);
+
+  // Load custom font into document.fonts if configured, or load bundled font so canvas renders immediately
   useEffect(() => {
+    let cancelled = false;
     const { customFontUrl, fontFamily } = project.style;
-    if (!customFontUrl || !fontFamily) return;
-    try {
-      const face = new FontFace(fontFamily, `url("${customFontUrl}")`);
-      face.load().then((loaded) => {
-        document.fonts.add(loaded);
+    const font = fontFamily || 'Noto Nastaliq Urdu';
+
+    if (customFontUrl && fontFamily) {
+      try {
+        const face = new FontFace(fontFamily, `url("${customFontUrl}")`);
+        face.load().then((loaded) => {
+          document.fonts.add(loaded);
+          if (!cancelled) setFontReadyTick((t) => t + 1);
+        }).catch(() => {});
+      } catch {}
+    } else {
+      document.fonts?.load(`600 48px "${font}"`, 'یہ ایک خوبصورت اردو فونٹ ہے').then(() => {
+        if (!cancelled) setFontReadyTick((t) => t + 1);
       }).catch(() => {});
-    } catch {}
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [project.style.customFontUrl, project.style.fontFamily]);
 
   // Latest playhead time from the props, read by the play loop to notice seeks while playing
@@ -1063,10 +1114,39 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           }
 
           // The (cropped) picture, placed by fit mode, zoom and pan
-          target.drawImage(vid, box.sx, box.sy, box.sw, box.sh, box.dx, box.dy, box.dw, box.dh);
+          const effectiveRadius = cropEditing
+            ? 0
+            : resolveVideoRadius(video.cornerRadius, style.roundedFrame, scale);
 
-          if (blurAll > 0.01 || blurRegions.length > 0) {
-            drawBlurEffects(target, W, H, t, scale, cropEditing ? 0 : blurAll, blurRegions, box, srcW, srcH);
+          if (effectiveRadius > 1) {
+            const isFloating = box.dw < W - 4 || box.dh < H - 4 || Math.abs(box.dx) > 2 || Math.abs(box.dy) > 2;
+            if (isFloating) {
+              target.save();
+              target.shadowColor = 'rgba(0, 0, 0, 0.45)';
+              target.shadowBlur = Math.round(20 * scale);
+              target.shadowOffsetY = Math.round(4 * scale);
+              target.fillStyle = '#000000';
+              target.beginPath();
+              drawRoundRectPath(target, box.dx, box.dy, box.dw, box.dh, effectiveRadius);
+              target.fill();
+              target.restore();
+            }
+
+            target.save();
+            target.beginPath();
+            drawRoundRectPath(target, box.dx, box.dy, box.dw, box.dh, effectiveRadius);
+            target.clip();
+            target.drawImage(vid, box.sx, box.sy, box.sw, box.sh, box.dx, box.dy, box.dw, box.dh);
+            if (blurAll > 0.01 || blurRegions.length > 0) {
+              drawBlurEffects(target, W, H, t, scale, cropEditing ? 0 : blurAll, blurRegions, box, srcW, srcH);
+            }
+            target.restore();
+          } else {
+            target.drawImage(vid, box.sx, box.sy, box.sw, box.sh, box.dx, box.dy, box.dw, box.dh);
+
+            if (blurAll > 0.01 || blurRegions.length > 0) {
+              drawBlurEffects(target, W, H, t, scale, cropEditing ? 0 : blurAll, blurRegions, box, srcW, srcH);
+            }
           }
         };
 
@@ -1237,14 +1317,18 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         // Bilingual captions: the translation is a smaller second line under the main caption. Keep it in
         // step with drawStylePreview (stylePreview.ts).
         const transText = translationToShow(activeCaption, style.showTranslation);
-        const transSize = Math.round(captionFontSize * 0.5);
-        const transLineH = transSize * 1.3;
-        const transFont = `600 ${transSize}px "Plus Jakarta Sans", "Segoe UI", "Noto Sans", sans-serif`;
+        const transSize = Math.round(captionFontSize * 0.48);
+        const isRtlTrans = /[\u0600-\u06FF\u0750-\u077F]/.test(transText || '');
+        const transLineH = transSize * (isRtlTrans ? 1.55 : 1.3);
+        const transFontFamily = isRtlTrans
+          ? '"Jameel Noori Nastaleeq", "Gulzar", "Amiri", "Noto Nastaliq Urdu", serif'
+          : '"Plus Jakarta Sans", "Segoe UI", "Noto Sans", sans-serif';
+        const transFont = `600 ${transSize}px ${transFontFamily}`;
         let transLines: string[] = [];
         let transWidth = 0;
         if (transText) {
           ctx.save();
-          ctx.direction = 'ltr';
+          ctx.direction = isRtlTrans ? 'rtl' : 'ltr';
           ctx.font = transFont;
           transLines = wrapTranslation(transText, (str) => ctx.measureText(str).width, maxTextWidth);
           transWidth = Math.min(maxTextWidth, Math.max(0, ...transLines.map((l) => ctx.measureText(l).width)));
@@ -1388,12 +1472,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         if (transLines.length > 0) {
           // Moves and fades with the caption (same pose), but is never highlighted word by word
           ctx.save();
-          ctx.direction = 'ltr';
+          ctx.direction = isRtlTrans ? 'rtl' : 'ltr';
           ctx.font = transFont;
           ctx.translate(anchorX + pose.dx * captionFontSize, anchorY + pose.dy * captionFontSize);
           ctx.scale(pose.scale, pose.scale);
           transLines.forEach((tl, i) => {
-            paint(tl, 0, mainBottom + transSize * 0.7 + i * transLineH, 'center', transColor, transSize);
+            paint(tl, 0, mainBottom + transSize * (isRtlTrans ? 0.9 : 0.7) + i * transLineH, 'center', transColor, transSize);
           });
           ctx.restore();
         }
@@ -1579,10 +1663,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     renderFrame(ctx, currentTime, overlayOnlyPreview);
-  }, [currentTime, isPlaying, project, overlayOnlyPreview, renderFrame, frameTick, captionHover, captionGuides]);
+  }, [currentTime, isPlaying, project, overlayOnlyPreview, renderFrame, frameTick, captionHover, captionGuides, fontReadyTick]);
 
   /** Pointer position in frame pixels. */
-  const toFramePoint = (e: React.PointerEvent<HTMLElement>) => {
+  const toFramePoint = (e: React.MouseEvent<HTMLElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     return {
       x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * dims.width,
@@ -1701,6 +1785,16 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     }
   };
 
+  const handleStageDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const p = toFramePoint(e);
+    const target = textUnder(p.x, p.y, p.rect.width);
+    if (target === 'caption') {
+      onSelectTarget?.('captions');
+    } else if (target === 'emoji') {
+      onSelectTarget?.('emojis');
+    }
+  };
+
   /* ---------------- Crop and blur boxes (drawn as HTML over the canvas) ---------------- */
 
   const { srcW: pictureW, srcH: pictureH, visual: stageVisual } = pictureSize();
@@ -1766,13 +1860,19 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
   /** Blur areas may cover the bars beside the picture too, so a box lands where it is drawn. */
   const blurArea = blurBounds(stageBox, pictureW, pictureH, dims.width, dims.height);
-  const makeBlurRegion = (rect: FrameRect): BlurRegion => ({
-    id: newBlurId(),
-    ...fitRectInto(rect, blurArea),
-    shape: 'rect',
-    mode: 'blur',
-    strength: 0.6,
-  });
+  const makeBlurRegion = (rect: FrameRect): BlurRegion => {
+    const start = round2(currentTime);
+    const end = round2(Math.min(duration, currentTime + 3.5));
+    return {
+      id: newBlurId(),
+      ...fitRectInto(rect, blurArea),
+      shape: 'rect',
+      mode: 'blur',
+      strength: 0.6,
+      start,
+      end: end > start + 0.5 ? end : round2(Math.min(duration, start + 3)),
+    };
+  };
 
   const addBlurRegion = () => {
     // A box in the middle of what is visible on the frame
@@ -2036,6 +2136,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       onExportStateChange?.({ recording: true, converting: false, progress, phase: shownPhase });
     };
     report(0, 'Getting the video ready…');
+    try {
+      const activeFont = project.style.fontFamily || 'Noto Nastaliq Urdu';
+      await document.fonts?.load(`600 48px "${activeFont}"`, 'یہ ایک خوبصورت اردو فونٹ ہے');
+      await document.fonts?.ready;
+    } catch {}
 
     let renderId: string | null = null;
     let encoder: VideoEncoder | null = null;
@@ -2288,6 +2393,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
   const isLandscapeCanvas = dims.width > dims.height;
 
+  const showQuickBar =
+    !cropEditing &&
+    stageTool !== 'blur' &&
+    Boolean(activeCaption) &&
+    (quickBarPinned || !isPlaying || captionHover === 'caption');
+
   const applyAspect = (aspect: AspectRatioPreset) => {
     const targetDims =
       aspect === 'original'
@@ -2332,7 +2443,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             onClick={() => setFramingOpen((open) => !open)}
             aria-expanded={framingOpen}
             className={`px-2 py-1 text-xs font-medium rounded-md border flex items-center gap-1 whitespace-nowrap transition-colors ${
-              framingOpen || zoom !== 1 || panX !== 0 || panY !== 0 || fitMode !== 'contain'
+              framingOpen || zoom !== 1 || panX !== 0 || panY !== 0 || fitMode !== 'contain' || (video.cornerRadius ?? 0) > 0
                 ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
                 : 'border-slate-700 text-slate-300 hover:bg-slate-800'
             }`}
@@ -2398,6 +2509,21 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
           <button
             type="button"
+            onClick={() => setShowSafeZones((v) => !v)}
+            aria-pressed={showSafeZones}
+            className={`px-2 py-1 text-xs font-medium rounded-md border flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+              showSafeZones
+                ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300 shadow-sm'
+                : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+            }`}
+            title={showSafeZones ? 'Hide platform safe zone guides' : 'Show TikTok & Reels safe zone guides (ensures captions are never covered)'}
+          >
+            <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Safe Zones</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setOverlayOnlyPreview((v) => !v)}
             aria-pressed={overlayOnlyPreview}
             className={`p-1.5 rounded-md transition-colors border ${
@@ -2458,6 +2584,53 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                   Blur the empty bars
                 </label>
               )}
+
+              <div className="mt-3 border-t border-slate-800/80 pt-2.5">
+                <label className="block text-[11px] font-medium text-slate-300">
+                  <span className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <Square className="w-3 h-3 text-amber-400" /> Rounded video corners
+                    </span>
+                    <span className="font-mono tabular-nums text-slate-400">
+                      {(video.cornerRadius ?? 0) === 0 ? 'Sharp' : `${video.cornerRadius}px`}
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="60"
+                    step="2"
+                    value={video.cornerRadius ?? 0}
+                    onChange={(e) => onUpdateVideoMeta?.({ cornerRadius: parseInt(e.target.value, 10) })}
+                    className="mt-1 w-full accent-amber-500"
+                  />
+                </label>
+
+                <div className="mt-1.5 grid grid-cols-4 gap-1">
+                  {[
+                    { label: 'Sharp', val: 0 },
+                    { label: 'Subtle', val: 16 },
+                    { label: 'Medium', val: 28 },
+                    { label: 'Curved', val: 44 },
+                  ].map((p) => {
+                    const active = (video.cornerRadius ?? 0) === p.val;
+                    return (
+                      <button
+                        key={p.val}
+                        type="button"
+                        onClick={() => onUpdateVideoMeta?.({ cornerRadius: p.val })}
+                        className={`px-1.5 py-0.5 text-[10px] rounded border transition-colors ${
+                          active
+                            ? 'border-amber-500 bg-amber-500/20 text-amber-200 font-semibold'
+                            : 'border-slate-700 bg-app text-slate-400 hover:text-slate-200 hover:border-slate-600'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               <label className="mt-3 block text-[11px] font-medium text-slate-300">
                 <span className="flex items-center justify-between">
@@ -2761,7 +2934,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       )}
 
       {/* Video Canvas Area — fills available stage cleanly & supports drag-to-pan */}
-      <div className="relative flex-1 min-h-0 flex items-center justify-center p-3 bg-app-deep overflow-hidden">
+      <div className="relative flex-1 min-h-0 flex items-center justify-center p-3 pb-14 bg-app-deep overflow-hidden">
         {engine.players}
 
         <div
@@ -2783,6 +2956,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             onPointerUp={handleStagePointerUp}
             onPointerCancel={handleStagePointerUp}
             onPointerLeave={() => setHover(null)}
+            onDoubleClick={handleStageDoubleClick}
             className={`w-full h-full object-contain block touch-none ${
               captionGuides || captionHover ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'
             }`}
@@ -2810,6 +2984,58 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           {captionGuides?.h && (
             <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-amber-400/80" />
           )}
+
+          {/* Safe Zones Guide Overlay */}
+          {showSafeZones && (
+            <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden select-none animate-in fade-in duration-200">
+              {video.aspect === '9:16' ? (
+                <>
+                  {/* Top Header Margin (~12%) */}
+                  <div className="absolute top-0 inset-x-0 h-[12%] border-b border-dashed border-rose-500/50 bg-rose-500/10 flex items-end justify-center pb-1">
+                    <span className="text-[10px] font-mono tracking-wider text-rose-300 bg-slate-950/85 px-2 py-0.5 rounded shadow border border-rose-500/30">
+                      TikTok / Reels Header &amp; Search (12%)
+                    </span>
+                  </div>
+
+                  {/* Bottom Captions & Marquee Margin (~20%) */}
+                  <div className="absolute bottom-0 inset-x-0 h-[20%] border-t border-dashed border-rose-500/50 bg-rose-500/10 flex items-start justify-center pt-1">
+                    <span className="text-[10px] font-mono tracking-wider text-rose-300 bg-slate-950/85 px-2 py-0.5 rounded shadow border border-rose-500/30">
+                      Bottom Captions &amp; Audio (20%)
+                    </span>
+                  </div>
+
+                  {/* Right Engagement Column (~16% width, 36% to 80%) */}
+                  <div className="absolute right-0 top-[36%] bottom-[20%] w-[16%] border-l border-dashed border-rose-500/50 bg-rose-500/10 flex items-center justify-center">
+                    <span className="text-[9px] font-mono tracking-wider text-rose-300 bg-slate-950/85 px-1 py-0.5 rounded shadow -rotate-90 whitespace-nowrap border border-rose-500/30">
+                      Actions (❤️ 💬 ↗️)
+                    </span>
+                  </div>
+
+                  {/* Safe Content Area (Center Zone) */}
+                  <div className="absolute inset-x-[6%] top-[12%] bottom-[20%] border border-emerald-400/50 rounded-lg pointer-events-none">
+                    <span className="absolute top-1.5 left-2 text-[9px] font-mono font-semibold text-emerald-300 bg-slate-950/85 px-1.5 py-0.5 rounded shadow border border-emerald-400/40">
+                      ✓ Safe Content Zone
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* General Broadcast/Social Safe Margins */}
+                  <div className="absolute inset-[5%] border border-dashed border-amber-400/40">
+                    <span className="absolute top-1 left-2 text-[9px] font-mono text-amber-300 bg-slate-950/85 px-1.5 py-0.5 rounded">
+                      Action Safe (90%)
+                    </span>
+                  </div>
+                  <div className="absolute inset-[10%] border border-emerald-400/50 rounded-lg">
+                    <span className="absolute top-1 left-2 text-[9px] font-mono font-semibold text-emerald-300 bg-slate-950/85 px-1.5 py-0.5 rounded">
+                      ✓ Title Safe (80%)
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
 
           {cropEditing && (
             <div
@@ -3009,6 +3235,203 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             </div>
           )}
         </div>
+
+        {/* On-Stage Caption Quick-Bar (Docked at the bottom of the stage, right above transport controls, 100% off video) */}
+        {showQuickBar && activeCaption && (
+          <div
+            className="absolute bottom-2 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-1.5 p-1.5 rounded-xl bg-slate-950/92 backdrop-blur-md border border-amber-500/40 shadow-2xl text-xs text-slate-200 select-none pointer-events-auto transition-all animate-in fade-in slide-in-from-bottom-2 duration-150 max-w-[96%]"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Urdu Font Selector */}
+            <div className="flex items-center gap-1 border-r border-slate-700/80 pr-1.5">
+              <Type className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <select
+                value={style.fontFamily}
+                onChange={(e) => onUpdateStyle?.({ fontFamily: e.target.value })}
+                className="bg-slate-800/90 hover:bg-slate-800 text-slate-100 text-[11px] font-medium rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:border-amber-400 cursor-pointer max-w-[110px] truncate"
+                title="Quick change Urdu font"
+              >
+                <option value="Noto Nastaliq Urdu">Noto Nastaliq</option>
+                <option value="Jameel Noori Nastaleeq">Jameel Noori</option>
+                <option value="Gulzar">Gulzar</option>
+                <option value="Amiri">Amiri</option>
+                <option value="Noto Sans Arabic">Modern Sans</option>
+              </select>
+            </div>
+
+            {/* Font Size Steppers */}
+            <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">
+              <button
+                type="button"
+                onClick={() => {
+                  const cur = style.fontScale ?? 1.0;
+                  const next = Math.max(0.7, Math.round((cur - 0.05) * 20) / 20);
+                  onUpdateStyle?.({ fontScale: next });
+                }}
+                title="Decrease font size (A-)"
+                className="px-1.5 py-0.5 rounded text-[10px] font-bold text-slate-300 hover:text-amber-400 hover:bg-slate-700/80 transition-colors"
+              >
+                A⁻
+              </button>
+              <span className="px-1 text-[10px] font-mono font-medium text-amber-300 min-w-[32px] text-center">
+                {Math.round((style.fontScale ?? 1.0) * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const cur = style.fontScale ?? 1.0;
+                  const next = Math.min(1.6, Math.round((cur + 0.05) * 20) / 20);
+                  onUpdateStyle?.({ fontScale: next });
+                }}
+                title="Increase font size (A+)"
+                className="px-1.5 py-0.5 rounded text-[10px] font-bold text-slate-300 hover:text-amber-400 hover:bg-slate-700/80 transition-colors"
+              >
+                A⁺
+              </button>
+            </div>
+
+            {/* Look Selector Pills */}
+            <div className="flex items-center gap-1 border-r border-slate-700/80 pr-1.5">
+              {(
+                [
+                  { id: 'brush', label: 'Brush', icon: '🖌️' },
+                  { id: 'paper', label: 'Paper', icon: '📜' },
+                  { id: 'classic', label: 'Classic', icon: '✍️' },
+                  { id: 'neon', label: 'Glow', icon: '✨' },
+                  { id: 'box', label: 'Box', icon: '🔲' },
+                ] as const
+              ).map((item) => {
+                const active = ov.captionLook === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateStyle?.({
+                        overlay: {
+                          ...ov,
+                          captionLook: item.id,
+                        },
+                      })
+                    }
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium flex items-center gap-1 transition-all ${
+                      active
+                        ? 'bg-amber-500 text-slate-950 font-bold shadow-sm'
+                        : 'text-slate-300 hover:bg-slate-800 hover:text-slate-100'
+                    }`}
+                    title={`Switch look to ${item.label}`}
+                  >
+                    <span>{item.icon}</span>
+                    <span className="hidden sm:inline">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Position Snap Buttons (Top / Mid / Bot) */}
+            <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">
+              <button
+                type="button"
+                onClick={() => onUpdateStyle?.({ position: 0.22, positionLocked: true })}
+                title="Snap caption to top safe area"
+                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                  Math.abs((style.position ?? 0.58) - 0.22) < 0.05
+                    ? 'bg-amber-500/30 text-amber-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Top
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateStyle?.({ position: 0.50, positionLocked: true })}
+                title="Snap caption to center"
+                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                  Math.abs((style.position ?? 0.58) - 0.50) < 0.05
+                    ? 'bg-amber-500/30 text-amber-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Mid
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateStyle?.({ position: 0.72, positionLocked: true })}
+                title="Snap caption to bottom safe area"
+                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                  Math.abs((style.position ?? 0.58) - 0.72) < 0.05
+                    ? 'bg-amber-500/30 text-amber-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Bot
+              </button>
+            </div>
+
+            {/* Horizontal Alignment */}
+            <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">
+              <button
+                type="button"
+                onClick={() => onUpdateStyle?.({ positionX: 0.28, positionLocked: true })}
+                title="Align left"
+                className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
+                  Math.abs((style.positionX ?? 0.50) - 0.28) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
+                }`}
+              >
+                <AlignLeft className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateStyle?.({ positionX: 0.50, positionLocked: true })}
+                title="Align center"
+                className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
+                  Math.abs((style.positionX ?? 0.50) - 0.50) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
+                }`}
+              >
+                <AlignCenter className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateStyle?.({ positionX: 0.72, positionLocked: true })}
+                title="Align right"
+                className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
+                  Math.abs((style.positionX ?? 0.50) - 0.72) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
+                }`}
+              >
+                <AlignRight className="w-3 h-3" />
+              </button>
+            </div>
+
+            {/* Edit Script Button */}
+            {onSelectTarget && (
+              <button
+                type="button"
+                onClick={() => onSelectTarget('captions')}
+                className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 flex items-center gap-1 transition-all"
+                title="Open Urdu caption text editor"
+              >
+                <span>✏️</span>
+                <span className="hidden sm:inline">Edit Text</span>
+              </button>
+            )}
+
+            {/* Pin Button */}
+            <button
+              type="button"
+              onClick={() => setQuickBarPinned((p) => !p)}
+              aria-pressed={quickBarPinned}
+              className={`p-1 rounded-md transition-colors ${
+                quickBarPinned
+                  ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+              title={quickBarPinned ? 'Unpin quick bar (auto-hide during playback)' : 'Pin quick bar (keep visible)'}
+            >
+              {quickBarPinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Transport: play, scrub and time. Saving the video lives in the export step. */}
@@ -3018,7 +3441,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           onClick={onTogglePlay}
           aria-label={isPlaying ? 'Pause video (Space)' : 'Play video (Space)'}
           title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
-          className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm ${
+          className={`w-[84px] py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm ${
             isPlaying
               ? 'bg-amber-500 hover:bg-amber-400 text-on-accent ring-2 ring-amber-400/60 ring-offset-1 ring-offset-panel shadow-amber-500/25'
               : 'bg-amber-500 hover:bg-amber-400 text-on-accent'
@@ -3026,17 +3449,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         >
           {isPlaying ? (
             <>
-              <Pause className="w-3.5 h-3.5 fill-current" />
+              <Pause className="w-3.5 h-3.5 fill-current shrink-0" />
               <span>Pause</span>
-              <span className="inline-flex items-end gap-0.5 h-2.5 ml-0.5 opacity-90" aria-hidden="true">
-                <span className="w-0.5 h-full bg-current rounded-full animate-pulse" />
-                <span className="w-0.5 h-3/5 bg-current rounded-full animate-pulse [animation-delay:150ms]" />
-                <span className="w-0.5 h-4/5 bg-current rounded-full animate-pulse [animation-delay:300ms]" />
-              </span>
             </>
           ) : (
             <>
-              <Play className="w-3.5 h-3.5 fill-current" />
+              <Play className="w-3.5 h-3.5 fill-current shrink-0" />
               <span>Play</span>
             </>
           )}
@@ -3078,20 +3496,14 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           className="min-w-0 flex-1 accent-amber-500"
         />
 
-        <div className="shrink-0 flex items-center gap-2">
-          {isPlaying && (
-            <span
-              className="hidden sm:inline-flex items-center gap-1 text-[10px] font-semibold tracking-wider text-amber-500 font-mono"
-              title="Playback in progress"
-            >
-              <span className="relative flex h-1.5 w-1.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-500" />
-              </span>
-              PLAYING
-            </span>
-          )}
-          <span className="text-xs font-mono tabular-nums text-slate-400">
+        <div className="shrink-0 flex items-center gap-1.5 text-xs font-mono tabular-nums text-slate-400">
+          <span
+            className={`inline-block h-2 w-2 rounded-full transition-colors ${
+              isPlaying ? 'bg-amber-400 animate-pulse' : 'bg-slate-600'
+            }`}
+            title={isPlaying ? 'Playing' : 'Paused'}
+          />
+          <span>
             {formatStageClock(currentTime)} / {formatStageClock(duration)}
           </span>
         </div>

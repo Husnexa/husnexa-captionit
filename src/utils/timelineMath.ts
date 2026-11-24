@@ -13,7 +13,7 @@ export interface TimedItem {
 }
 
 /** Captions, emojis, footage/pictures, voice-over and music. */
-export type TrackId = 'cap' | 'emo' | 'vid' | 'voc' | 'mus';
+export type TrackId = 'cap' | 'emo' | 'blur' | 'vid' | 'voc' | 'mus';
 export type DragMode = 'move' | 'left' | 'right';
 
 /** Identifies a block on a track, e.g. "cap:abc". */
@@ -51,9 +51,10 @@ export interface DragResult {
 }
 
 /** How far a block may go before touching a block that is not moving (or the clip's ends). */
-function roomFor(item: TimedItem, list: TimedItem[], moving: (id: string) => boolean, duration: number) {
+function roomFor(item: TimedItem, list: TimedItem[], moving: (id: string) => boolean, duration: number, allowOverlap = false) {
   let low = 0;
   let high = duration;
+  if (allowOverlap) return { low, high };
   for (const other of list) {
     if (other.id === item.id || moving(other.id)) continue;
     if (other.start < item.start) low = Math.max(low, Math.min(other.end, item.start));
@@ -99,7 +100,7 @@ export function computeDrag(input: DragInput): DragResult {
       for (const item of list) {
         if (!isMoving(item.id)) continue;
         moving.push({ track, item });
-        const { low, high } = roomFor(item, list, isMoving, duration);
+        const { low, high } = roomFor(item, list, isMoving, duration, track === 'blur');
         minDelta = Math.max(minDelta, low - item.start);
         maxDelta = Math.min(maxDelta, high - item.end);
       }
@@ -126,7 +127,7 @@ export function computeDrag(input: DragInput): DragResult {
   }
 
   const list = tracks[grabbed.track] ?? [];
-  const { low, high } = roomFor(grabbedItem, list, () => false, duration);
+  const { low, high } = roomFor(grabbedItem, list, () => false, duration, grabbed.track === 'blur');
   let snapAt: number | null = null;
   const snapOne = (t: number) => {
     if (!input.snap) return t;
@@ -167,12 +168,12 @@ export function duplicateAfter(
   const groupStart = Math.min(...chosen.map((c) => c.item.start));
   const groupEnd = Math.max(...chosen.map((c) => c.item.end));
   const shift = groupEnd - groupStart;
-  const out: Record<TrackId, { from: string; start: number; end: number; id: string }[]> = { cap: [], emo: [], vid: [], voc: [], mus: [] };
+  const out: Record<TrackId, { from: string; start: number; end: number; id: string }[]> = { cap: [], emo: [], blur: [], vid: [], voc: [], mus: [] };
   for (const { track, item } of chosen) {
     const start = round2(item.start + shift);
     const end = round2(item.end + shift);
     if (end > duration + 0.001) return null;
-    if ((tracks[track] ?? []).some((x) => x.start < end - 0.001 && x.end > start + 0.001)) return null;
+    if (track !== 'blur' && (tracks[track] ?? []).some((x) => x.start < end - 0.001 && x.end > start + 0.001)) return null;
     out[track].push({ from: item.id, start, end, id: makeId() });
   }
   return out;

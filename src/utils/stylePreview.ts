@@ -95,14 +95,18 @@ export function drawStylePreview(
 
     // Bilingual captions: smaller second line under the caption (same layout as the stage)
     const transText = style.showTranslation === false ? '' : (o.translation ?? '').trim();
-    const transSize = Math.round(fontSize * 0.5);
-    const transLineH = transSize * 1.3;
-    const transFont = `600 ${transSize}px "Plus Jakarta Sans", "Segoe UI", "Noto Sans", sans-serif`;
+    const transSize = Math.round(fontSize * 0.48);
+    const isRtlTrans = /[\u0600-\u06FF\u0750-\u077F]/.test(transText || '');
+    const transLineH = transSize * (isRtlTrans ? 1.55 : 1.3);
+    const transFontFamily = isRtlTrans
+      ? '"Jameel Noori Nastaleeq", "Gulzar", "Amiri", "Noto Nastaliq Urdu", serif'
+      : '"Plus Jakarta Sans", "Segoe UI", "Noto Sans", sans-serif';
+    const transFont = `600 ${transSize}px ${transFontFamily}`;
     let transLines: string[] = [];
     let transWidth = 0;
     if (transText) {
       ctx.save();
-      ctx.direction = 'ltr';
+      ctx.direction = isRtlTrans ? 'rtl' : 'ltr';
       ctx.font = transFont;
       transLines = wrapTranslation(transText, (str) => ctx.measureText(str).width, maxW);
       transWidth = Math.min(maxW, Math.max(0, ...transLines.map((l) => ctx.measureText(l).width)));
@@ -215,12 +219,12 @@ export function drawStylePreview(
     }
     if (transLines.length > 0) {
       ctx.save();
-      ctx.direction = 'ltr';
+      ctx.direction = isRtlTrans ? 'rtl' : 'ltr';
       ctx.font = transFont;
       // Undo the caption's fit so the second line keeps its own size
       ctx.scale(1 / fit, 1 / fit);
       const transColor = isBrush && ov.captionLook !== 'noir-brush' ? captionColor : 'rgba(255, 255, 255, 0.95)';
-      transLines.forEach((tl, i) => paint(tl, 0, 'center', transColor, mainBottom + transSize * 0.7 + i * transLineH, transSize));
+      transLines.forEach((tl, i) => paint(tl, 0, 'center', transColor, mainBottom + transSize * (isRtlTrans ? 0.9 : 0.7) + i * transLineH, transSize));
       ctx.restore();
     }
     ctx.restore();

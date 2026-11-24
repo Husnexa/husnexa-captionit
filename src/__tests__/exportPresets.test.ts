@@ -23,6 +23,7 @@ const video: VideoMetadata = {
   zoom: 1.4,
   panX: 5,
   panY: -3,
+  cornerRadius: 24,
 } as VideoMetadata;
 
 describe('export presets', () => {
@@ -53,6 +54,7 @@ describe('batch export helpers', () => {
     assert.equal(restored.fitMode, 'stretch');
     assert.equal(restored.zoom, 1.4);
     assert.equal(restored.panY, -3);
+    assert.equal(restored.cornerRadius, 24);
   });
   it('normalizes the chosen ratios and names files per ratio', () => {
     assert.deepEqual(normalizeBatchRatios(['16:9', 'nope', '9:16', '9:16']), ['9:16', '16:9']);

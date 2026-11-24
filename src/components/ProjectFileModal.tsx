@@ -270,6 +270,9 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
       zoom: Math.min(2.5, Math.max(0.5, asNumber(rawVideo.zoom, 1))),
       panX: Math.min(80, Math.max(-80, asNumber(rawVideo.panX, 0))),
       panY: Math.min(80, Math.max(-80, asNumber(rawVideo.panY, 0))),
+      ...(typeof rawVideo.cornerRadius === 'number' && Number.isFinite(rawVideo.cornerRadius)
+        ? { cornerRadius: Math.max(0, Math.min(100, rawVideo.cornerRadius)) }
+        : {}),
       ...(asRecord(rawVideo.crop) && !isFullCrop(sanitizeCrop(asRecord(rawVideo.crop) as Partial<FrameRect>))
         ? { crop: sanitizeCrop(asRecord(rawVideo.crop) as Partial<FrameRect>) }
         : {}),

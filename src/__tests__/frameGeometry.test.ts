@@ -18,6 +18,7 @@ import {
   MIN_RECT_SIZE,
   pictureRectToFrame,
   pointInRect,
+  resolveVideoRadius,
   sanitizeCrop,
   snapTo,
 } from '../utils/frameGeometry.ts';
@@ -197,3 +198,25 @@ describe('blur areas', () => {
     assert.deepEqual(b, { x: 0, y: 0, w: 1, h: 1 });
   });
 });
+
+describe('resolveVideoRadius', () => {
+  it('defaults to 0 when cornerRadius and roundedFrame are unset', () => {
+    assert.equal(resolveVideoRadius(undefined, undefined, 1), 0);
+    assert.equal(resolveVideoRadius(0, false, 1), 0);
+  });
+
+  it('uses explicit cornerRadius over roundedFrame', () => {
+    assert.equal(resolveVideoRadius(32, true, 1), 32);
+    assert.equal(resolveVideoRadius(0, true, 1), 0);
+  });
+
+  it('falls back to 24px when roundedFrame is true', () => {
+    assert.equal(resolveVideoRadius(undefined, true, 1), 24);
+  });
+
+  it('scales with canvas scale factor', () => {
+    near(resolveVideoRadius(30, false, 0.5), 15);
+    near(resolveVideoRadius(undefined, true, 0.75), 18);
+  });
+});
+

@@ -47,9 +47,11 @@ export interface RawPhrase {
   start: number;
   end: number;
   text: string;
+  translation?: string;
+  verseRef?: string;
 }
 
-/** Parses "start|end|urdu text" lines into phrases (no sample-text fallback, unlike parseWordsOutput). */
+/** Parses "start|end|urdu text" lines (or "start|end|arabic verse|urdu translation|ref") into phrases. */
 export function parsePipePhrases(rawText: string, durationSec: number): RawPhrase[] {
   const out: RawPhrase[] = [];
   const lines = rawText
@@ -59,11 +61,23 @@ export function parsePipePhrases(rawText: string, durationSec: number): RawPhras
     .map((l) => l.trim())
     .filter((l) => /^\d+(\.\d+)?\s*\|\s*\d+(\.\d+)?\s*\|/.test(l));
   for (const line of lines) {
-    const [startStr, endStr, ...rest] = line.split('|');
+    const parts = line.split('|');
+    const startStr = parts[0];
+    const endStr = parts[1];
     const start = Math.max(0, parseFloat(startStr) || 0);
     const end = Math.min(durationSec, Math.max(start + 0.3, parseFloat(endStr) || start + 1.5));
-    const text = normalizeUrduText(rest.join('|'));
-    if (text.split(/\s+/).filter(Boolean).length > 0) out.push({ start, end, text });
+    if (parts.length >= 4) {
+      const text = normalizeUrduText(parts[2]);
+      if (text.split(/\s+/).filter(Boolean).length > 0) {
+        const item: RawPhrase = { start, end, text };
+        if (parts[3]?.trim()) item.translation = normalizeUrduText(parts[3]);
+        if (parts[4]?.trim()) item.verseRef = parts[4].trim();
+        out.push(item);
+      }
+    } else {
+      const text = normalizeUrduText(parts.slice(2).join('|'));
+      if (text.split(/\s+/).filter(Boolean).length > 0) out.push({ start, end, text });
+    }
   }
   return out;
 }

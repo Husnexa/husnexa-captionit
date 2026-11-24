@@ -17,9 +17,11 @@ import {
   MediaItem,
   MediaKind,
   RenderStatusEvent,
+  Caption,
   Word,
 } from './src/types/studio';
 import { kindFromName, speechMixPlan } from './src/utils/clipTimeline';
+import { applyStylePack, STYLE_PACKS } from './src/utils/stylePacks';
 import {
   clampNonOverlappingCaptions,
   detectSilentGapsForEmojis,
@@ -69,10 +71,15 @@ fs.mkdirSync(DATA_ROOT, { recursive: true });
 fs.mkdirSync(UPLOAD_ROOT, { recursive: true });
 fs.mkdirSync(FONT_ROOT, { recursive: true });
 try {
-  const bundledFont = path.join(BUNDLED_FONT_ROOT, DEFAULT_URDU_FONT);
-  const runtimeFont = path.join(FONT_ROOT, DEFAULT_URDU_FONT);
-  if (fs.existsSync(bundledFont) && !fs.existsSync(runtimeFont)) {
-    fs.copyFileSync(bundledFont, runtimeFont);
+  if (fs.existsSync(BUNDLED_FONT_ROOT)) {
+    const bundledFiles = fs.readdirSync(BUNDLED_FONT_ROOT);
+    for (const file of bundledFiles) {
+      const src = path.join(BUNDLED_FONT_ROOT, file);
+      const dst = path.join(FONT_ROOT, file);
+      if (!fs.existsSync(dst) && fs.statSync(src).isFile()) {
+        fs.copyFileSync(src, dst);
+      }
+    }
   }
 } catch {}
 
@@ -653,6 +660,7 @@ function persistAppSettings(): void {
 
 app.use('/media', express.static(UPLOAD_ROOT));
 app.use('/fonts', express.static(FONT_ROOT));
+app.use('/fonts', express.static(BUNDLED_FONT_ROOT));
 
 const fontUpload = multer({
   storage: multer.diskStorage({
@@ -750,11 +758,16 @@ function getFileSha256(filePath: string): string | null {
 
 const jobsMap = new Map<string, JobRecord>();
 const transcriptHashCache = new Map<string, Word[]>();
+/** Quran mode: the verses (with translation and reference) behind a cached transcript, under the same key. */
+const transcriptPhraseCache = new Map<string, RawPhrase[]>();
 
 /** Forgets every saved transcript of one file. */
 function forgetTranscripts(hash: string): void {
   for (const key of [...transcriptHashCache.keys()]) {
     if (key === hash || key.startsWith(`${hash}:`)) transcriptHashCache.delete(key);
+  }
+  for (const key of [...transcriptPhraseCache.keys()]) {
+    if (key === hash || key.startsWith(`${hash}:`)) transcriptPhraseCache.delete(key);
   }
 }
 
@@ -1138,7 +1151,16 @@ const DEFAULT_GEMINI_MODELS = [
 ];
 
 /** What the transcription prompt asks for, per language choice. */
-function scriptRulesFor(language: string): { spoken: string; script: string; example: string; urduScript: boolean } {
+function scriptRulesFor(language: string): { spoken: string; script: string; example: string; urduScript: boolean; isQuran?: boolean } {
+  if (language === 'quran') {
+    return {
+      spoken: 'recited Quranic Arabic (تلاوتِ قرآن)',
+      script: 'This audio is a Quran recitation (تلاوتِ قرآن). Identify the exact Surah and Ayah being recited. Transcribe the exact canonical Quranic text in authentic Uthmani script with full Tashkeel (اعراب: فتحة، ضمة، كسرة، شدة، سكون، مد، ألف خنجرية) and append the Ayah verse marker symbol (e.g. ۝١). Provide the authentic Urdu translation (ترجمہ) for each verse.\nFormat each line as:\nstart_seconds|end_seconds|Quranic_Verse_With_Tashkeel|Urdu_Translation|Surah_And_Ayah_Ref',
+      example: '0.5|4.8|بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ ۝١|شروع اللہ کے نام سے جو بڑا مہربان نہایت رحم والا ہے|الفاتحة: 1\n5.2|9.6|الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ ۝٢|سب تعریفیں اللہ ہی کے لیے ہیں جو تمام جہانوں کا پالنے والا ہے|الفاتحة: 2',
+      urduScript: false,
+      isQuran: true,
+    };
+  }
   if (language === 'hi') {
     return {
       spoken: 'spoken or sung Hindi',
@@ -1165,6 +1187,7 @@ function scriptRulesFor(language: string): { spoken: string; script: string; exa
 
 /** Whisper's language code for the app's language choice (Shahmukhi Punjabi is written like Urdu). */
 function whisperLanguage(language: string): string {
+  if (language === 'quran') return 'ar';
   return language === 'pa-Arab' ? 'ur' : language === 'pa-Guru' ? 'pa' : language;
 }
 
@@ -1277,7 +1300,7 @@ interface AsrProvider {
   transcribe(
     audioOrVideoPath: string | undefined,
     opts: {
-      language: 'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru';
+      language: 'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran';
       durationSec: number;
       promptHint?: string;
       originalVideoPath?: string;
@@ -1290,6 +1313,7 @@ interface AsrProvider {
       force?: boolean;
       onProgress?: (doneParts: number, totalParts: number) => void;
       onStatus?: (message: string, progress: number) => void;
+      onPhrases?: (phrases: RawPhrase[]) => void;
       /** Providers add the names of the models that wrote the words here. */
       modelsUsed?: string[];
       /** Providers add human-readable problems here (e.g. parts of the clip that failed). */
@@ -1315,7 +1339,12 @@ const geminiFreeAsrProvider: AsrProvider = {
     const cacheKey = cacheKeyFor(expectedTiming);
     if (!opts.force && cacheKey) {
       const cached = transcriptHashCache.get(cacheKey);
-      if (cached?.length) return cached;
+      const cachedPhrases = transcriptPhraseCache.get(cacheKey);
+      // Quran captions are built from the verses, so a cached result is only usable with them
+      if (cached?.length && (opts.language !== 'quran' || cachedPhrases?.length)) {
+        if (cachedPhrases?.length) opts.onPhrases?.(cachedPhrases.map((p) => ({ ...p })));
+        return cached;
+      }
     }
 
     const candidateModels = DEFAULT_GEMINI_MODELS;
@@ -1348,9 +1377,13 @@ const geminiFreeAsrProvider: AsrProvider = {
 Rules:
 1. ${rules.script}
 2. Listen for any quiet or silent lead-in. Do not place the first caption at 0 unless a voice is already audible at 0. Start each timestamp when the words are actually heard, not when the clip begins. Never exceed ${chunkDurationSec.toFixed(1)}s.
-3. Keep each phrase short (about 2-6 words) and make its timestamps match when it is actually heard.
+${rules.isQuran
+  ? `3. Write one line per Ayah (split a very long Ayah at a natural pause), with timestamps that match when it is actually recited.
+4. Output ONLY one line per Ayah in this exact format:
+start_seconds|end_seconds|Quranic_Verse_With_Tashkeel|Urdu_Translation|Surah_And_Ayah_Ref`
+  : `3. Keep each phrase short (about 2-6 words) and make its timestamps match when it is actually heard.
 4. Output ONLY one line per phrase in this exact format:
-start_seconds|end_seconds|phrase text
+start_seconds|end_seconds|phrase text`}
 5. If nothing is spoken or sung in this clip, output nothing.
 Example:
 ${rules.example}${customWords.length ? `\nThese names and words may be spoken; when you hear one, spell it exactly like this: ${customWords.join('، ')}` : ''}${hint ? `\nContext (may help with names; do not copy it into the captions): ${hint}` : ''}`;
@@ -1544,6 +1577,7 @@ ${transcribed}`;
         console.log(`Transcription: corrected ${offset.toFixed(2)}s of leading silence.`);
       }
     }
+    opts.onPhrases?.(phrases.map((p) => ({ ...p })));
 
     // Keep Gemini phrase timestamps unshifted by default; any fixed offset can create drift across a clip.
     // Set ASR_TIMING_OFFSET_SEC explicitly only when a measured source-specific offset exists.
@@ -1639,6 +1673,7 @@ ${transcribed}`;
     const actualTiming = mmsPlaced > 0 ? 'mms' : whisperModelReady && whisperUsable ? 'whisper' : 'rough';
     if (cacheKey && aligned.length > 0 && complete && actualTiming === expectedTiming) {
       transcriptHashCache.set(cacheKey, aligned);
+      if (opts.language === 'quran') transcriptPhraseCache.set(cacheKey, phrases.map((p) => ({ ...p })));
     }
     return aligned;
   },
@@ -3146,8 +3181,8 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
 
   const providerId: AsrProviderId = req.body?.asrProvider === 'gemini-free' ? 'gemini-free' : 'local-whisper';
   const requestedLanguage = String(req.body?.language || 'ur');
-  const language = ['auto', 'ur', 'hi', 'pa', 'pa-Arab', 'pa-Guru'].includes(requestedLanguage)
-    ? requestedLanguage as 'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru'
+  const language = ['auto', 'ur', 'hi', 'pa', 'pa-Arab', 'pa-Guru', 'quran'].includes(requestedLanguage)
+    ? requestedLanguage as 'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran'
     : 'ur';
   const promptHint: string | undefined = req.body?.promptHint;
   // Which engine wrote the current captions; put back if this run fails so the app's notes stay right.
@@ -3239,6 +3274,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     const provider = getAsrProvider(providerId);
     const warnings: string[] = [];
     const modelsUsed: string[] = [];
+    const quranPhrases: RawPhrase[] = [];
     const words = await provider.transcribe(mediaForAsr, {
       warnings,
       modelsUsed,
@@ -3250,6 +3286,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       silences,
       timingAudioPath,
       force: req.body?.force === true,
+      onPhrases: (p) => quranPhrases.push(...p),
       onStatus: (message, progress) => {
         job.progress = progress;
         job.statusMessage = message;
@@ -3276,7 +3313,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
 
     job.status = 'segmenting';
     job.progress = 85;
-    job.statusMessage = 'Segmenting words into Nastaliq lines...';
+    job.statusMessage = language === 'quran' ? 'Formatting Quranic verses and Urdu translation...' : 'Segmenting words into Nastaliq lines...';
     broadcastJobEvent({
       jobId: job.id,
       stage: 'segmenting',
@@ -3284,7 +3321,57 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       message: job.statusMessage,
     });
 
-    const captions = segmentWordsToCaptions(words, job.project.video.duration);
+    let captions: Caption[];
+    if (language === 'quran' && quranPhrases.length > 0) {
+      const verses = [...quranPhrases].sort((a, b) => a.start - b.start);
+      // Each timed word goes to the verse whose span holds its middle (else the nearest one), so the
+      // aligner's exact times never drop a word or give it to two verses.
+      const byVerse: Word[][] = verses.map(() => []);
+      for (const w of words) {
+        const mid = (w.start + w.end) / 2;
+        let best = 0;
+        let bestDist = Infinity;
+        verses.forEach((v, i) => {
+          const d = mid < v.start ? v.start - mid : mid > v.end ? mid - v.end : 0;
+          if (d < bestDist) {
+            bestDist = d;
+            best = i;
+          }
+        });
+        byVerse[best].push(w);
+      }
+      captions = verses.map((p, idx) => {
+        const own = byVerse[idx];
+        const verseWords = own.length > 0 ? own : spreadPhraseWords(p, job.project.video.duration);
+        const start = own.length > 0 ? Math.min(...own.map((w) => w.start)) : p.start;
+        const end = own.length > 0 ? Math.max(...own.map((w) => w.end)) : p.end;
+        return {
+          id: `c${idx + 1}`,
+          start,
+          end,
+          text: p.text,
+          translation: p.translation,
+          verseRef: p.verseRef,
+          fadeOut: false,
+          words: verseWords,
+        };
+      });
+      // Give the clip the Quran style the first time only, so a re-run keeps the person's own choices.
+      const quranPacks = ['quran-gold', 'tilawat-noor'];
+      if (!quranPacks.includes(job.project.style.preset)) {
+        const pack = STYLE_PACKS.find((p) => p.id === 'quran-gold');
+        if (pack) job.project = applyStylePack(job.project, pack);
+      }
+      job.project.style.showTranslation = true;
+      job.project.style.translationLanguage = 'Urdu';
+      warnings.push('The verses and translation were written by AI: check every Ayah against a printed Mushaf before you publish.');
+    } else {
+      if (language === 'quran') {
+        warnings.push('Verses with Urdu translation need the free Gemini engine; these lines have no translation.');
+      }
+      captions = segmentWordsToCaptions(words, job.project.video.duration);
+    }
+
     if (captions.length === 0) {
       throw new Error('Transcription returned no usable caption timings. Try another clip or ASR provider.');
     }
@@ -3304,7 +3391,9 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     else if (previousProvider !== providerId) job.asrModel = undefined;
     job.asrLanguage = language;
     job.progress = 100;
-    job.statusMessage = `Created ${captions.length} Urdu captions (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`;
+    job.statusMessage = language === 'quran'
+      ? `Created ${captions.length} Quranic verses with Urdu translation (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`
+      : `Created ${captions.length} Urdu captions (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`;
     job.updatedAt = new Date().toISOString();
 
     persistJobFiles(job);

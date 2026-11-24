@@ -15,6 +15,7 @@ import {
   Settings2,
   Undo2,
   X,
+  Trash2,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { BATCH_RATIOS, EXPORT_PRESETS, type ExportPreset } from '../utils/exportPresets';
@@ -647,7 +648,8 @@ export const HelpAndMore: React.FC<{
   onOpenShortcuts: () => void;
   onOpenApiSettings: () => void;
   onOpenSystemSetup: () => void;
-}> = ({ onTour, onOpenProjectFile, onImportSubtitles, onOpenShortcuts, onOpenApiSettings, onOpenSystemSetup }) => {
+  onDeleteCurrentProject?: () => void;
+}> = ({ onTour, onOpenProjectFile, onImportSubtitles, onOpenShortcuts, onOpenApiSettings, onOpenSystemSetup, onDeleteCurrentProject }) => {
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const { isInstallable, isInstalled, install } = usePWAInstall();
@@ -757,6 +759,22 @@ export const HelpAndMore: React.FC<{
               Keyboard shortcuts
               <kbd className="ml-auto rounded border border-slate-600 bg-slate-800 px-1 font-mono text-[10px]">?</kbd>
             </button>
+            {onDeleteCurrentProject && (
+              <>
+                <div className="my-1 border-t border-slate-800" />
+                <button
+                  type="button"
+                  className="w-full text-left px-3 py-2 text-xs text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 rounded-md flex items-center gap-2 transition-colors"
+                  onClick={() => {
+                    setOpen(false);
+                    onDeleteCurrentProject();
+                  }}
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                  Delete this project
+                </button>
+              </>
+            )}
             <p className="mt-1 border-t border-slate-800 px-3 pt-2 pb-1 text-[10px] text-slate-500">
               Captionit · version {typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'}
             </p>

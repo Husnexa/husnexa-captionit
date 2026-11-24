@@ -282,3 +282,17 @@ export function creditSpot(style: { creditX?: number; creditY?: number }): { x: 
 export function pointInRect(px: number, py: number, r: FrameRect, pad = 0): boolean {
   return px >= r.x - pad && px <= r.x + r.w + pad && py >= r.y - pad && py <= r.y + r.h + pad;
 }
+
+/**
+ * Resolves the effective corner radius for the video frame in frame pixels.
+ * Uses the video's explicit cornerRadius if specified, or falls back to style.roundedFrame (24px).
+ */
+export function resolveVideoRadius(
+  cornerRadius: number | undefined,
+  roundedFrame: boolean | undefined,
+  scale: number
+): number {
+  const raw = cornerRadius !== undefined ? cornerRadius : (roundedFrame ? 24 : 0);
+  return Math.max(0, raw) * scale;
+}
+

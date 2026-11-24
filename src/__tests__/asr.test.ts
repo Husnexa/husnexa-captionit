@@ -55,6 +55,20 @@ describe('parsePipePhrases', () => {
   it('drops lines with no words', () => {
     assert.deepEqual(parsePipePhrases('1|2|   ', 10), []);
   });
+
+  it('parses Quranic lines with translation and verse reference', () => {
+    const raw = '0.5|4.8|بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ ۝١|شروع اللہ کے نام سے جو بڑا مہربان نہایت رحم والا ہے|الفاتحة: 1';
+    const parsed = parsePipePhrases(raw, 10);
+    assert.deepEqual(parsed, [
+      {
+        start: 0.5,
+        end: 4.8,
+        text: 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ ۝١',
+        translation: 'شروع اللہ کے نام سے جو بڑا مہربان نہایت رحم والا ہے',
+        verseRef: 'الفاتحة: 1',
+      },
+    ]);
+  });
 });
 
 describe('spreadPhraseWords', () => {

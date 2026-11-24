@@ -695,12 +695,17 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
     );
   }
 
+  // Same rule as resolveVideoRadius: a set corner radius wins, else the old roundedFrame switch (24 px)
+  const cornerPx = project.video.cornerRadius ?? (project.style.roundedFrame ? 24 : 0);
+  const roundedOn = cornerPx > 0;
+
   // mode === 'style': Typography, Nastaliq Font, Layout & Styling Studio
   const FONTS = [
     { id: 'Noto Nastaliq Urdu', name: 'Noto Nastaliq', urdu: 'نستعلیق', hint: 'Default crisp Nastaliq' },
     { id: 'Jameel Noori Nastaleeq', name: 'Jameel Noori', urdu: 'جمیل نوری', hint: 'Classic poetry style' },
     { id: 'Gulzar', name: 'Gulzar', urdu: 'گلزار', hint: 'Stylized display script' },
-    { id: 'Amiri', name: 'Amiri', urdu: 'امیری', hint: 'Traditional Naskh style' },
+    { id: 'Amiri', name: 'Amiri (Quran Naskh)', urdu: 'امیری', hint: 'Quranic Naskh with full Tashkeel' },
+    { id: 'Noto Sans Arabic', name: 'Modern Sans', urdu: 'جدید بولڈ', hint: 'Punchy reels & social sans' },
   ];
 
   return (
@@ -740,10 +745,10 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-100">{font.name}</span>
                   <span
-                    className="text-base text-amber-300 font-urdu leading-none"
+                    className="text-lg text-amber-300 font-bold leading-none"
                     dir="rtl"
                     lang="ur"
-                    style={{ fontFamily: font.id }}
+                    style={{ fontFamily: `"${font.id}", "Noto Nastaliq Urdu", serif` }}
                   >
                     {font.urdu}
                   </span>
@@ -774,6 +779,22 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
               <p className="text-[10px] text-slate-400 mt-1 truncate">User uploaded font</p>
             </button>
           )}
+        </div>
+
+        {/* Live Font Sample Preview */}
+        <div className="p-3 bg-panel/70 border border-slate-800/80 rounded-lg space-y-1">
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <span>Font Preview</span>
+            <span className="font-medium text-amber-400">{project.style.fontFamily || 'Noto Nastaliq Urdu'}</span>
+          </div>
+          <p
+            className="text-xl text-center py-2 text-slate-100 font-medium"
+            dir="rtl"
+            lang="ur"
+            style={{ fontFamily: `"${project.style.fontFamily || 'Noto Nastaliq Urdu'}", "Noto Nastaliq Urdu", serif` }}
+          >
+            یہ ایک خوبصورت اردو کیپشن کا نمونہ ہے
+          </p>
         </div>
 
         {/* Font Scale / Size */}
@@ -1046,7 +1067,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
             <div>
               <span className="block text-xs font-semibold text-slate-200">Bilingual Subtitles</span>
               <span className="block text-[11px] text-slate-400">
-                Show English translation below the Urdu caption lines (if translated)
+                Show translation below the caption lines (if translated)
               </span>
             </div>
             <input
@@ -1072,20 +1093,55 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
             />
           </label>
 
-          <label className="flex items-center justify-between p-2.5 bg-panel border border-slate-800 rounded-lg cursor-pointer hover:border-slate-700 transition-colors">
-            <div>
-              <span className="block text-xs font-semibold text-slate-200">Rounded video corners</span>
-              <span className="block text-[11px] text-slate-400">
-                A sleek cinematic rounded frame around the video edges
-              </span>
-            </div>
-            <input
-              type="checkbox"
-              checked={!!project.style.roundedFrame}
-              onChange={(e) => updateStyle({ roundedFrame: e.target.checked })}
-              className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-amber-500"
-            />
-          </label>
+          <div className="p-2.5 bg-panel border border-slate-800 rounded-lg space-y-2">
+            <label className="flex items-center justify-between cursor-pointer">
+              <div>
+                <span className="block text-xs font-semibold text-slate-200">Rounded video corners</span>
+                <span className="block text-[11px] text-slate-400">
+                  Smooth rounded corners for the video frame
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={roundedOn}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  onUpdateProject({
+                    ...project,
+                    style: { ...project.style, roundedFrame: on },
+                    video: { ...project.video, cornerRadius: on ? 28 : 0 },
+                  });
+                }}
+                className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-amber-500"
+              />
+            </label>
+            {roundedOn && (
+              <div className="pt-2 border-t border-slate-800/80">
+                <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+                  <span>Corner radius</span>
+                  <span className="font-mono text-slate-300">
+                    {cornerPx}px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="4"
+                  max="60"
+                  step="2"
+                  value={cornerPx}
+                  onChange={(e) => {
+                    const r = parseInt(e.target.value, 10);
+                    onUpdateProject({
+                      ...project,
+                      style: { ...project.style, roundedFrame: r > 0 },
+                      video: { ...project.video, cornerRadius: r },
+                    });
+                  }}
+                  className="w-full accent-amber-500"
+                />
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

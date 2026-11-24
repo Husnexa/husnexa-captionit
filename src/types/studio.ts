@@ -20,6 +20,8 @@ export interface Caption {
   words?: Word[];
   /** The line translated into another language (bilingual captions); drawn smaller under the main line. */
   translation?: string;
+  /** Optional Quran metadata: e.g. "سورة الإخلاص: 1" or Surah/Ayah reference */
+  verseRef?: string;
 }
 
 export interface EmojiSegment {
@@ -197,6 +199,8 @@ export interface VideoMetadata {
   /** Auto-reframe: where to aim the frame over time, per media file. Left out = static framing. */
   reframe?: ReframeSettings;
   videoUrl?: string;
+  /** Corner radius for the video frame in pixels (0 = sharp edges, e.g. 24 = modern rounded corners). */
+  cornerRadius?: number;
 }
 
 /**

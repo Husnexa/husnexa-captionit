@@ -20,6 +20,9 @@ import {
   Palette,
   Type,
   Smile,
+  Trash2,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import {
   AsrProviderId,
@@ -124,6 +127,9 @@ export default function App() {
   const [activeJobId, setActiveJobId] = useState<string>('job-ref-42s');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('captions');
   const [styleSubTab, setStyleSubTab] = useState<'style' | 'emojis' | 'overlays'>('style');
+  const [lastVisualTab, setLastVisualTab] = useState<'templates' | 'style' | 'effects'>('templates');
+  const [lastCaptionTab, setLastCaptionTab] = useState<'captions' | 'emojis'>('captions');
+  const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
 
   const [currentTime, setCurrentTime] = useState<number>(1.1);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -134,7 +140,7 @@ export default function App() {
     setSeekRequest({ time: t, token: Date.now() + Math.random() });
   }, []);
   const [asrProvider, setAsrProvider] = useState<AsrProviderId>('local-whisper');
-  const [transcriptionLanguage, setTranscriptionLanguage] = useState<'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru'>('ur');
+  const [transcriptionLanguage, setTranscriptionLanguage] = useState<'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran'>('ur');
   const providerTouchedRef = useRef(false);
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
   const [isUploading, setIsUploading] = useState<boolean>(false);
@@ -232,6 +238,20 @@ export default function App() {
   useEffect(() => {
     setRedoOpen(false);
   }, [isTranscribing, activeJob.id]);
+
+  // Warm up and pre-load all built-in Urdu/Arabic fonts so font switching is instant and visible
+  useEffect(() => {
+    const fonts = [
+      'Noto Nastaliq Urdu',
+      'Jameel Noori Nastaleeq',
+      'Gulzar',
+      'Amiri',
+      'Noto Sans Arabic',
+    ];
+    fonts.forEach((f) => {
+      document.fonts?.load(`600 32px "${f}"`, 'یہ ایک خوبصورت اردو فونٹ ہے').catch(() => {});
+    });
+  }, []);
 
   useEffect(() => {
     Promise.all([
@@ -407,11 +427,35 @@ export default function App() {
     const remaining = jobs.filter((j) => j.id !== job.id);
     setJobs(remaining);
     if (job.id === activeJob.id) {
-      if (remaining.length > 0) setActiveJobId(remaining[0].id);
-      setForceWelcome(false);
+      const userProjects = remaining.filter((j) => !j.sampleType);
+      if (userProjects.length > 0) {
+        setActiveJobId(userProjects[0].id);
+        setForceWelcome(false);
+      } else if (remaining.length > 0) {
+        setActiveJobId(remaining[0].id);
+        setForceWelcome(true);
+      } else {
+        setForceWelcome(true);
+      }
       setFlowStage('edit');
       setCurrentTime(0);
       setIsPlaying(false);
+    }
+  };
+
+  /** Prompts confirmation and deletes the currently open user project. */
+  const handleDeleteActiveJob = async () => {
+    if (activeJob.sampleType) return;
+    const title = activeJob.title || 'this project';
+    const confirmed = window.confirm(
+      `Are you sure you want to delete "${title}"?\n\nThis will permanently remove the video clip, captions, and all edits.`
+    );
+    if (!confirmed) return;
+    try {
+      await deleteJob(activeJob);
+      showMessage(`Deleted project "${title}".`);
+    } catch {
+      showMessage(`Could not delete "${title}".`, 'error');
     }
   };
 
@@ -552,8 +596,18 @@ export default function App() {
       const el = e.target as HTMLElement | null;
       const tag = el?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
-      if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
+      if (key === 'escape' && isFocusMode) {
+        e.preventDefault();
+        setIsFocusMode(false);
+        return;
+      }
+      if (key === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setIsFocusMode((f) => !f);
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey)) return;
       if (key === 'z' && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
@@ -564,7 +618,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo]);
+  }, [handleUndo, handleRedo, isFocusMode]);
 
   // Move every caption (and word / emoji block) earlier or later in one go
   const handleShiftAll = (deltaSec: number) => {
@@ -827,6 +881,19 @@ export default function App() {
                   <span className="hidden md:inline">Projects</span>
                 </button>
 
+                {!activeJob.sampleType && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteActiveJob}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700/80 bg-app px-2 py-1.5 text-xs font-medium text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 hover:border-rose-500/30 transition-colors"
+                    title={`Delete current project "${activeJob.title}"`}
+                    aria-label="Delete current project"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                    <span className="hidden lg:inline">Delete</span>
+                  </button>
+                )}
+
                 <span
                   role="status"
                   aria-live="polite"
@@ -877,6 +944,21 @@ export default function App() {
                 <span className="mx-0.5 h-4 w-px bg-slate-800" />
                 <SyncHelper onShift={handleShiftAll} resetKey={activeJob.id} />
               </div>
+
+              <button
+                type="button"
+                onClick={() => setIsFocusMode((f) => !f)}
+                aria-pressed={isFocusMode}
+                className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                  isFocusMode
+                    ? 'border-amber-500/60 bg-amber-500/20 text-amber-300 shadow-sm font-semibold'
+                    : 'border-slate-700 bg-app text-slate-300 hover:bg-slate-800'
+                }`}
+                title={isFocusMode ? 'Exit Zen focus mode (F or Esc)' : 'Zen focus mode: collapse side panels for full-screen preview (F)'}
+              >
+                {isFocusMode ? <Minimize2 className="w-3.5 h-3.5 text-amber-400" /> : <Maximize2 className="w-3.5 h-3.5 text-amber-400" />}
+                <span className="hidden xl:inline">{isFocusMode ? 'Normal View' : 'Focus'}</span>
+              </button>
 
               {hasCaptions && !redoOpen && !isTranscribing ? (
                 <button
@@ -931,6 +1013,7 @@ export default function App() {
                     title="Language and script the captions are written in"
                   >
                     <option value="ur">Urdu</option>
+                    <option value="quran">Quran Tilawat (تلاوتِ قرآن)</option>
                     <option value="pa-Arab">Shahmukhi</option>
                     <option value="pa-Guru">Gurmukhi</option>
                     <option value="hi">Hindi</option>
@@ -979,6 +1062,7 @@ export default function App() {
               setIsApiKeySettingsOpen(true);
             }}
             onOpenSystemSetup={() => setIsSystemSetupOpen(true)}
+            onDeleteCurrentProject={!showWelcome && !activeJob.sampleType ? handleDeleteActiveJob : undefined}
           />
           <input
             ref={subtitleInputRef}
@@ -1073,15 +1157,33 @@ export default function App() {
       )}
 
       {/* Main 2-Column Workspace: Strictly viewport-bounded on desktop (min-h-0).
-          On wide screens the video and the editor are split by a divider you can drag. */}
+          On wide screens the video and the editor are split by a divider you can drag.
+          In Focus Mode, collapses the editor to give expansive full-stage view. */}
       <main
         ref={workspaceRef}
         hidden={showWelcome}
-        style={{ ['--stage-pct' as string]: `${stagePct}%` } as React.CSSProperties}
-        className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,var(--stage-pct))_auto_minmax(0,1fr)] gap-4 lg:gap-x-1 p-3 sm:p-4 max-w-[1600px] w-full mx-auto overflow-hidden"
+        style={{ ['--stage-pct' as string]: isFocusMode ? '100%' : `${stagePct}%` } as React.CSSProperties}
+        className={`flex-1 min-h-0 ${
+          isFocusMode
+            ? 'flex flex-col p-2 sm:p-4 max-w-5xl'
+            : 'grid grid-cols-1 lg:grid-cols-[minmax(0,var(--stage-pct))_auto_minmax(0,1fr)] gap-4 lg:gap-x-1 p-3 sm:p-4 max-w-[1600px]'
+        } w-full mx-auto overflow-hidden transition-all duration-200`}
       >
         {/* Left: Video Preview Stage */}
-        <div className="h-[500px] sm:h-[560px] lg:h-full min-h-0 flex flex-col overflow-hidden">
+        <div className="h-[500px] sm:h-[560px] lg:h-full min-h-0 flex flex-col overflow-hidden relative">
+          {isFocusMode && (
+            <div className="absolute top-3 right-3 z-30">
+              <button
+                type="button"
+                onClick={() => setIsFocusMode(false)}
+                className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-900/90 text-amber-300 border border-amber-500/50 shadow-xl backdrop-blur-md flex items-center gap-1.5 hover:bg-slate-800 transition-all"
+                title="Exit Focus Mode (F or Esc)"
+              >
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span>Exit Focus (F)</span>
+              </button>
+            </div>
+          )}
           <VideoStageCompositor
             project={activeJob.project}
             currentTime={currentTime}
@@ -1115,11 +1217,14 @@ export default function App() {
                 `Saved! ${mode === 'overlay' ? 'The captions-only file is' : 'Your video is'} in your Downloads folder.`
               )
             }
+            onSelectTarget={setActiveTab}
           />
         </div>
 
-        <div
-          role="separator"
+        {!isFocusMode && (
+          <>
+            <div
+              role="separator"
           aria-orientation="vertical"
           aria-label="Resize the video and the editor"
           aria-valuemin={STAGE_PCT_MIN}
@@ -1168,103 +1273,163 @@ export default function App() {
         <div className="h-[600px] lg:h-full min-h-0 flex flex-col bg-panel border border-slate-800 rounded-xl overflow-hidden">
           {flowStage === 'edit' ? (
             <>
-              {/* Pro Studio Navigation Rail */}
+              {/* Streamlined Pro Studio Navigation Rail (3 Core Studios) */}
               <div className="shrink-0 flex items-center justify-between gap-1 px-2.5 sm:px-3 py-1.5 border-b border-slate-800 bg-app/90 overflow-x-auto no-scrollbar">
                 <div className="flex items-center gap-1 min-w-max">
+                  {/* Studio 1: Visual Studio (Templates, Fonts, Effects) */}
                   <button
                     type="button"
-                    onClick={() => setActiveTab('captions')}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                      activeTab === 'captions'
+                    onClick={() => {
+                      setActiveTab(lastVisualTab);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      activeTab === 'templates' || activeTab === 'style' || activeTab === 'effects'
                         ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
                     }`}
-                  >
-                    <Subtitles className="w-3.5 h-3.5" />
-                    <span>Captions</span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        activeTab === 'captions' ? 'bg-black/25 text-on-accent' : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      {activeJob.project.captions.length}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('templates')}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                      activeTab === 'templates'
-                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-                    }`}
+                    title="Design presets, Urdu typography, and cinematic visual effects"
                   >
                     <Palette className="w-3.5 h-3.5" />
-                    <span>Templates</span>
+                    <span>Visual Studio</span>
                     <span
                       className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        activeTab === 'templates' ? 'bg-black/25 text-on-accent' : 'bg-slate-800 text-slate-400'
+                        activeTab === 'templates' || activeTab === 'style' || activeTab === 'effects'
+                          ? 'bg-black/25 text-on-accent'
+                          : 'bg-slate-800 text-slate-400'
                       }`}
                     >
                       45
                     </span>
                   </button>
 
+                  {/* Studio 2: Captions & Script (Urdu Lines & Emojis) */}
                   <button
                     type="button"
-                    onClick={() => setActiveTab('style')}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                      activeTab === 'style'
+                    onClick={() => {
+                      setActiveTab(lastCaptionTab);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      activeTab === 'captions' || activeTab === 'emojis'
                         ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
                     }`}
+                    title="Line-by-line Urdu text editor, diacritics, word rhythm, and silent-gap emojis"
                   >
-                    <Type className="w-3.5 h-3.5" />
-                    <span>Typography</span>
+                    <Subtitles className="w-3.5 h-3.5" />
+                    <span>Captions &amp; Script</span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                        activeTab === 'captions' || activeTab === 'emojis'
+                          ? 'bg-black/25 text-on-accent'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {activeJob.project.captions.length}
+                    </span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('effects')}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                      activeTab === 'effects'
-                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-                    }`}
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Effects</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('emojis')}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                      activeTab === 'emojis'
-                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-                    }`}
-                  >
-                    <Smile className="w-3.5 h-3.5" />
-                    <span>Emojis</span>
-                  </button>
-
+                  {/* Studio 3: Media & Audio (Clips, Music, Voiceover, Stock) */}
                   <button
                     type="button"
                     onClick={() => setActiveTab('media')}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       activeTab === 'media'
                         ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
                     }`}
-                    title="Add your own footage, pictures, voice-over and music, or free stock footage from Pexels"
+                    title="Video clips, voiceovers, background music, and Pexels stock footage"
                   >
                     <Clapperboard className="w-3.5 h-3.5" />
-                    <span>Media</span>
+                    <span>Media &amp; Audio</span>
                   </button>
                 </div>
               </div>
+
+              {/* Contextual Sub-Studio Switcher Strip */}
+              {(activeTab === 'templates' || activeTab === 'style' || activeTab === 'effects') && (
+                <div className="shrink-0 flex items-center gap-1 px-3 py-1.5 bg-slate-900/60 border-b border-slate-800/80 overflow-x-auto no-scrollbar">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('templates');
+                      setLastVisualTab('templates');
+                    }}
+                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-all ${
+                      activeTab === 'templates'
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <Palette className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Templates (45)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('style');
+                      setLastVisualTab('style');
+                    }}
+                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-all ${
+                      activeTab === 'style'
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <Type className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Typography &amp; Layout</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('effects');
+                      setLastVisualTab('effects');
+                    }}
+                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-all ${
+                      activeTab === 'effects'
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Video Effects</span>
+                  </button>
+                </div>
+              )}
+
+              {(activeTab === 'captions' || activeTab === 'emojis') && (
+                <div className="shrink-0 flex items-center gap-1 px-3 py-1.5 bg-slate-900/60 border-b border-slate-800/80 overflow-x-auto no-scrollbar">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('captions');
+                      setLastCaptionTab('captions');
+                    }}
+                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-all ${
+                      activeTab === 'captions'
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <Subtitles className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Urdu Lines ({activeJob.project.captions.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('emojis');
+                      setLastCaptionTab('emojis');
+                    }}
+                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-all ${
+                      activeTab === 'emojis'
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <Smile className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Silent Gap Emojis</span>
+                  </button>
+                </div>
+              )}
 
               {/* Whisper's Urdu is often wrong even when its timing is fine, so say so after it writes captions. */}
               {activeTab === 'captions' &&
@@ -1489,6 +1654,8 @@ export default function App() {
             />
           )}
         </div>
+          </>
+        )}
       </main>
 
       {/* Bottom Scrubber Timeline */}
@@ -1500,16 +1667,32 @@ export default function App() {
           isPlaying={isPlaying}
           captions={activeJob.project.captions}
           emojiSegments={activeJob.project.emojiSegments}
+          blurRegions={activeJob.project.video.blurRegions ?? []}
           layers={activeJob.project.layers}
           media={timelineMedia}
           videoClips={timelineVideoClips}
           audioClips={timelineAudioClips}
           onSeek={handleSeek}
-          onUpdateTimeline={(patch) => handleUpdateProject(withTimelineLength({ ...activeJob.project, ...patch }))}
+          onUpdateTimeline={({ blurRegions, ...patch }) => {
+            // Blur areas live on the video settings, not at the top of the project
+            const nextVideo = blurRegions !== undefined
+              ? { ...activeJob.project.video, blurRegions }
+              : activeJob.project.video;
+            handleUpdateProject(withTimelineLength({ ...activeJob.project, ...patch, video: nextVideo }));
+          }}
           canUndo={canUndo}
           canRedo={canRedo}
           onUndo={handleUndo}
           onRedo={handleRedo}
+          onSelectTrack={(track) => {
+            if (track === 'cap') {
+              if (activeTab === 'media') setActiveTab('captions');
+            } else if (track === 'emo') {
+              setActiveTab('emojis');
+            } else if (track === 'vid' || track === 'voc' || track === 'mus') {
+              setActiveTab('media');
+            }
+          }}
         />
       </div>
 

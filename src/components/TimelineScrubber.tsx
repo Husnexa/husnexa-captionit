@@ -23,10 +23,11 @@ import {
   Music,
   AudioLines,
   Blend,
+  Droplets,
   Undo2,
   Redo2,
 } from 'lucide-react';
-import { AudioClip, Caption, EmojiSegment, LayerSettings, MediaItem, VideoClip, Word } from '../types/studio';
+import { AudioClip, BlurRegion, Caption, EmojiSegment, LayerSettings, MediaItem, VideoClip, Word } from '../types/studio';
 import { captionNeedsCheck } from './CaptionEditorPanel';
 import { mergeCaptionWithNext } from '../utils/urduSegmenter';
 import {
@@ -76,6 +77,7 @@ export interface TimelinePatch {
   clips?: VideoClip[];
   audioClips?: AudioClip[];
   media?: MediaItem[];
+  blurRegions?: BlurRegion[];
 }
 
 interface TimelineScrubberProps {
@@ -90,6 +92,7 @@ interface TimelineScrubberProps {
   media: MediaItem[];
   videoClips: VideoClip[];
   audioClips: AudioClip[];
+  blurRegions?: BlurRegion[];
   onSeek: (timeSec: number) => void;
   /** One change to the timeline (as one undo step). */
   onUpdateTimeline: (patch: TimelinePatch) => void;
@@ -97,11 +100,13 @@ interface TimelineScrubberProps {
   canRedo?: boolean;
   onUndo?: () => void;
   onRedo?: () => void;
+  /** Context-aware inspector auto-switching on timeline track selection */
+  onSelectTrack?: (track: TrackId) => void;
 }
 
-type RowId = 'cap' | 'emo' | 'vid' | 'aud' | 'voc' | 'mus';
-const ROWS: RowId[] = ['cap', 'emo', 'vid', 'aud', 'voc', 'mus'];
-const DEFAULT_ROW_H: Record<RowId, number> = { cap: 50, emo: 28, vid: 44, aud: 30, voc: 34, mus: 34 };
+type RowId = 'cap' | 'emo' | 'blur' | 'vid' | 'aud' | 'voc' | 'mus';
+const ROWS: RowId[] = ['cap', 'emo', 'blur', 'vid', 'aud', 'voc', 'mus'];
+const DEFAULT_ROW_H: Record<RowId, number> = { cap: 50, emo: 28, blur: 28, vid: 44, aud: 30, voc: 34, mus: 34 };
 const CLIP_TRACKS: TrackId[] = ['vid', 'voc', 'mus'];
 const MIN_ROW_H = 22;
 const MAX_ROW_H = 160;
@@ -324,6 +329,11 @@ const TONES: Record<TrackId, { base: string; active: string; selected: string }>
     active: 'bg-emerald-500/30 border-emerald-400',
     selected: 'bg-emerald-500/35 border-emerald-300 ring-1 ring-emerald-300 z-10',
   },
+  blur: {
+    base: 'bg-cyan-500/20 border-cyan-400/60 text-cyan-100 hover:bg-cyan-500/30',
+    active: 'bg-cyan-500/35 border-cyan-300 text-cyan-50',
+    selected: 'bg-cyan-500/40 border-amber-300 text-cyan-50 ring-2 ring-amber-300 z-10',
+  },
   vid: {
     base: 'bg-transparent border-violet-400/60 text-ink hover:border-violet-300',
     active: 'bg-transparent border-violet-300 text-ink',
@@ -457,7 +467,12 @@ type Drag =
   | { type: 'marquee'; startT: number; startY: number; startX: number; moved: boolean; base: Set<string> }
   | { type: 'row'; row: RowId; startY: number; startH: number };
 
-const TRACK_ROW: Record<TrackId, RowId> = { cap: 'cap', emo: 'emo', vid: 'vid', voc: 'voc', mus: 'mus' };
+/** Moves a blur area's face track in time (its keys are timeline seconds). */
+function shiftBlurTrack(track: NonNullable<BlurRegion['track']>, delta: number): NonNullable<BlurRegion['track']> {
+  return track.map((k) => ({ ...k, t: Math.round((k.t + delta) * 100) / 100 }));
+}
+
+const TRACK_ROW: Record<TrackId, RowId> = { cap: 'cap', emo: 'emo', blur: 'blur', vid: 'vid', voc: 'voc', mus: 'mus' };
 
 export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   jobId,
@@ -470,12 +485,14 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   media,
   videoClips,
   audioClips,
+  blurRegions = [],
   onSeek,
   onUpdateTimeline,
   canUndo,
   canRedo,
   onUndo,
   onRedo,
+  onSelectTrack,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<Drag | null>(null);
@@ -585,6 +602,15 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   // ---- Tracks -------------------------------------------------------------
   const sortedCaps = useMemo(() => [...captions].sort((a, b) => a.start - b.start), [captions]);
   const sortedEmos = useMemo(() => [...emojiSegments].sort((a, b) => a.start - b.start), [emojiSegments]);
+  const sortedBlurs = useMemo<TimedItem[]>(
+    () =>
+      blurRegions.map((b) => ({
+        id: b.id,
+        start: typeof b.start === 'number' ? b.start : 0,
+        end: typeof b.end === 'number' ? b.end : safeDuration,
+      })).sort((a, b) => a.start - b.start),
+    [blurRegions, safeDuration]
+  );
   const clipItems = useCallback(
     (list: (VideoClip | AudioClip)[]): TimedItem[] =>
       [...list]
@@ -598,11 +624,12 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     () => ({
       cap: sortedCaps,
       emo: sortedEmos,
+      blur: sortedBlurs,
       vid: clipItems(videoClips),
       voc: clipItems(voiceClips),
       mus: clipItems(musicClips),
     }),
-    [sortedCaps, sortedEmos, clipItems, videoClips, voiceClips, musicClips]
+    [sortedCaps, sortedEmos, sortedBlurs, clipItems, videoClips, voiceClips, musicClips]
   );
   const activeId = (track: TrackId) => {
     const list = tracks[track] ?? [];
@@ -750,6 +777,23 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         return { ...s, start: r.start, end: r.end };
       });
       if (emoChanged) patch.emojiSegments = nextEmos;
+      let blurChanged = false;
+      const nextBlurs = blurRegions.map((b) => {
+        const r = ranges.get(itemKey('blur', b.id));
+        const curStart = typeof b.start === 'number' ? b.start : 0;
+        const curEnd = typeof b.end === 'number' ? b.end : safeDuration;
+        if (!r || (r.start === curStart && r.end === curEnd)) return b;
+        blurChanged = true;
+        // A moved (not trimmed) "Follow face" area takes its face track along in time
+        const moved = Math.abs(r.end - r.start - (curEnd - curStart)) < 0.005;
+        return {
+          ...b,
+          start: round2(r.start),
+          end: round2(r.end),
+          ...(moved && b.track ? { track: shiftBlurTrack(b.track, r.start - curStart) } : {}),
+        };
+      });
+      if (blurChanged) patch.blurRegions = nextBlurs;
       let clipsChanged = false;
       const retime = <T extends VideoClip | AudioClip>(c: T, track: TrackId): T => {
         const r = ranges.get(itemKey(track, c.id));
@@ -763,7 +807,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       if (Object.keys(patch).length) onUpdateTimeline(patch);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [captions, emojiSegments, videoClips, audioClips, mediaById, media, onUpdateTimeline]
+    [captions, emojiSegments, blurRegions, videoClips, audioClips, mediaById, media, safeDuration, onUpdateTimeline]
   );
 
   const editableSelection = useMemo(
@@ -801,8 +845,10 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         setSelection(next);
       } else if (!selection.has(key)) {
         setSelection(new Set([key]));
+        onSelectTrack?.(track);
       } else {
         collapseOnClick = selection.size > 1;
+        onSelectTrack?.(track);
       }
       capture(e);
       dragRef.current = {
@@ -823,6 +869,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       if (!c?.words?.[idx]) return;
       capture(e);
       setSelection(new Set([itemKey('cap', capId)]));
+      onSelectTrack?.('cap');
       dragRef.current = { type: 'tick', capId, idx };
       setWordDrag({ capId, idx, t: c.words[idx].start });
     },
@@ -991,6 +1038,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     selectedOnly?.track === 'cap' ? captions.find((c) => c.id === selectedOnly.id) : undefined;
   const selectedEmoji =
     selectedOnly?.track === 'emo' ? emojiSegments.find((s) => s.id === selectedOnly.id) : undefined;
+  const selectedBlur =
+    selectedOnly?.track === 'blur' ? blurRegions.find((b) => b.id === selectedOnly.id) : undefined;
   const selectedClip: { track: TrackId; clip: VideoClip | AudioClip } | null = useMemo(() => {
     if (!selectedOnly || !CLIP_TRACKS.includes(selectedOnly.track)) return null;
     const clip =
@@ -1024,8 +1073,12 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       : !selectedClip && activeCaption && currentTime > activeCaption.start + MIN_LEN / 2 && currentTime < activeCaption.end - MIN_LEN / 2
       ? activeCaption
       : undefined;
+  const blurSplitTarget =
+    selectedBlur && currentTime > (selectedBlur.start ?? 0) + MIN_LEN / 2 && currentTime < (selectedBlur.end ?? safeDuration) - MIN_LEN / 2
+      ? selectedBlur
+      : undefined;
   const clipSplit = selectedClip && !isLocked(selectedClip.track) ? splitClip(selectedClip.clip, currentTime, 'x') : null;
-  const canSplit = (!!captionSplitTarget && !capLayer.locked) || !!clipSplit;
+  const canSplit = (!!captionSplitTarget && !capLayer.locked) || !!clipSplit || !!blurSplitTarget;
 
   const splitAtPlayhead = useCallback(() => {
     if (selectedClip && !isLocked(selectedClip.track)) {
@@ -1035,6 +1088,23 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         list.flatMap((c) => (c.id === selectedClip.clip.id ? (halves as unknown as T[]) : [c]));
       onUpdateTimeline(clipPatch(swap(videoClips), swap(audioClips)));
       setSelection(new Set([itemKey(selectedClip.track, halves[1].id)]));
+      return;
+    }
+    if (blurSplitTarget) {
+      const t = round2(currentTime);
+      const left: BlurRegion = {
+        ...blurSplitTarget,
+        end: t,
+        track: blurSplitTarget.track?.filter((k) => k.t <= t),
+      };
+      const right: BlurRegion = {
+        ...blurSplitTarget,
+        id: newId('blur'),
+        start: t,
+        track: blurSplitTarget.track?.filter((k) => k.t >= t),
+      };
+      onUpdateTimeline({ blurRegions: blurRegions.flatMap((b) => (b.id === blurSplitTarget.id ? [left, right] : [b])) });
+      setSelection(new Set([itemKey('blur', right.id)]));
       return;
     }
     const target = captionSplitTarget;
@@ -1060,7 +1130,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     onUpdateTimeline({ captions: captions.flatMap((c) => (c.id === target.id ? [left, right] : [c])) });
     setSelection(new Set([itemKey('cap', right.id)]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedClip, captionSplitTarget, capLayer.locked, currentTime, captions, videoClips, audioClips, isLocked, onUpdateTimeline]);
+  }, [selectedClip, captionSplitTarget, blurSplitTarget, capLayer.locked, currentTime, captions, blurRegions, videoClips, audioClips, isLocked, onUpdateTimeline]);
 
   const addCaptionAtPlayhead = useCallback(() => {
     if (capLayer.locked) return;
@@ -1082,6 +1152,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     const patch: TimelinePatch = {};
     if (captions.some((c) => gone('cap', c.id))) patch.captions = captions.filter((c) => !gone('cap', c.id));
     if (emojiSegments.some((s) => gone('emo', s.id))) patch.emojiSegments = emojiSegments.filter((s) => !gone('emo', s.id));
+    if (blurRegions.some((b) => gone('blur', b.id))) patch.blurRegions = blurRegions.filter((b) => !gone('blur', b.id));
     const nextVideo = videoClips.filter((c) => !gone('vid', c.id));
     const nextAudio = audioClips.filter((c) => !gone(c.role === 'music' ? 'mus' : 'voc', c.id));
     if (nextVideo.length !== videoClips.length || nextAudio.length !== audioClips.length) {
@@ -1090,7 +1161,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     onUpdateTimeline(patch);
     setSelection(new Set());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editableSelection, captions, emojiSegments, videoClips, audioClips, onUpdateTimeline]);
+  }, [editableSelection, captions, emojiSegments, blurRegions, videoClips, audioClips, onUpdateTimeline]);
 
   const duplicateSelected = useCallback(() => {
     if (editableSelection.size === 0) return false;
@@ -1107,6 +1178,15 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       const added = out.emo.map((d) => ({ ...emojiSegments.find((s) => s.id === d.from)!, id: newId('em'), start: d.start, end: d.end }));
       patch.emojiSegments = [...emojiSegments, ...added].sort((a, b) => a.start - b.start);
       newKeys.push(...added.map((s) => itemKey('emo', s.id)));
+    }
+    if (out.blur.length) {
+      const added = out.blur.map((d) => {
+        const src = blurRegions.find((b) => b.id === d.from)!;
+        const shift = d.start - (src.start ?? 0);
+        return { ...src, id: newId('blur'), start: d.start, end: d.end, ...(src.track ? { track: shiftBlurTrack(src.track, shift) } : {}) };
+      });
+      patch.blurRegions = [...blurRegions, ...added];
+      newKeys.push(...added.map((b) => itemKey('blur', b.id)));
     }
     const copyClips = <T extends VideoClip | AudioClip>(list: T[], dups: { from: string; start: number; id: string }[], track: TrackId) => {
       const added = dups.map((d) => ({ ...list.find((c) => c.id === d.from)!, id: newId('clip'), start: d.start }));
@@ -1126,7 +1206,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     setSelection(new Set(newKeys));
     return true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editableSelection, tracks, safeDuration, captions, emojiSegments, videoClips, audioClips, onUpdateTimeline]);
+  }, [editableSelection, tracks, safeDuration, captions, emojiSegments, blurRegions, videoClips, audioClips, onUpdateTimeline]);
   const canDuplicate = useMemo(
     () => editableSelection.size > 0 && !!duplicateAfter(tracks, editableSelection, safeDuration + 600, () => 'x'),
     [editableSelection, tracks, safeDuration]
@@ -1154,6 +1234,17 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
 
   const setEdgeToPlayhead = useCallback(
     (edge: 'start' | 'end') => {
+      if (selectedBlur) {
+        const b = selectedBlur;
+        const curStart = b.start ?? 0;
+        const curEnd = b.end ?? safeDuration;
+        const start = edge === 'start' ? clamp(currentTime, 0, curEnd - MIN_LEN) : curStart;
+        const end = edge === 'end' ? clamp(currentTime, curStart + MIN_LEN, safeDuration) : curEnd;
+        onUpdateTimeline({
+          blurRegions: blurRegions.map((x) => (x.id === b.id ? { ...x, start: round2(start), end: round2(end) } : x)),
+        });
+        return;
+      }
       if (!selectedCaption || capLayer.locked) return;
       const idx = sortedCaps.findIndex((c) => c.id === selectedCaption.id);
       const c = selectedCaption;
@@ -1163,7 +1254,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       const end = edge === 'end' ? clamp(currentTime, c.start + MIN_LEN, nextStart) : c.end;
       onUpdateTimeline({ captions: captions.map((x) => (x.id === c.id ? retimeCaption(x, round2(start), round2(end)) : x)) });
     },
-    [selectedCaption, capLayer.locked, sortedCaps, safeDuration, currentTime, captions, onUpdateTimeline]
+    [selectedBlur, selectedCaption, capLayer.locked, blurRegions, sortedCaps, safeDuration, currentTime, captions, onUpdateTimeline]
   );
 
   const mergeSelectedWithNext = useCallback(() => {
@@ -1444,6 +1535,41 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     [sortedEmos, draft, pxPerSec, selection, activeEmoId, emoLayer.locked, emoLayer.hidden, blockApi]
   );
 
+  const activeBlurId = activeId('blur');
+  const blurBlocks = useMemo(
+    () =>
+      sortedBlurs.map((item, idx) => {
+        const key = itemKey('blur', item.id);
+        const r = draft?.get(key) ?? item;
+        const region = blurRegions.find((b) => b.id === item.id);
+        const modeLabel = region?.mode === 'pixelate' ? 'Pixelate' : 'Blur';
+        const shapeLabel = region?.shape === 'ellipse' ? 'Oval' : 'Box';
+        return (
+          <Block
+            key={item.id}
+            track="blur"
+            id={item.id}
+            start={r.start}
+            end={r.end}
+            pxPerSec={pxPerSec}
+            selected={selection.has(key)}
+            active={item.id === activeBlurId}
+            locked={false}
+            hidden={false}
+            rough={false}
+            label={`💧 ${modeLabel} ${idx + 1} (${shapeLabel})`}
+            title={`${modeLabel} Area ${idx + 1} (${shapeLabel}): ${r.start.toFixed(1)}s – ${r.end.toFixed(1)}s`}
+            origStart={item.start}
+            origEnd={item.end}
+            wordDragIdx={-1}
+            wordDragT={0}
+            api={blockApi}
+          />
+        );
+      }),
+    [sortedBlurs, draft, pxPerSec, selection, activeBlurId, blurRegions, blockApi]
+  );
+
   const clipBlocks = (track: TrackId, list: (VideoClip | AudioClip)[], locked: boolean, muted: boolean) =>
     list.map((c) => {
       const key = itemKey(track, c.id);
@@ -1578,6 +1704,26 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
             {layer.hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
           </button>
           {lockBtn(!!layer.locked, name.toLowerCase(), () => toggle('locked'))}
+        </>
+      );
+    }
+    if (row === 'blur') {
+      if (compact) {
+        return shell(
+          <div className="flex items-center justify-center w-full" title="Blur & pixelate areas across time">
+            <Droplets className="w-3.5 h-3.5 text-cyan-400" />
+          </div>
+        );
+      }
+      return shell(
+        <>
+          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 bg-cyan-500/15 text-cyan-400 border-cyan-500/25">💧</span>
+          <span className="min-w-0 flex-1 truncate font-medium">Blur</span>
+          {blurRegions.length > 0 && (
+            <span className="text-[10px] px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 font-mono">
+              {blurRegions.length}
+            </span>
+          )}
         </>
       );
     }
@@ -1832,6 +1978,55 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     </div>
   );
 
+  const blurInspector = selectedBlur && (
+    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-lg border border-slate-800 bg-panel px-2.5 py-1.5 text-[11px] text-slate-300">
+      <div className="flex items-center gap-2">
+        <span className="text-base select-none">💧</span>
+        <span className="font-semibold text-slate-100">
+          {selectedBlur.mode === 'pixelate' ? 'Pixelate Area' : 'Blur Area'}
+        </span>
+        <span className="font-mono tabular-nums text-slate-400">
+          {(selectedBlur.start ?? 0).toFixed(2)}s – {(selectedBlur.end ?? safeDuration).toFixed(2)}s (
+          {((selectedBlur.end ?? safeDuration) - (selectedBlur.start ?? 0)).toFixed(2)}s)
+        </span>
+      </div>
+      <div className="flex items-center gap-2">
+        <label className="flex items-center gap-1.5 text-slate-300">
+          Mode
+          <select
+            value={selectedBlur.mode}
+            onChange={(e) => {
+              const nextMode = e.target.value as 'blur' | 'pixelate';
+              onUpdateTimeline({
+                blurRegions: blurRegions.map((b) => (b.id === selectedBlur.id ? { ...b, mode: nextMode } : b)),
+              });
+            }}
+            className="rounded-md border border-slate-700 bg-app px-1.5 py-0.5 text-[11px] text-slate-100"
+          >
+            <option value="blur">Blur</option>
+            <option value="pixelate">Pixelate</option>
+          </select>
+        </label>
+        <button
+          type="button"
+          onClick={() => onSeek(selectedBlur.start ?? 0)}
+          className="px-2.5 py-0.5 rounded bg-slate-800/80 hover:bg-slate-800 text-slate-200 text-xs transition-colors"
+          title="Jump playhead to start of this blur"
+        >
+          Jump here
+        </button>
+        <button
+          type="button"
+          onClick={deleteSelected}
+          className="p-1 rounded text-red-400 hover:bg-red-500/10 transition-colors"
+          title="Delete this blur area (Delete)"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div className="bg-app border-t border-slate-800 select-none">
       <div
@@ -1988,7 +2183,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           </div>
         </div>
 
-        {!collapsed && (inspector || emojiInspector)}
+        {!collapsed && (inspector || emojiInspector || blurInspector)}
 
         <div
           ref={scrollRef}
@@ -2041,6 +2236,16 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               </>
             )}
             {rowTrack('emo', emojiBlocks)}
+            {rowTrack(
+              'blur',
+              blurRegions.length === 0 ? (
+                <span className="sticky left-2 top-1/2 -translate-y-1/2 inline-block text-[10px] text-slate-500 pointer-events-none">
+                  Click &quot;Blur&quot; on the video stage to blur areas
+                </span>
+              ) : (
+                blurBlocks
+              )
+            )}
             {rowTrack(
               'vid',
               <>

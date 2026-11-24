@@ -48,6 +48,7 @@ export function framingSnapshot(video: VideoMetadata): Partial<VideoMetadata> {
     zoom: video.zoom,
     panX: video.panX,
     panY: video.panY,
+    cornerRadius: video.cornerRadius,
   };
 }
 

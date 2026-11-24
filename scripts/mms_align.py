@@ -44,7 +44,7 @@ MIN_AGREE = 0.7  # share of a phrase's words that must agree
 MIN_SCORE = 0.04  # floor on the model's own confidence, to rule out pure noise
 NEG = -1e30
 
-LANG_CODES = {"ur": "urd", "pa": "pan", "pa-Arab": "urd", "pa-Guru": "pan", "hi": "hin", "auto": "urd"}
+LANG_CODES = {"ur": "urd", "pa": "pan", "pa-Arab": "urd", "pa-Guru": "pan", "hi": "hin", "auto": "urd", "quran": "ara", "ar": "ara"}
 
 
 def log(msg: str) -> None:

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Search, Check, LayoutGrid, Columns } from 'lucide-react';
+import { X, Search, Check, LayoutGrid, Columns, Sparkles, Wand2 } from 'lucide-react';
 import { Caption, CaptionsProject, StyleConfig } from '../types/studio';
 import { STYLE_CATEGORIES, STYLE_PACKS, StyleCategory, StylePack } from '../utils/stylePacks';
 import { drawStylePreview, PREVIEW_HEIGHT, PREVIEW_WIDTH } from '../utils/stylePreview';
@@ -246,8 +246,109 @@ export const StyleGallery: React.FC<{
 
   const customNames = Object.keys(customPresets);
 
+  const handleMagicPolish = (presetId: string = 'drama-brush') => {
+    const pack = STYLE_PACKS.find((p) => p.id === presetId) || STYLE_PACKS[0];
+    onApply(pack);
+  };
+
   return (
     <div className="space-y-2.5">
+      {/* 1-Click Magic Polish & Viral Presets Hero Bar */}
+      <div className="p-3 rounded-xl bg-gradient-to-r from-amber-500/15 via-rose-500/10 to-indigo-500/15 border border-amber-500/30 space-y-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5">
+            <Wand2 className="w-4 h-4 text-amber-400 animate-pulse" />
+            <span className="text-xs font-bold text-amber-200">Magic Polish (1-Click Viral Reels)</span>
+          </div>
+          <span className="text-[10px] text-amber-300/80 bg-amber-500/15 px-2 py-0.5 rounded-full font-mono border border-amber-500/30">
+            CapCut &amp; Reels Grade
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Primary Magic Button */}
+          <button
+            type="button"
+            onClick={() => handleMagicPolish('drama-brush')}
+            className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md transition-all active:scale-95"
+            title="Auto-apply trending Pakistani drama acrylic brush banner, quotes & emojis, and warm cinematic tone"
+          >
+            <Sparkles className="w-3.5 h-3.5 fill-current" />
+            <span>✨ Polish Short</span>
+          </button>
+
+          {/* Quick Viral Presets */}
+          <button
+            type="button"
+            onClick={() => handleMagicPolish('drama-brush')}
+            className={`px-2 py-1 rounded-md border text-[11px] font-medium flex items-center gap-1 transition-all ${
+              activePack?.id === 'drama-brush'
+                ? 'bg-amber-500/25 border-amber-400 text-amber-200 font-semibold'
+                : 'bg-slate-900/80 hover:bg-slate-800 border-slate-700/80 text-slate-300'
+            }`}
+            title="Acrylic paint brush banner + quoted emojis"
+          >
+            <span>🔥</span>
+            <span>Drama Brush</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleMagicPolish('torn-parchment')}
+            className={`px-2 py-1 rounded-md border text-[11px] font-medium flex items-center gap-1 transition-all ${
+              activePack?.id === 'torn-parchment'
+                ? 'bg-amber-500/25 border-amber-400 text-amber-200 font-semibold'
+                : 'bg-slate-900/80 hover:bg-slate-800 border-slate-700/80 text-slate-300'
+            }`}
+            title="Torn deckled parchment for poetry & sad shayari"
+          >
+            <span>🥀</span>
+            <span>Sad Poetry</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleMagicPolish('viral-podcast-pro')}
+            className={`px-2 py-1 rounded-md border text-[11px] font-medium flex items-center gap-1 transition-all ${
+              activePack?.id === 'viral-podcast-pro'
+                ? 'bg-amber-500/25 border-amber-400 text-amber-200 font-semibold'
+                : 'bg-slate-900/80 hover:bg-slate-800 border-slate-700/80 text-slate-300'
+            }`}
+            title="Clean high-contrast box with word pop highlight"
+          >
+            <span>🎙️</span>
+            <span>Podcast</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleMagicPolish('cyberpunk-neon')}
+            className={`px-2 py-1 rounded-md border text-[11px] font-medium flex items-center gap-1 transition-all ${
+              activePack?.id === 'cyberpunk-neon'
+                ? 'bg-amber-500/25 border-amber-400 text-amber-200 font-semibold'
+                : 'bg-slate-900/80 hover:bg-slate-800 border-slate-700/80 text-slate-300'
+            }`}
+            title="Cyberpunk glowing neon subtitles"
+          >
+            <span>✨</span>
+            <span>Neon Glow</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleMagicPolish('golden-hour-cinema')}
+            className={`px-2 py-1 rounded-md border text-[11px] font-medium flex items-center gap-1 transition-all ${
+              activePack?.id === 'golden-hour-cinema'
+                ? 'bg-amber-500/25 border-amber-400 text-amber-200 font-semibold'
+                : 'bg-slate-900/80 hover:bg-slate-800 border-slate-700/80 text-slate-300'
+            }`}
+            title="Golden hour warm cinematic glow with letterbox bars"
+          >
+            <span>🎬</span>
+            <span>Cinema Gold</span>
+          </button>
+        </div>
+      </div>
       {/* Active Template Spotlight Banner */}
       {activePack && (
         <div className="flex items-center justify-between px-3 py-1.5 bg-amber-500/10 border border-amber-500/25 rounded-lg text-xs">

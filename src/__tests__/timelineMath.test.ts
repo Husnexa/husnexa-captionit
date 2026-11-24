@@ -175,3 +175,48 @@ describe('word boundary drag', () => {
     assert.equal(setWordBoundary(caps, 'nope', 1, 1.7), caps);
   });
 });
+
+describe('blur track timeline support', () => {
+  const blurs: TimedItem[] = [
+    { id: 'b1', start: 1, end: 4 },
+    { id: 'b2', start: 2, end: 5 },
+  ];
+  const blurTracks: Tracks = { blur: blurs };
+
+  it('allows blur regions to overlap when moved', () => {
+    const r = computeDrag({
+      tracks: blurTracks,
+      grabbed: { track: 'blur', id: 'b1' },
+      selected: new Set(),
+      mode: 'move',
+      delta: 2,
+      duration: 10,
+      minLen: 0.3,
+    });
+    // b1 moves from [1, 4] to [3, 6], overlapping b2 at [2, 5]
+    assert.deepEqual(r.ranges.get('blur:b1'), { start: 3, end: 6 });
+  });
+
+  it('allows blur regions to be trimmed and extended', () => {
+    const r = computeDrag({
+      tracks: blurTracks,
+      grabbed: { track: 'blur', id: 'b1' },
+      selected: new Set(),
+      mode: 'right',
+      delta: 4,
+      duration: 10,
+      minLen: 0.3,
+    });
+    // b1 extended right from 4 to 8
+    assert.deepEqual(r.ranges.get('blur:b1'), { start: 1, end: 8 });
+  });
+
+  it('duplicates blur regions right after the selection', () => {
+    const out = duplicateAfter(blurTracks, new Set(['blur:b1']), 10, () => 'new_blur');
+    assert.ok(out);
+    assert.equal(out.blur.length, 1);
+    assert.equal(out.blur[0].from, 'b1');
+    assert.equal(out.blur[0].start, 4);
+    assert.equal(out.blur[0].end, 7);
+  });
+});
