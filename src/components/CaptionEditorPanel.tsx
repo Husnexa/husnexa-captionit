@@ -66,6 +66,8 @@ interface CaptionEditorPanelProps {
   onApplyProject?: (next: CaptionsProject) => void;
   /** The open clip's id (needed to translate its captions). */
   jobId?: string;
+  /** More tools for the tool row (e.g. "Out of sync?", which lives in the app). */
+  extraTools?: React.ReactNode;
 }
 
 /** Character pad groups: the whole Urdu alphabet, vowel marks, Punjabi/Saraiki letters, punctuation and digits. */
@@ -129,6 +131,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
   project,
   onApplyProject,
   jobId,
+  extraTools,
 }) => {
   const cursorMapRef = useRef<Record<string, number>>({});
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -678,6 +681,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             My words
           </button>
 
+          {extraTools}
         </div>
 
         <div className="flex items-center gap-2">

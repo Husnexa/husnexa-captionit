@@ -19,6 +19,7 @@ import {
   X,
   ChevronDown,
   Minimize2,
+  RectangleHorizontal,
   Smartphone,
   AlignLeft,
   AlignCenter,
@@ -799,6 +800,9 @@ interface VideoStageCompositorProps {
   seekRequest?: { time: number; token: number } | null;
   /** Context-aware navigation to studio tabs */
   onSelectTarget?: (target: 'captions' | 'style' | 'effects' | 'emojis' | 'media') => void;
+  /** Focus view (F): the video takes the whole workspace. */
+  focusMode?: boolean;
+  onToggleFocus?: () => void;
 }
 
 const ASPECT_CHOICES: { id: AspectRatioPreset; label: string; hint: string }[] = [
@@ -830,6 +834,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   onExportStateChange,
   seekRequest,
   onSelectTarget,
+  focusMode,
+  onToggleFocus,
 }) => {
   const exportFormatRef = useRef<'mp4' | 'webm'>('webm');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -897,7 +903,6 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const [frameTick, setFrameTick] = useState<number>(0);
   const stageRootRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const [aspectMenuOpen, setAspectMenuOpen] = useState<boolean>(false);
   const [showSafeZones, setShowSafeZones] = useState<boolean>(false);
   const [safeZoneChoice, setSafeZoneChoice] = useState<SafeZonePlatform | null>(readSafeZoneChoice);
   /** Ids of the covered zones the caption on screen runs into ("" = none). */
@@ -2491,33 +2496,26 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     <div ref={stageRootRef} className="flex flex-col h-full min-h-0 bg-panel border border-slate-800 rounded-xl overflow-hidden">
       {/* One slim toolbar: frame shape on the left, framing + quick tools on the right.
           The Crop and Blur bars take its place while they are open, so the video keeps its size. */}
-      <div hidden={cropEditing || stageTool === 'blur'} className="relative shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 bg-app/80">
-        <div role="radiogroup" aria-label="Frame shape" className="flex items-center rounded-lg border border-slate-700 bg-panel p-0.5">
-          {ASPECT_CHOICES.map((choice) => {
-            const selected = video.aspect === choice.id;
-            return (
-              <button
-                key={choice.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => applyAspect(choice.id)}
-                title={
-                  choice.id === 'original'
-                    ? `Keep the video's own shape (${video.nativeWidth || video.width}×${video.nativeHeight || video.height})`
-                    : choice.hint
-                }
-                className={`rounded-md px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                  selected ? 'bg-amber-500 text-on-accent' : 'text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                {choice.label}
-              </button>
-            );
-          })}
-        </div>
+      <div hidden={cropEditing || stageTool === 'blur'} className="@container relative shrink-0 flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800 bg-app/80">
+        <label className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-panel pl-2 pr-1 py-0.5" title="Frame shape">
+          <RectangleHorizontal className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+          <span className="sr-only">Frame shape</span>
+          <select
+            value={video.aspect || 'original'}
+            onChange={(e) => applyAspect(e.target.value as AspectRatioPreset)}
+            className="bg-transparent py-0.5 pr-0.5 text-[11px] font-semibold text-slate-100 focus:outline-none cursor-pointer"
+          >
+            {ASPECT_CHOICES.map((choice) => (
+              <option key={choice.id} value={choice.id}>
+                {choice.id === 'original'
+                  ? `Original (${video.nativeWidth || video.width}×${video.nativeHeight || video.height})`
+                  : `${choice.label}${choice.hint ? ` · ${choice.hint.split(':')[0]}` : ''}`}
+              </option>
+            ))}
+          </select>
+        </label>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1">
           <button
             type="button"
             onClick={() => setFramingOpen((open) => !open)}
@@ -2530,7 +2528,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             title="How the video sits inside the frame: fit, zoom and position"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
-            Framing
+            <span className="hidden @2xl:inline">Framing</span>
           </button>
 
           <button
@@ -2552,7 +2550,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             }
           >
             {faces.job?.kind === 'reframe' ? <X className="w-3.5 h-3.5" /> : <ScanFace className="w-3.5 h-3.5" />}
-            {faces.job?.kind === 'reframe' ? `${Math.round(faces.job.progress * 100)}%` : 'Auto-reframe'}
+            {faces.job?.kind === 'reframe' ? (
+              `${Math.round(faces.job.progress * 100)}%`
+            ) : (
+              <span className="hidden @2xl:inline">Auto-reframe</span>
+            )}
           </button>
 
           <button
@@ -2568,7 +2570,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             title={engine.hasPicture ? 'Cut away part of the picture' : 'Add footage to crop it'}
           >
             <Crop className="w-3.5 h-3.5" />
-            Crop
+            <span className="hidden @2xl:inline">Crop</span>
           </button>
 
           <button
@@ -2584,7 +2586,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             title={engine.hasPicture ? 'Blur the whole video or parts of it' : 'Add footage to blur it'}
           >
             <Droplets className="w-3.5 h-3.5" />
-            Blur
+            <span className="hidden @2xl:inline">Blur</span>
           </button>
 
           <button
@@ -2599,7 +2601,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             title={showSafeZones ? 'Hide the safe zone guides' : 'Show where TikTok, Reels or YouTube cover the video with their own buttons and text'}
           >
             <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Safe Zones</span>
+            <span className="hidden @2xl:inline">Safe Zones</span>
           </button>
           {showSafeZones && (
             <select
@@ -2656,6 +2658,22 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           >
             <Expand className="w-3.5 h-3.5" />
           </button>
+
+          {onToggleFocus && (
+            <button
+              type="button"
+              onClick={onToggleFocus}
+              aria-pressed={!!focusMode}
+              className={`p-1.5 rounded-md border transition-colors ${
+                focusMode
+                  ? 'border-amber-500/60 bg-amber-500/20 text-amber-300'
+                  : 'text-slate-300 hover:text-ink bg-slate-800/80 hover:bg-slate-800 border-slate-700'
+              }`}
+              title={focusMode ? 'Back to the normal view (F or Esc)' : 'Focus view: only the video and the timeline (F)'}
+            >
+              {focusMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            </button>
+          )}
         </div>
 
         {framingOpen && (
@@ -3036,7 +3054,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       )}
 
       {/* Video Canvas Area — fills available stage cleanly & supports drag-to-pan */}
-      <div className="relative flex-1 min-h-0 flex items-center justify-center p-3 bg-app-deep overflow-hidden">
+      <div className="relative flex-1 min-h-0 flex items-center justify-center p-2 bg-app-deep overflow-hidden">
         {engine.players}
 
         <div
@@ -3264,76 +3282,6 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             </div>
           )}
 
-          {/* Floating On-Stage Controls (Aspect ratio pill + Theater toggle) */}
-          {!frameExport && !isRecordingBrowser && !faces.job && (
-            <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5 select-none">
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setAspectMenuOpen((v) => !v)}
-                  className="flex items-center gap-1.5 rounded-full bg-black/75 hover:bg-black/90 backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold tracking-wide text-slate-200 hover:text-white shadow-lg border border-white/10 transition-colors"
-                  title="Change video aspect ratio"
-                >
-                  <span className="text-amber-400">🎬</span>
-                  <span>{video.aspect || '9:16'}</span>
-                  <ChevronDown className="w-3 h-3 text-slate-400" />
-                </button>
-
-                {aspectMenuOpen && (
-                  <div className="absolute left-0 mt-1.5 w-48 rounded-xl bg-slate-900/95 backdrop-blur-md border border-slate-700/80 shadow-2xl p-1.5 z-30 space-y-0.5">
-                    <p className="px-2 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                      Aspect Ratio
-                    </p>
-                    {ASPECT_CHOICES.map((choice) => (
-                      <button
-                        key={choice.id}
-                        type="button"
-                        onClick={() => {
-                          onUpdateVideoMeta?.({ aspect: choice.id });
-                          setAspectMenuOpen(false);
-                        }}
-                        className={`w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors ${
-                          (video.aspect || 'original') === choice.id
-                            ? 'bg-amber-500 text-on-accent font-semibold'
-                            : 'text-slate-300 hover:bg-slate-800'
-                        }`}
-                      >
-                        <span>{choice.label}</span>
-                        {choice.hint && (
-                          <span className="text-[10px] opacity-70 truncate max-w-[80px]">
-                            {choice.hint.split(':')[0]}
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                className="flex items-center justify-center h-6 w-6 rounded-full bg-black/75 hover:bg-black/90 backdrop-blur-md text-slate-300 hover:text-white shadow-lg border border-white/10 transition-colors"
-                title={isFullscreen ? 'Exit full screen' : 'Full screen stage'}
-              >
-                {isFullscreen ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
-              </button>
-            </div>
-          )}
-
-          {/* Active playback badge on the video canvas */}
-          {isPlaying && !frameExport && !isRecordingBrowser && !faces.job && (
-            <div
-              aria-label="Video is playing"
-              className="pointer-events-none absolute top-3 right-3 z-20 flex items-center gap-1.5 rounded-full bg-black/75 backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold tracking-wider text-amber-300 shadow-lg border border-white/10 select-none"
-            >
-              <span className="relative flex h-2 w-2 shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500" />
-              </span>
-              <span>PLAYING</span>
-            </div>
-          )}
         </div>
 
       </div>
@@ -3426,7 +3374,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           position apply to every caption, so it stays in place the whole time (no layout jumps). */}
       {showQuickBar && (
         <div
-          className="shrink-0 flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 bg-panel border-t border-slate-800 text-xs text-slate-200 select-none"
+          className="@container shrink-0 flex flex-wrap items-center justify-center gap-1 px-2 py-1 bg-panel border-t border-slate-800 text-xs text-slate-200 select-none"
           aria-label="Caption quick settings"
         >
           {/* Urdu Font Selector */}
@@ -3435,7 +3383,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             <select
               value={style.fontFamily}
               onChange={(e) => onUpdateStyle?.({ fontFamily: e.target.value })}
-              className="bg-slate-800/90 hover:bg-slate-800 text-slate-100 text-[11px] font-medium rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:border-amber-400 cursor-pointer max-w-[110px] truncate"
+              className="bg-slate-800/90 hover:bg-slate-800 text-slate-100 text-[11px] font-medium rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:border-amber-400 cursor-pointer max-w-[96px] truncate"
               title="Quick change Urdu font"
             >
               <option value="Noto Nastaliq Urdu">Noto Nastaliq</option>
@@ -3506,10 +3454,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                       ? 'bg-amber-500 text-slate-950 font-bold shadow-sm'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-slate-100'
                   }`}
-                  title={`Switch look to ${item.label}`}
+                  title={`Caption look: ${item.label}`}
                 >
-                  <span>{item.icon}</span>
-                  <span className="hidden sm:inline">{item.label}</span>
+                  <span aria-hidden="true">{item.icon}</span>
+                  <span className="sr-only">{item.label}</span>
                 </button>
               );
             })}
@@ -3632,7 +3580,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               title="Open Urdu caption text editor"
             >
               <span>✏️</span>
-              <span className="hidden sm:inline">Edit Text</span>
+              <span className="hidden @2xl:inline">Edit Text</span>
             </button>
           )}
 

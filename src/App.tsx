@@ -70,7 +70,7 @@ const HISTORY_LIMIT = 60;
 const WHISPER_NOTE_KEY = 'ucs.whisperNote.closed';
 const LITE_NOTE_KEY = 'ucs.liteModelNote.closed';
 const STAGE_PCT_KEY = 'ucs.layout.stagePct';
-const STAGE_PCT_DEFAULT = 41.7; // the old 5-of-12 columns
+const STAGE_PCT_DEFAULT = 50; // the video and the editor share the width equally (was 41.7%)
 const STAGE_PCT_MIN = 28;
 const STAGE_PCT_MAX = 65;
 function clampStagePct(value: number): number {
@@ -966,19 +966,6 @@ export default function App() {
                   <span className="hidden md:inline">Projects</span>
                 </button>
 
-                {!activeJob.sampleType && (
-                  <button
-                    type="button"
-                    onClick={handleDeleteActiveJob}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700/80 bg-app px-2 py-1.5 text-xs font-medium text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 hover:border-rose-500/30 transition-colors"
-                    title={`Delete current project "${activeJob.title}"`}
-                    aria-label="Delete current project"
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-rose-400" />
-                    <span className="hidden lg:inline">Delete</span>
-                  </button>
-                )}
-
                 <span
                   role="status"
                   aria-live="polite"
@@ -1002,7 +989,7 @@ export default function App() {
 
         {/* Zone 2: Navigation Steps */}
         {!showWelcome && (
-          <div className="hidden lg:flex items-center justify-center">
+          <div className="hidden xl:flex items-center justify-center">
             <StepBar
               step={flowStep}
               hasCaptions={hasCaptions}
@@ -1026,24 +1013,7 @@ export default function App() {
             <>
               <div className="hidden sm:flex items-center gap-1 rounded-lg border border-slate-800 bg-app px-1 py-0.5">
                 <UndoRedo canUndo={canUndo} canRedo={canRedo} onUndo={handleUndo} onRedo={handleRedo} />
-                <span className="mx-0.5 h-4 w-px bg-slate-800" />
-                <SyncHelper onShift={handleShiftAll} resetKey={activeJob.id} />
               </div>
-
-              <button
-                type="button"
-                onClick={() => setIsFocusMode((f) => !f)}
-                aria-pressed={isFocusMode}
-                className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                  isFocusMode
-                    ? 'border-amber-500/60 bg-amber-500/20 text-amber-300 shadow-sm font-semibold'
-                    : 'border-slate-700 bg-app text-slate-300 hover:bg-slate-800'
-                }`}
-                title={isFocusMode ? 'Exit Zen focus mode (F or Esc)' : 'Zen focus mode: collapse side panels for full-screen preview (F)'}
-              >
-                {isFocusMode ? <Minimize2 className="w-3.5 h-3.5 text-amber-400" /> : <Maximize2 className="w-3.5 h-3.5 text-amber-400" />}
-                <span className="hidden xl:inline">{isFocusMode ? 'Normal View' : 'Focus'}</span>
-              </button>
 
               {hasCaptions && !redoOpen && !isTranscribing ? (
                 <button
@@ -1257,19 +1227,6 @@ export default function App() {
       >
         {/* Left: Video Preview Stage */}
         <div className="h-[500px] sm:h-[560px] lg:h-full min-h-0 flex flex-col overflow-hidden relative">
-          {isFocusMode && (
-            <div className="absolute top-3 right-3 z-30">
-              <button
-                type="button"
-                onClick={() => setIsFocusMode(false)}
-                className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-900/90 text-amber-300 border border-amber-500/50 shadow-xl backdrop-blur-md flex items-center gap-1.5 hover:bg-slate-800 transition-all"
-                title="Exit Focus Mode (F or Esc)"
-              >
-                <Minimize2 className="w-3.5 h-3.5" />
-                <span>Exit Focus (F)</span>
-              </button>
-            </div>
-          )}
           <VideoStageCompositor
             project={activeJob.project}
             currentTime={currentTime}
@@ -1311,6 +1268,8 @@ export default function App() {
               )
             }
             onSelectTarget={setActiveTab}
+            focusMode={isFocusMode}
+            onToggleFocus={() => setIsFocusMode((f) => !f)}
           />
         </div>
 
@@ -1608,6 +1567,7 @@ export default function App() {
               <div className="flex-1 min-h-0 overflow-hidden">
                 {activeTab === 'captions' && (
                   <CaptionEditorPanel
+                    extraTools={<SyncHelper onShift={handleShiftAll} resetKey={activeJob.id} />}
                     captions={activeJob.project.captions}
                     videoDuration={activeJob.project.video.duration}
                     currentTime={currentTime}

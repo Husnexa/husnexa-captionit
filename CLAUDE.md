@@ -212,6 +212,11 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 - **Presets** (`exportPresets.ts`, export step "Made for"): TikTok / Instagram Reels / YouTube Shorts (9:16, Fill + blur bars) and YouTube 16:9 (Fit); `presetPatch` sets shape, size, fit and blur bars and resets zoom/pan.
 - **Batch** ("Save several sizes at once", ticks from 9:16 / 1:1 / 4:5 / 16:9): `exportRequest.batch` makes `VideoStageCompositor.runBatchExport` apply each ratio (`batchPatch`), wait for the stage to re-render with the new size, run `handleFrameExport(fileName)` (via `frameExportRef`, so it uses the fresh closure) and download `urdu_captioned_video_<ratio>.mp4`; afterwards `framingSnapshot` puts the original shape and framing back. It stops at the first failure or Cancel (`exportOutcomeRef`) and needs the frame-by-frame saver (no real-time fallback). Progress text is prefixed "Video 2 of 3 (1:1): ".
 
+### A12. Layout
+- Top bar: project menu, language chip, Projects, Saved, step pills (only from 1280 px wide; "Next: Save video" covers narrower windows), Undo/Redo, Redo captions, Help, ⋯ (Delete project lives in ⋯). "Out of sync?" (`SyncHelper`) is in the caption tool row (`CaptionEditorPanel` `extraTools`).
+- Video toolbar: one row, a container query (`@container`, labels from `@2xl`) shows the words only when there is room: frame shape dropdown (`applyAspect`, sets the frame size too), Framing, Auto-reframe, Crop, Blur, Safe Zones, captions-only, snapshot, full screen, Focus view (F; `focusMode`/`onToggleFocus` from App). Nothing floats over the video (the old shape chip and PLAYING badge were removed).
+- The video and the editor split the width 50/50 by default (`STAGE_PCT_DEFAULT`; the divider is remembered in `ucs.layout.stagePct`, double-click resets it).
+
 ### B. Manual Video Aspect Ratio & Framing (`VideoStageCompositor.tsx` & `StyleAndEmojiPanel.tsx`)
 - Uploaded videos default to **`original`** (preserving their exact native width & height without forced 9:16 cropping).
 - Users can switch at any time between `Original`, `9:16`, `1:1`, `4:5`, and `16:9`.
