@@ -22,6 +22,7 @@ import {
 } from './src/types/studio';
 import { kindFromName, speechMixPlan } from './src/utils/clipTimeline';
 import { applyStylePack, STYLE_PACKS } from './src/utils/stylePacks';
+import { buildQuranCorpus, matchQuranLines, type QuranCorpus } from './src/utils/quranMatch';
 import {
   clampNonOverlappingCaptions,
   detectSilentGapsForEmojis,
@@ -65,6 +66,25 @@ const WAVEFORM_CACHE_ROOT = path.resolve(STORAGE_BASE, 'data', 'waveforms');
 const UPLOAD_ROOT = path.resolve(STORAGE_BASE, 'data', 'uploads');
 const FONT_ROOT = path.resolve(STORAGE_BASE, 'data', 'fonts');
 const BUNDLED_FONT_ROOT = path.resolve(process.env.UCS_APP_ROOT || process.cwd(), 'public', 'fonts');
+/** Tanzil Quran text + Urdu translation (public/quran, kept exactly as downloaded). */
+const QURAN_ROOT = path.resolve(process.env.UCS_APP_ROOT || process.cwd(), 'public', 'quran');
+let quranCorpus: QuranCorpus | null | undefined;
+function loadQuranCorpus(): QuranCorpus | null {
+  if (quranCorpus !== undefined) return quranCorpus;
+  try {
+    const text = fs.readFileSync(path.join(QURAN_ROOT, 'quran-uthmani.txt'), 'utf8');
+    let translation = '';
+    try {
+      translation = fs.readFileSync(path.join(QURAN_ROOT, 'ur.jalandhry.txt'), 'utf8');
+    } catch {}
+    quranCorpus = buildQuranCorpus(text, translation);
+    console.log(`Quran text loaded: ${quranCorpus.ayaStart.size} ayahs (Tanzil Project)`);
+  } catch (err) {
+    console.warn('Quran text (public/quran/quran-uthmani.txt) could not be read:', err);
+    quranCorpus = null;
+  }
+  return quranCorpus;
+}
 const DEFAULT_URDU_FONT = 'NotoNastaliqUrdu.ttf';
 const APP_SETTINGS_PATH = path.resolve(STORAGE_BASE, 'data', 'app-settings.json');
 fs.mkdirSync(DATA_ROOT, { recursive: true });
@@ -1178,10 +1198,15 @@ function scriptRulesFor(language: string): {
   if (language === 'quran') {
     return {
       spoken: 'recited Quranic Arabic (تلاوتِ قرآن)',
-      script: 'This audio is a Quran recitation (تلاوتِ قرآن). Identify the exact Surah and Ayah being recited. Transcribe the exact canonical Quranic text in authentic Uthmani script with full Tashkeel (اعراب: فتحة، ضمة، كسرة، شدة، سكون، مد، ألف خنجرية) and append the Ayah verse marker symbol (e.g. ۝١). Provide the authentic Urdu translation (ترجمہ) for each verse. If a part is NOT from the Quran (a dua, hadith, naat or speech), still write it with full Tashkeel and translate it, but leave the Surah_And_Ayah_Ref column EMPTY and add no verse marker. Never guess a Surah or Ayah you are not sure of: leave it empty instead.',
-      example: '0.5|4.8|بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ ۝١|شروع اللہ کے نام سے جو بڑا مہربان نہایت رحم والا ہے|الفاتحة: 1\n5.2|9.6|الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ ۝٢|سب تعریفیں اللہ ہی کے لیے ہیں جو تمام جہانوں کا پالنے والا ہے|الفاتحة: 2',
+      script:
+        'This audio is a Quran recitation (تلاوتِ قرآن). Write exactly the Arabic words that are heard (vowel marks optional) and, for each line, the Surah and Ayah number as "surah:ayah" (for example 2:255). The app replaces your Arabic with the verified Quran text, so write what is recited, not a text you remember. If a part is NOT from the Quran (the isti\'adha, a dua, a hadith, a naat or speech), still write it and give a short Urdu translation, but leave the reference EMPTY. Never guess a Surah or Ayah you are not sure of: leave it empty instead. Give the Bismillah its own line.',
+      example:
+        '0.3|3.9|أَعُوذُ بِاللَّهِ مِنَ الشَّيْطَانِ الرَّجِيمِ|میں شیطان مردود سے اللہ کی پناہ مانگتا ہوں|\n4.2|7.6|بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ|شروع اللہ کے نام سے|1:1\n8.0|11.4|الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ|سب تعریفیں اللہ کے لیے ہیں|1:2',
       urduScript: false,
-      verseFormat: { unit: 'Ayah (split a very long Ayah at a natural pause)', format: 'start_seconds|end_seconds|Quranic_Verse_With_Tashkeel|Urdu_Translation|Surah_And_Ayah_Ref (empty when not from the Quran)' },
+      verseFormat: {
+        unit: 'Ayah (split a very long Ayah at a natural pause; a split part keeps the same reference)',
+        format: 'start_seconds|end_seconds|Arabic_As_Heard|Urdu_Translation|surah:ayah (empty when not from the Quran)',
+      },
     };
   }
   if (language === 'hi') {
@@ -1598,6 +1623,22 @@ ${transcribed}`;
           phrase.end = Number(Math.min(opts.durationSec, Math.max(phrase.start + 0.3, phrase.end + offset)).toFixed(2));
         });
         console.log(`Transcription: corrected ${offset.toFixed(2)}s of leading silence.`);
+      }
+    }
+    if (opts.language === 'quran' && phrases.length > 0) {
+      const corpus = loadQuranCorpus();
+      if (!corpus) {
+        opts.warnings?.push('The Quran text file is missing, so these verses are as the AI wrote them: check every Ayah against a printed Mushaf.');
+      } else {
+        const matched = matchQuranLines(corpus, phrases);
+        const missed = matched.filter((m) => !m.matched).length;
+        phrases.splice(0, phrases.length, ...matched.map(({ matched: _m, ...p }) => p));
+        console.log(`Quran text: ${matched.length - missed} of ${matched.length} lines found in the Tanzil text.`);
+        if (missed > 0) {
+          opts.warnings?.push(
+            `${missed} of ${matched.length} lines were not found in the Quran text (a dua, the isti'adha, or a mishearing); they are shown as the AI heard them, without a reference. Check them.`
+          );
+        }
       }
     }
     opts.onPhrases?.(phrases.map((p) => ({ ...p })));
@@ -3372,7 +3413,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
           id: `c${idx + 1}`,
           start,
           end,
-          text: p.text,
+          text: p.display ?? p.text,
           translation: p.translation,
           // A dua has no Surah/Ayah; in Quran mode an empty reference stays empty
           ...(language === 'quran' && p.verseRef ? { verseRef: p.verseRef } : {}),
@@ -3388,11 +3429,9 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       }
       job.project.style.showTranslation = true;
       job.project.style.translationLanguage = 'Urdu';
-      warnings.push(
-        language === 'quran'
-          ? 'The verses and translation were written by AI: check every Ayah against a printed Mushaf before you publish.'
-          : 'The Arabic and the translation were written by AI: check them against a trusted book before you publish.'
-      );
+      if (language === 'ar-dua') {
+        warnings.push('The Arabic and the translation were written by AI: check them against a trusted book before you publish.');
+      }
     } else {
       if (isArabicVerseMode(language)) {
         warnings.push('Arabic with Urdu translation needs the free Gemini engine; these lines have no translation or اعراب.');

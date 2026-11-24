@@ -49,6 +49,8 @@ export interface RawPhrase {
   text: string;
   translation?: string;
   verseRef?: string;
+  /** Text to show in the caption when it differs from `text` (Quran: the Tanzil words with ayah signs). */
+  display?: string;
 }
 
 /** Parses "start|end|urdu text" lines (or "start|end|arabic verse|urdu translation|ref") into phrases. */

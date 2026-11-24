@@ -1,0 +1,2 @@
+# Tanzil Quran files must stay byte-for-byte as downloaded (no line-ending changes)
+public/quran/*.txt -text

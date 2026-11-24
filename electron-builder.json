@@ -19,7 +19,8 @@
     "scripts/mms_align_setup.py",
     "electron-main.cjs",
     "package.json",
-    "!node_modules/**/*"
+    "!node_modules/**/*",
+    "!dist/quran/**/*"
   ],
   "win": {
     "target": [
