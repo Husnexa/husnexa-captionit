@@ -744,11 +744,12 @@ function drawTitleCard(
   ctx.globalAlpha = alpha;
   ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
   ctx.shadowBlur = 18 * scale;
-  ctx.fillStyle = ov.captionColor;
+  ctx.fillStyle = ov.titleColor || ov.captionColor;
   ctx.fillText(title, W / 2, cy, maxW);
 
   ctx.shadowBlur = 0;
-  ctx.fillStyle = ov.accentColor;
+  const accent = ov.titleAccentColor || ov.accentColor;
+  ctx.fillStyle = accent;
   const lineW = textW * pose.underline;
   ctx.fillRect(W / 2 - lineW / 2, cy + titleSize * 0.75, lineW, Math.max(3, lerp(5, 4) * scale));
 
@@ -756,7 +757,7 @@ function drawTitleCard(
     ctx.font = `600 ${subSize}px ${font}`;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = 10 * scale;
-    ctx.fillStyle = ov.accentColor;
+    ctx.fillStyle = accent;
     ctx.fillText(sub, W / 2, cy + titleSize * 0.75 + subSize * 1.15, maxW);
   }
   ctx.restore();

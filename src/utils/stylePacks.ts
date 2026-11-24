@@ -1138,6 +1138,8 @@ function personalOverlay(project: CaptionsProject): Partial<OverlayConfig> {
     titleSubtext: ov.titleSubtext,
     titleSeconds: ov.titleSeconds,
     ...(ov.titleLength ? { titleLength: ov.titleLength } : {}),
+    ...(ov.titleColor ? { titleColor: ov.titleColor } : {}),
+    ...(ov.titleAccentColor ? { titleAccentColor: ov.titleAccentColor } : {}),
   };
 }
 

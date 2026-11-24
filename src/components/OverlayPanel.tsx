@@ -256,6 +256,8 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
           titleSubtext: ov.titleSubtext,
           titleSeconds: ov.titleSeconds,
           ...(ov.titleLength ? { titleLength: ov.titleLength } : {}),
+          ...(ov.titleColor ? { titleColor: ov.titleColor } : {}),
+          ...(ov.titleAccentColor ? { titleAccentColor: ov.titleAccentColor } : {}),
           progressBar: ov.progressBar,
           progressColor: ov.progressColor,
           progressPosition: ov.progressPosition,
@@ -1015,6 +1017,20 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                     placeholder="Subtitle / author name (optional)"
                     className="w-full px-3 py-2 text-xs bg-app border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500"
                   />
+                  <div>
+                    <p className="text-[11px] text-slate-400 mb-1.5">Title colour</p>
+                    <Swatches
+                      value={ov.titleColor || ov.captionColor}
+                      onChange={(hex) => patch({ titleColor: hex })}
+                    />
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-400 mb-1.5">Underline &amp; subtitle colour</p>
+                    <Swatches
+                      value={ov.titleAccentColor || ov.accentColor}
+                      onChange={(hex) => patch({ titleAccentColor: hex })}
+                    />
+                  </div>
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs text-slate-300">
                       <span>How long it stays</span>

@@ -90,6 +90,10 @@ export interface OverlayConfig {
   /** How long the opening title stays: titleSeconds, half the video, or the whole video.
    *  Left out = 'seconds'. A long title moves to the top after its intro (utils/titleCard.ts). */
   titleLength?: TitleLength;
+  /** The opening title's own colours: its text, and its underline + subtitle.
+   *  Left out = the caption colour / highlight colour (as before). */
+  titleColor?: string;
+  titleAccentColor?: string;
   /** Colour filter (see FILTERS in utils/overlayFx.ts) and how strong it is, 0 to 1. */
   filter: FilterId;
   filterAmount: number;
