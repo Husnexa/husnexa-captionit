@@ -20,8 +20,6 @@ import {
   ChevronDown,
   Minimize2,
   Smartphone,
-  Pin,
-  PinOff,
   AlignLeft,
   AlignCenter,
   AlignRight,
@@ -904,7 +902,6 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const [safeZoneChoice, setSafeZoneChoice] = useState<SafeZonePlatform | null>(readSafeZoneChoice);
   /** Ids of the covered zones the caption on screen runs into ("" = none). */
   const [safeZoneHits, setSafeZoneHits] = useState<string>('');
-  const [quickBarPinned, setQuickBarPinned] = useState<boolean>(false);
 
   useEffect(() => {
     const onChange = () => setIsFullscreen(document.fullscreenElement === stageRootRef.current);
@@ -2479,11 +2476,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const safeShapeFits = fitsSafeZoneShape(safeZoneSpec_, dims.width, dims.height);
   const safeHitIds = safeZoneHits ? safeZoneHits.split(',') : [];
 
-  const showQuickBar =
-    !cropEditing &&
-    stageTool !== 'blur' &&
-    Boolean(activeCaption) &&
-    (quickBarPinned || !isPlaying || captionHover === 'caption');
+  // The caption strip under the Play bar (hidden only while cropping or drawing blur boxes)
+  const showQuickBar = !cropEditing && stageTool !== 'blur' && project.captions.length > 0;
 
   const applyAspect = (aspect: AspectRatioPreset) => {
     const targetDims =
@@ -3042,7 +3036,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       )}
 
       {/* Video Canvas Area — fills available stage cleanly & supports drag-to-pan */}
-      <div className="relative flex-1 min-h-0 flex items-center justify-center p-3 pb-14 bg-app-deep overflow-hidden">
+      <div className="relative flex-1 min-h-0 flex items-center justify-center p-3 bg-app-deep overflow-hidden">
         {engine.players}
 
         <div
@@ -3342,236 +3336,6 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           )}
         </div>
 
-        {/* On-Stage Caption Quick-Bar (Docked at the bottom of the stage, right above transport controls, 100% off video) */}
-        {showQuickBar && activeCaption && (
-          <div
-            className="absolute bottom-2 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-1.5 p-1.5 rounded-xl bg-slate-950/92 backdrop-blur-md border border-amber-500/40 shadow-2xl text-xs text-slate-200 select-none pointer-events-auto transition-all animate-in fade-in slide-in-from-bottom-2 duration-150 max-w-[96%]"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Urdu Font Selector */}
-            <div className="flex items-center gap-1 border-r border-slate-700/80 pr-1.5">
-              <Type className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <select
-                value={style.fontFamily}
-                onChange={(e) => onUpdateStyle?.({ fontFamily: e.target.value })}
-                className="bg-slate-800/90 hover:bg-slate-800 text-slate-100 text-[11px] font-medium rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:border-amber-400 cursor-pointer max-w-[110px] truncate"
-                title="Quick change Urdu font"
-              >
-                <option value="Noto Nastaliq Urdu">Noto Nastaliq</option>
-                <option value="Jameel Noori Nastaleeq">Jameel Noori</option>
-                <option value="Gulzar">Gulzar</option>
-                <option value="Amiri">Amiri</option>
-                <option value="Noto Sans Arabic">Modern Sans</option>
-              </select>
-            </div>
-
-            {/* Font Size Steppers */}
-            <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">
-              <button
-                type="button"
-                onClick={() => {
-                  const cur = style.fontScale ?? 1.0;
-                  const next = Math.max(0.7, Math.round((cur - 0.05) * 20) / 20);
-                  onUpdateStyle?.({ fontScale: next });
-                }}
-                title="Decrease font size (A-)"
-                className="px-1.5 py-0.5 rounded text-[10px] font-bold text-slate-300 hover:text-amber-400 hover:bg-slate-700/80 transition-colors"
-              >
-                A⁻
-              </button>
-              <span className="px-1 text-[10px] font-mono font-medium text-amber-300 min-w-[32px] text-center">
-                {Math.round((style.fontScale ?? 1.0) * 100)}%
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  const cur = style.fontScale ?? 1.0;
-                  const next = Math.min(1.6, Math.round((cur + 0.05) * 20) / 20);
-                  onUpdateStyle?.({ fontScale: next });
-                }}
-                title="Increase font size (A+)"
-                className="px-1.5 py-0.5 rounded text-[10px] font-bold text-slate-300 hover:text-amber-400 hover:bg-slate-700/80 transition-colors"
-              >
-                A⁺
-              </button>
-            </div>
-
-            {/* Look Selector Pills */}
-            <div className="flex items-center gap-1 border-r border-slate-700/80 pr-1.5">
-              {(
-                [
-                  { id: 'brush', label: 'Brush', icon: '🖌️' },
-                  { id: 'paper', label: 'Paper', icon: '📜' },
-                  { id: 'classic', label: 'Classic', icon: '✍️' },
-                  { id: 'neon', label: 'Glow', icon: '✨' },
-                  { id: 'box', label: 'Box', icon: '🔲' },
-                ] as const
-              ).map((item) => {
-                const active = ov.captionLook === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() =>
-                      onUpdateStyle?.({
-                        overlay: {
-                          ...ov,
-                          captionLook: item.id,
-                        },
-                      })
-                    }
-                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium flex items-center gap-1 transition-all ${
-                      active
-                        ? 'bg-amber-500 text-slate-950 font-bold shadow-sm'
-                        : 'text-slate-300 hover:bg-slate-800 hover:text-slate-100'
-                    }`}
-                    title={`Switch look to ${item.label}`}
-                  >
-                    <span>{item.icon}</span>
-                    <span className="hidden sm:inline">{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Position Snap Buttons (Top / Mid / Bot) */}
-            <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">
-              <button
-                type="button"
-                onClick={() => placeAllCaptions({ position: 0.22 })}
-                title="Put every caption at the top"
-                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
-                  Math.abs((style.position ?? 0.58) - 0.22) < 0.05
-                    ? 'bg-amber-500/30 text-amber-300'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Top
-              </button>
-              <button
-                type="button"
-                onClick={() => placeAllCaptions({ position: 0.50 })}
-                title="Put every caption in the middle"
-                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
-                  Math.abs((style.position ?? 0.58) - 0.50) < 0.05
-                    ? 'bg-amber-500/30 text-amber-300'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Mid
-              </button>
-              <button
-                type="button"
-                onClick={() => placeAllCaptions({ position: 0.72 })}
-                title="Put every caption at the bottom"
-                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
-                  Math.abs((style.position ?? 0.58) - 0.72) < 0.05
-                    ? 'bg-amber-500/30 text-amber-300'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Bot
-              </button>
-            </div>
-
-            {/* Horizontal Alignment */}
-            <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">
-              <button
-                type="button"
-                onClick={() => placeAllCaptions({ positionX: 0.28 })}
-                title="Align left"
-                className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
-                  Math.abs((style.positionX ?? 0.50) - 0.28) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
-                }`}
-              >
-                <AlignLeft className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => placeAllCaptions({ positionX: 0.50 })}
-                title="Align center"
-                className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
-                  Math.abs((style.positionX ?? 0.50) - 0.50) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
-                }`}
-              >
-                <AlignCenter className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => placeAllCaptions({ positionX: 0.72 })}
-                title="Align right"
-                className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
-                  Math.abs((style.positionX ?? 0.50) - 0.72) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
-                }`}
-              >
-                <AlignRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            {/* This caption has its own spot: send it back, or use the spot for every caption */}
-            {(activeCaption.posX !== undefined || activeCaption.posY !== undefined) && onUpdateCaptionPlacement && (
-              <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-amber-500/40">
-                <span className="px-1 text-[10px] text-amber-300">Own spot</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateCaptionPlacement({
-                      captions: project.captions.map((c) => {
-                        if (c.id !== activeCaption.id) return c;
-                        const { posX: _x, posY: _y, ...rest } = c;
-                        return rest;
-                      }),
-                    })
-                  }
-                  title="Put this caption back where the others are"
-                  className="px-1.5 py-0.5 rounded text-[10px] font-semibold text-slate-300 hover:text-amber-300"
-                >
-                  Reset
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const spot = captionSpot(style, activeCaption);
-                    placeAllCaptions({ positionX: spot.x, position: spot.y });
-                  }}
-                  title="Move every caption to this caption's spot"
-                  className="px-1.5 py-0.5 rounded text-[10px] font-semibold text-slate-300 hover:text-amber-300"
-                >
-                  Use for all
-                </button>
-              </div>
-            )}
-
-            {/* Edit Script Button */}
-            {onSelectTarget && (
-              <button
-                type="button"
-                onClick={() => onSelectTarget('captions')}
-                className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 flex items-center gap-1 transition-all"
-                title="Open Urdu caption text editor"
-              >
-                <span>✏️</span>
-                <span className="hidden sm:inline">Edit Text</span>
-              </button>
-            )}
-
-            {/* Pin Button */}
-            <button
-              type="button"
-              onClick={() => setQuickBarPinned((p) => !p)}
-              aria-pressed={quickBarPinned}
-              className={`p-1 rounded-md transition-colors ${
-                quickBarPinned
-                  ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title={quickBarPinned ? 'Unpin quick bar (auto-hide during playback)' : 'Pin quick bar (keep visible)'}
-            >
-              {quickBarPinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
-            </button>
-          </div>
-        )}
       </div>
 
       {/* Transport: play, scrub and time. Saving the video lives in the export step. */}
@@ -3658,6 +3422,222 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           </button>
         )}
       </div>
+      {/* Caption quick-bar: its own strip under the Play bar, never over the video. Font, size, look and
+          position apply to every caption, so it stays in place the whole time (no layout jumps). */}
+      {showQuickBar && (
+        <div
+          className="shrink-0 flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 bg-panel border-t border-slate-800 text-xs text-slate-200 select-none"
+          aria-label="Caption quick settings"
+        >
+          {/* Urdu Font Selector */}
+          <div className="flex items-center gap-1 border-r border-slate-700/80 pr-1.5">
+            <Type className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <select
+              value={style.fontFamily}
+              onChange={(e) => onUpdateStyle?.({ fontFamily: e.target.value })}
+              className="bg-slate-800/90 hover:bg-slate-800 text-slate-100 text-[11px] font-medium rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:border-amber-400 cursor-pointer max-w-[110px] truncate"
+              title="Quick change Urdu font"
+            >
+              <option value="Noto Nastaliq Urdu">Noto Nastaliq</option>
+              <option value="Jameel Noori Nastaleeq">Jameel Noori</option>
+              <option value="Gulzar">Gulzar</option>
+              <option value="Amiri">Amiri</option>
+              <option value="Noto Sans Arabic">Modern Sans</option>
+            </select>
+          </div>
+
+          {/* Font Size Steppers */}
+          <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">
+            <button
+              type="button"
+              onClick={() => {
+                const cur = style.fontScale ?? 1.0;
+                const next = Math.max(0.7, Math.round((cur - 0.05) * 20) / 20);
+                onUpdateStyle?.({ fontScale: next });
+              }}
+              title="Decrease font size (A-)"
+              className="px-1.5 py-0.5 rounded text-[10px] font-bold text-slate-300 hover:text-amber-400 hover:bg-slate-700/80 transition-colors"
+            >
+              A⁻
+            </button>
+            <span className="px-1 text-[10px] font-mono font-medium text-amber-300 min-w-[32px] text-center">
+              {Math.round((style.fontScale ?? 1.0) * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const cur = style.fontScale ?? 1.0;
+                const next = Math.min(1.6, Math.round((cur + 0.05) * 20) / 20);
+                onUpdateStyle?.({ fontScale: next });
+              }}
+              title="Increase font size (A+)"
+              className="px-1.5 py-0.5 rounded text-[10px] font-bold text-slate-300 hover:text-amber-400 hover:bg-slate-700/80 transition-colors"
+            >
+              A⁺
+            </button>
+          </div>
+
+          {/* Look Selector Pills */}
+          <div className="flex items-center gap-1 border-r border-slate-700/80 pr-1.5">
+            {(
+              [
+                { id: 'brush', label: 'Brush', icon: '🖌️' },
+                { id: 'paper', label: 'Paper', icon: '📜' },
+                { id: 'classic', label: 'Classic', icon: '✍️' },
+                { id: 'neon', label: 'Glow', icon: '✨' },
+                { id: 'box', label: 'Box', icon: '🔲' },
+              ] as const
+            ).map((item) => {
+              const active = ov.captionLook === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateStyle?.({
+                      overlay: {
+                        ...ov,
+                        captionLook: item.id,
+                      },
+                    })
+                  }
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium flex items-center gap-1 transition-all ${
+                    active
+                      ? 'bg-amber-500 text-slate-950 font-bold shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-slate-100'
+                  }`}
+                  title={`Switch look to ${item.label}`}
+                >
+                  <span>{item.icon}</span>
+                  <span className="hidden sm:inline">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Position Snap Buttons (Top / Mid / Bot) */}
+          <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">
+            <button
+              type="button"
+              onClick={() => placeAllCaptions({ position: 0.22 })}
+              title="Put every caption at the top"
+              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                Math.abs((style.position ?? 0.58) - 0.22) < 0.05
+                  ? 'bg-amber-500/30 text-amber-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Top
+            </button>
+            <button
+              type="button"
+              onClick={() => placeAllCaptions({ position: 0.50 })}
+              title="Put every caption in the middle"
+              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                Math.abs((style.position ?? 0.58) - 0.50) < 0.05
+                  ? 'bg-amber-500/30 text-amber-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Mid
+            </button>
+            <button
+              type="button"
+              onClick={() => placeAllCaptions({ position: 0.72 })}
+              title="Put every caption at the bottom"
+              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                Math.abs((style.position ?? 0.58) - 0.72) < 0.05
+                  ? 'bg-amber-500/30 text-amber-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Bot
+            </button>
+          </div>
+
+          {/* Horizontal Alignment */}
+          <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">
+            <button
+              type="button"
+              onClick={() => placeAllCaptions({ positionX: 0.28 })}
+              title="Align left"
+              className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
+                Math.abs((style.positionX ?? 0.50) - 0.28) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
+              }`}
+            >
+              <AlignLeft className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => placeAllCaptions({ positionX: 0.50 })}
+              title="Align center"
+              className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
+                Math.abs((style.positionX ?? 0.50) - 0.50) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
+              }`}
+            >
+              <AlignCenter className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => placeAllCaptions({ positionX: 0.72 })}
+              title="Align right"
+              className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
+                Math.abs((style.positionX ?? 0.50) - 0.72) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
+              }`}
+            >
+              <AlignRight className="w-3 h-3" />
+            </button>
+          </div>
+
+          {/* This caption has its own spot: send it back, or use the spot for every caption */}
+          {activeCaption && (activeCaption.posX !== undefined || activeCaption.posY !== undefined) && onUpdateCaptionPlacement && (
+            <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-amber-500/40">
+              <span className="px-1 text-[10px] text-amber-300">Own spot</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateCaptionPlacement({
+                    captions: project.captions.map((c) => {
+                      if (c.id !== activeCaption.id) return c;
+                      const { posX: _x, posY: _y, ...rest } = c;
+                      return rest;
+                    }),
+                  })
+                }
+                title="Put this caption back where the others are"
+                className="px-1.5 py-0.5 rounded text-[10px] font-semibold text-slate-300 hover:text-amber-300"
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const spot = captionSpot(style, activeCaption);
+                  placeAllCaptions({ positionX: spot.x, position: spot.y });
+                }}
+                title="Move every caption to this caption's spot"
+                className="px-1.5 py-0.5 rounded text-[10px] font-semibold text-slate-300 hover:text-amber-300"
+              >
+                Use for all
+              </button>
+            </div>
+          )}
+
+          {/* Edit Script Button */}
+          {onSelectTarget && (
+            <button
+              type="button"
+              onClick={() => onSelectTarget('captions')}
+              className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 flex items-center gap-1 transition-all"
+              title="Open Urdu caption text editor"
+            >
+              <span>✏️</span>
+              <span className="hidden sm:inline">Edit Text</span>
+            </button>
+          )}
+
+        </div>
+      )}
     </div>
   );
 };
