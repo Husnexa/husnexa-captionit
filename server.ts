@@ -1151,14 +1151,37 @@ const DEFAULT_GEMINI_MODELS = [
 ];
 
 /** What the transcription prompt asks for, per language choice. */
-function scriptRulesFor(language: string): { spoken: string; script: string; example: string; urduScript: boolean; isQuran?: boolean } {
+/** Arabic modes write Arabic with full Tashkeel and an Urdu translation per line (see the transcribe route). */
+function isArabicVerseMode(language: string): boolean {
+  return language === 'quran' || language === 'ar-dua';
+}
+
+function scriptRulesFor(language: string): {
+  spoken: string;
+  script: string;
+  example: string;
+  urduScript: boolean;
+  /** Arabic modes: one line per verse/phrase in this format instead of "start|end|phrase". */
+  verseFormat?: { unit: string; format: string };
+} {
+  if (language === 'ar-dua') {
+    return {
+      spoken: 'recited Arabic (a dua, dhikr, naat, nasheed or hadith; عربی دعا)',
+      script:
+        'This audio is Arabic recitation such as a dua, dhikr, naat, nasheed or hadith; it is NOT necessarily from the Quran. Write exactly the Arabic words that are heard, in Arabic script with full Tashkeel (اعراب: فتحة، ضمة، كسرة، شدة، سكون، تنوين). Do not add Quran verse markers (۝), Surah names or any reference, and do not replace what is heard with a text you know. When a line is repeated, write it again each time it is heard. Give a simple Urdu translation (ترجمہ) of each line.',
+      example:
+        '0.4|3.6|اللَّهُمَّ إِنَّكَ عَفُوٌّ تُحِبُّ الْعَفْوَ فَاعْفُ عَنَّا|اے اللہ! تو معاف کرنے والا ہے، معافی کو پسند کرتا ہے، پس ہمیں معاف فرما\n4.1|6.8|سُبْحَانَ اللَّهِ وَبِحَمْدِهِ|اللہ پاک ہے اور اسی کی تعریف ہے',
+      urduScript: false,
+      verseFormat: { unit: 'phrase as it is recited', format: 'start_seconds|end_seconds|Arabic_With_Tashkeel|Urdu_Translation' },
+    };
+  }
   if (language === 'quran') {
     return {
       spoken: 'recited Quranic Arabic (تلاوتِ قرآن)',
-      script: 'This audio is a Quran recitation (تلاوتِ قرآن). Identify the exact Surah and Ayah being recited. Transcribe the exact canonical Quranic text in authentic Uthmani script with full Tashkeel (اعراب: فتحة، ضمة، كسرة، شدة، سكون، مد، ألف خنجرية) and append the Ayah verse marker symbol (e.g. ۝١). Provide the authentic Urdu translation (ترجمہ) for each verse.\nFormat each line as:\nstart_seconds|end_seconds|Quranic_Verse_With_Tashkeel|Urdu_Translation|Surah_And_Ayah_Ref',
+      script: 'This audio is a Quran recitation (تلاوتِ قرآن). Identify the exact Surah and Ayah being recited. Transcribe the exact canonical Quranic text in authentic Uthmani script with full Tashkeel (اعراب: فتحة، ضمة، كسرة، شدة، سكون، مد، ألف خنجرية) and append the Ayah verse marker symbol (e.g. ۝١). Provide the authentic Urdu translation (ترجمہ) for each verse. If a part is NOT from the Quran (a dua, hadith, naat or speech), still write it with full Tashkeel and translate it, but leave the Surah_And_Ayah_Ref column EMPTY and add no verse marker. Never guess a Surah or Ayah you are not sure of: leave it empty instead.',
       example: '0.5|4.8|بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ ۝١|شروع اللہ کے نام سے جو بڑا مہربان نہایت رحم والا ہے|الفاتحة: 1\n5.2|9.6|الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ ۝٢|سب تعریفیں اللہ ہی کے لیے ہیں جو تمام جہانوں کا پالنے والا ہے|الفاتحة: 2',
       urduScript: false,
-      isQuran: true,
+      verseFormat: { unit: 'Ayah (split a very long Ayah at a natural pause)', format: 'start_seconds|end_seconds|Quranic_Verse_With_Tashkeel|Urdu_Translation|Surah_And_Ayah_Ref (empty when not from the Quran)' },
     };
   }
   if (language === 'hi') {
@@ -1187,7 +1210,7 @@ function scriptRulesFor(language: string): { spoken: string; script: string; exa
 
 /** Whisper's language code for the app's language choice (Shahmukhi Punjabi is written like Urdu). */
 function whisperLanguage(language: string): string {
-  if (language === 'quran') return 'ar';
+  if (isArabicVerseMode(language)) return 'ar';
   return language === 'pa-Arab' ? 'ur' : language === 'pa-Guru' ? 'pa' : language;
 }
 
@@ -1300,7 +1323,7 @@ interface AsrProvider {
   transcribe(
     audioOrVideoPath: string | undefined,
     opts: {
-      language: 'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran';
+      language: 'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran' | 'ar-dua';
       durationSec: number;
       promptHint?: string;
       originalVideoPath?: string;
@@ -1341,7 +1364,7 @@ const geminiFreeAsrProvider: AsrProvider = {
       const cached = transcriptHashCache.get(cacheKey);
       const cachedPhrases = transcriptPhraseCache.get(cacheKey);
       // Quran captions are built from the verses, so a cached result is only usable with them
-      if (cached?.length && (opts.language !== 'quran' || cachedPhrases?.length)) {
+      if (cached?.length && (!isArabicVerseMode(opts.language) || cachedPhrases?.length)) {
         if (cachedPhrases?.length) opts.onPhrases?.(cachedPhrases.map((p) => ({ ...p })));
         return cached;
       }
@@ -1377,10 +1400,10 @@ const geminiFreeAsrProvider: AsrProvider = {
 Rules:
 1. ${rules.script}
 2. Listen for any quiet or silent lead-in. Do not place the first caption at 0 unless a voice is already audible at 0. Start each timestamp when the words are actually heard, not when the clip begins. Never exceed ${chunkDurationSec.toFixed(1)}s.
-${rules.isQuran
-  ? `3. Write one line per Ayah (split a very long Ayah at a natural pause), with timestamps that match when it is actually recited.
-4. Output ONLY one line per Ayah in this exact format:
-start_seconds|end_seconds|Quranic_Verse_With_Tashkeel|Urdu_Translation|Surah_And_Ayah_Ref`
+${rules.verseFormat
+  ? `3. Write one line per ${rules.verseFormat.unit}, with timestamps that match when it is actually recited.
+4. Output ONLY one line each in this exact format:
+${rules.verseFormat.format}`
   : `3. Keep each phrase short (about 2-6 words) and make its timestamps match when it is actually heard.
 4. Output ONLY one line per phrase in this exact format:
 start_seconds|end_seconds|phrase text`}
@@ -1673,7 +1696,7 @@ ${transcribed}`;
     const actualTiming = mmsPlaced > 0 ? 'mms' : whisperModelReady && whisperUsable ? 'whisper' : 'rough';
     if (cacheKey && aligned.length > 0 && complete && actualTiming === expectedTiming) {
       transcriptHashCache.set(cacheKey, aligned);
-      if (opts.language === 'quran') transcriptPhraseCache.set(cacheKey, phrases.map((p) => ({ ...p })));
+      if (isArabicVerseMode(opts.language)) transcriptPhraseCache.set(cacheKey, phrases.map((p) => ({ ...p })));
     }
     return aligned;
   },
@@ -3181,8 +3204,8 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
 
   const providerId: AsrProviderId = req.body?.asrProvider === 'gemini-free' ? 'gemini-free' : 'local-whisper';
   const requestedLanguage = String(req.body?.language || 'ur');
-  const language = ['auto', 'ur', 'hi', 'pa', 'pa-Arab', 'pa-Guru', 'quran'].includes(requestedLanguage)
-    ? requestedLanguage as 'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran'
+  const language = ['auto', 'ur', 'hi', 'pa', 'pa-Arab', 'pa-Guru', 'quran', 'ar-dua'].includes(requestedLanguage)
+    ? requestedLanguage as 'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran' | 'ar-dua'
     : 'ur';
   const promptHint: string | undefined = req.body?.promptHint;
   // Which engine wrote the current captions; put back if this run fails so the app's notes stay right.
@@ -3313,7 +3336,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
 
     job.status = 'segmenting';
     job.progress = 85;
-    job.statusMessage = language === 'quran' ? 'Formatting Quranic verses and Urdu translation...' : 'Segmenting words into Nastaliq lines...';
+    job.statusMessage = isArabicVerseMode(language) ? 'Formatting the Arabic lines and Urdu translation...' : 'Segmenting words into Nastaliq lines...';
     broadcastJobEvent({
       jobId: job.id,
       stage: 'segmenting',
@@ -3322,7 +3345,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     });
 
     let captions: Caption[];
-    if (language === 'quran' && quranPhrases.length > 0) {
+    if (isArabicVerseMode(language) && quranPhrases.length > 0) {
       const verses = [...quranPhrases].sort((a, b) => a.start - b.start);
       // Each timed word goes to the verse whose span holds its middle (else the nearest one), so the
       // aligner's exact times never drop a word or give it to two verses.
@@ -3351,7 +3374,8 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
           end,
           text: p.text,
           translation: p.translation,
-          verseRef: p.verseRef,
+          // A dua has no Surah/Ayah; in Quran mode an empty reference stays empty
+          ...(language === 'quran' && p.verseRef ? { verseRef: p.verseRef } : {}),
           fadeOut: false,
           words: verseWords,
         };
@@ -3364,10 +3388,14 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       }
       job.project.style.showTranslation = true;
       job.project.style.translationLanguage = 'Urdu';
-      warnings.push('The verses and translation were written by AI: check every Ayah against a printed Mushaf before you publish.');
+      warnings.push(
+        language === 'quran'
+          ? 'The verses and translation were written by AI: check every Ayah against a printed Mushaf before you publish.'
+          : 'The Arabic and the translation were written by AI: check them against a trusted book before you publish.'
+      );
     } else {
-      if (language === 'quran') {
-        warnings.push('Verses with Urdu translation need the free Gemini engine; these lines have no translation.');
+      if (isArabicVerseMode(language)) {
+        warnings.push('Arabic with Urdu translation needs the free Gemini engine; these lines have no translation or اعراب.');
       }
       captions = segmentWordsToCaptions(words, job.project.video.duration);
     }
@@ -3391,7 +3419,9 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     else if (previousProvider !== providerId) job.asrModel = undefined;
     job.asrLanguage = language;
     job.progress = 100;
-    job.statusMessage = language === 'quran'
+    job.statusMessage = language === 'ar-dua' && quranPhrases.length > 0
+      ? `Created ${captions.length} Arabic lines with Urdu translation (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`
+      : language === 'quran'
       ? `Created ${captions.length} Quranic verses with Urdu translation (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`
       : `Created ${captions.length} Urdu captions (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`;
     job.updatedAt = new Date().toISOString();

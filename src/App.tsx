@@ -141,7 +141,7 @@ export default function App() {
     setSeekRequest({ time: t, token: Date.now() + Math.random() });
   }, []);
   const [asrProvider, setAsrProvider] = useState<AsrProviderId>('local-whisper');
-  const [transcriptionLanguage, setTranscriptionLanguage] = useState<'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran'>('ur');
+  const [transcriptionLanguage, setTranscriptionLanguage] = useState<'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran' | 'ar-dua'>('ur');
   const providerTouchedRef = useRef(false);
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
   const [isUploading, setIsUploading] = useState<boolean>(false);
@@ -1015,6 +1015,7 @@ export default function App() {
                   >
                     <option value="ur">Urdu</option>
                     <option value="quran">Quran Tilawat (تلاوتِ قرآن)</option>
+                    <option value="ar-dua">Arabic Dua / Naat (عربی دعا)</option>
                     <option value="pa-Arab">Shahmukhi</option>
                     <option value="pa-Guru">Gurmukhi</option>
                     <option value="hi">Hindi</option>

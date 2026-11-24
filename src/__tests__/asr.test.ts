@@ -126,3 +126,20 @@ describe('transcriptCacheKey', () => {
     assert.equal(transcriptCacheKey('abc', { ...base, extra: 'wx' }), 'abc:gemini-free:ur:mms:v3:wx');
   });
 });
+
+describe('parsePipePhrases: Arabic lines with a translation', () => {
+  it('reads a dua line (Arabic | Urdu, no reference)', () => {
+    const [p] = parsePipePhrases('0.4|3.6|اللَّهُمَّ إِنَّكَ عَفُوٌّ|اے اللہ! تو معاف کرنے والا ہے', 10);
+    assert.equal(p.text, 'اللَّهُمَّ إِنَّكَ عَفُوٌّ');
+    assert.equal(p.translation, 'اے اللہ! تو معاف کرنے والا ہے');
+    assert.equal(p.verseRef, undefined);
+  });
+
+  it('leaves the reference out when Quran mode leaves its column empty', () => {
+    const [p] = parsePipePhrases('1|4|سُبْحَانَ اللَّهِ|اللہ پاک ہے|', 10);
+    assert.equal(p.translation, 'اللہ پاک ہے');
+    assert.equal(p.verseRef, undefined);
+    const [q] = parsePipePhrases('1|4|الْحَمْدُ لِلَّهِ|سب تعریفیں اللہ کے لیے|الفاتحة: 2', 10);
+    assert.equal(q.verseRef, 'الفاتحة: 2');
+  });
+});
