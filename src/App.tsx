@@ -134,6 +134,10 @@ export default function App() {
   const [lastVisualTab, setLastVisualTab] = useState<'templates' | 'style' | 'effects'>('templates');
   const [lastCaptionTab, setLastCaptionTab] = useState<'captions' | 'emojis'>('captions');
   const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
+  /** The language of the captions being written right now (named in the progress view). */
+  const [runningLanguage, setRunningLanguage] = useState<CaptionLanguage | null>(null);
+  /** Bumped by the timeline's "+ Blur area" to open the Blur tool on the video. */
+  const [blurToolRequest, setBlurToolRequest] = useState(0);
 
   const [currentTime, setCurrentTime] = useState<number>(1.1);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -773,6 +777,7 @@ export default function App() {
   };
 
   const runTranscriptionForJob = async (jobId: string, provider: AsrProviderId, language: CaptionLanguage = transcriptionLanguage) => {
+    setRunningLanguage(language);
     setIsTranscribing(true);
     setSseStatus(null);
     // The server makes captions from the project it has, so send any edit still waiting to be saved
@@ -1270,6 +1275,7 @@ export default function App() {
             onSelectTarget={setActiveTab}
             focusMode={isFocusMode}
             onToggleFocus={() => setIsFocusMode((f) => !f)}
+            blurToolRequest={blurToolRequest}
           />
         </div>
 
@@ -1343,18 +1349,9 @@ export default function App() {
                   >
                     <Palette className="w-3.5 h-3.5" />
                     <span>Visual Studio</span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        activeTab === 'templates' || activeTab === 'style' || activeTab === 'effects'
-                          ? 'bg-black/25 text-on-accent'
-                          : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      {STYLE_PACKS.length}
-                    </span>
                   </button>
 
-                  {/* Studio 2: Captions & Script (Urdu Lines & Emojis) */}
+                  {/* Studio 2: Captions & Script (Lines & Emojis) */}
                   <button
                     type="button"
                     onClick={() => {
@@ -1463,7 +1460,7 @@ export default function App() {
                     }`}
                   >
                     <Subtitles className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Urdu Lines ({activeJob.project.captions.length})</span>
+                    <span>Lines ({activeJob.project.captions.length})</span>
                   </button>
                   <button
                     type="button"
@@ -1478,7 +1475,7 @@ export default function App() {
                     }`}
                   >
                     <Smile className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Silent Gap Emojis</span>
+                    <span>Emojis</span>
                   </button>
                 </div>
               )}
@@ -1563,8 +1560,9 @@ export default function App() {
                   </div>
                 )}
 
-              {/* Active Panel Body (min-h-0 ensures internal scrolling works without expanding parent) */}
-              <div className="flex-1 min-h-0 overflow-hidden">
+              {/* Active Panel Body (min-h-0 ensures internal scrolling works without expanding parent).
+                  Keyed by the tab so each panel fades in when you switch to it. */}
+              <div key={activeTab} className="ucs-fade-in flex-1 min-h-0 overflow-hidden">
                 {activeTab === 'captions' && (
                   <CaptionEditorPanel
                     extraTools={<SyncHelper onShift={handleShiftAll} resetKey={activeJob.id} />}
@@ -1737,6 +1735,15 @@ export default function App() {
           canRedo={canRedo}
           onUndo={handleUndo}
           onRedo={handleRedo}
+          onAddTrack={(track) => {
+            if (track === 'blur') {
+              setIsFocusMode(false);
+              setBlurToolRequest((n) => n + 1);
+            } else {
+              setIsFocusMode(false);
+              setActiveTab('media');
+            }
+          }}
           onSelectTrack={(track) => {
             if (track === 'cap') {
               if (activeTab === 'media') setActiveTab('captions');
@@ -1760,6 +1767,7 @@ export default function App() {
         message={activeJobProgress?.message}
         progress={isTranscribing ? activeJobProgress?.progress ?? 20 : undefined}
         videoDurationSec={activeJob.project.video.duration}
+        languageName={languageLabel(runningLanguage ?? undefined) ?? undefined}
       />
 
       {isApiKeySettingsOpen && (

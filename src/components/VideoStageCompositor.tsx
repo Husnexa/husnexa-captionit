@@ -802,6 +802,8 @@ interface VideoStageCompositorProps {
   onSelectTarget?: (target: 'captions' | 'style' | 'effects' | 'emojis' | 'media') => void;
   /** Focus view (F): the video takes the whole workspace. */
   focusMode?: boolean;
+  /** A new number opens the Blur tool (the timeline's "+ Blur area"). */
+  blurToolRequest?: number;
   onToggleFocus?: () => void;
 }
 
@@ -836,6 +838,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   onSelectTarget,
   focusMode,
   onToggleFocus,
+  blurToolRequest,
 }) => {
   const exportFormatRef = useRef<'mp4' | 'webm'>('webm');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1913,6 +1916,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const updateBlurRegion = (id: string, patch: Partial<BlurRegion>) => {
     onUpdateVideoMeta?.({ blurRegions: blurRegions.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
   };
+
+  // The timeline's "+ Blur area" asks for the Blur tool
+  useEffect(() => {
+    if (blurToolRequest && engine.hasPicture && !isRecordingBrowser) openTool('blur');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blurToolRequest]);
 
   const openTool = (tool: StageTool) => {
     setFramingOpen(false);

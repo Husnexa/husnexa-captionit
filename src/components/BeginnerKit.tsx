@@ -101,7 +101,9 @@ export const ProgressOverlay: React.FC<{
   message?: string;
   progress?: number;
   videoDurationSec?: number;
-}> = ({ visible, uploading, stage, message, progress, videoDurationSec = 30 }) => {
+  /** The language being written, e.g. "Quran Tilawat" (left out = Urdu/Punjabi). */
+  languageName?: string;
+}> = ({ visible, uploading, stage, message, progress, videoDurationSec = 30, languageName }) => {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [stageElapsedSec, setStageElapsedSec] = useState(0);
   const startedAtRef = useRef<number | null>(null);
@@ -157,7 +159,7 @@ export const ProgressOverlay: React.FC<{
     ? 'Building your caption timeline'
     : activeStage === 'completed'
     ? 'Finishing up'
-    : 'Creating Urdu/Punjabi captions';
+    : `Writing ${languageName ?? 'Urdu/Punjabi'} captions`;
   const detail = message || activeStep?.detail || 'Working on your video.';
   return (
     <div className="fixed inset-0 z-50 bg-app/80 backdrop-blur-sm flex items-center justify-center p-4">

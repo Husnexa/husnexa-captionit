@@ -102,6 +102,8 @@ interface TimelineScrubberProps {
   onRedo?: () => void;
   /** Context-aware inspector auto-switching on timeline track selection */
   onSelectTrack?: (track: TrackId) => void;
+  /** "+ Add" under the tracks: start a blur area, or add a voice-over / music (Media tab). */
+  onAddTrack?: (track: 'blur' | 'voc' | 'mus') => void;
 }
 
 type RowId = 'cap' | 'emo' | 'blur' | 'vid' | 'aud' | 'voc' | 'mus';
@@ -493,6 +495,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   onUndo,
   onRedo,
   onSelectTrack,
+  onAddTrack,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<Drag | null>(null);
@@ -887,15 +890,25 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     if (!el) return 0;
     return clientY - el.getBoundingClientRect().top + el.scrollTop;
   };
+  /** Blur, Voice-over and Music rows only show when they have something; "+ Add" brings them in. */
+  const hiddenRows = useMemo(() => {
+    const out = new Set<RowId>();
+    if (blurRegions.length === 0) out.add('blur');
+    if (voiceClips.length === 0) out.add('voc');
+    if (musicClips.length === 0) out.add('mus');
+    return out;
+  }, [blurRegions.length, voiceClips.length, musicClips.length]);
+
   const rowSpans = useMemo(() => {
     let y = RULER_H;
     const out = {} as Record<RowId, { top: number; bottom: number }>;
     for (const r of ROWS) {
-      out[r] = { top: y, bottom: y + rowH[r] };
-      y += rowH[r];
+      const h = hiddenRows.has(r) ? 0 : rowH[r];
+      out[r] = { top: y, bottom: y + h };
+      y += h;
     }
     return out;
-  }, [rowH]);
+  }, [rowH, hiddenRows]);
 
   const onTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -1771,7 +1784,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     );
   };
 
-  const rowTrack = (row: RowId, children?: React.ReactNode, withCanvas = false) => (
+  const rowTrack = (row: RowId, children?: React.ReactNode, withCanvas = false) => hiddenRows.has(row) ? null : (
     <div className="flex">
       {header(row)}
       <div style={{ width: contentWidth, height: rowH[row] }} className="relative shrink-0 border-b border-slate-800/70" onPointerDown={onTrackPointerDown}>
@@ -2307,6 +2320,41 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                 {clipBlocks('mus', musicClips, !!musLayer.locked, !!musLayer.muted)}
               </>,
               true
+            )}
+            {hiddenRows.size > 0 && onAddTrack && (
+              <div className="flex">
+                <div
+                  style={{ width: HEADER_W }}
+                  className="sticky left-0 z-40 shrink-0 border-r border-b border-slate-800/70 bg-app px-2 flex items-center text-[10px] font-medium text-slate-500"
+                >
+                  {!compact && 'Add'}
+                </div>
+                <div style={{ width: contentWidth }} className="relative shrink-0 border-b border-slate-800/70">
+                  <div className="sticky left-0 flex h-7 items-center gap-1.5 px-2" style={{ width: viewWidth }}>
+                    {(
+                      [
+                        { id: 'blur', label: 'Blur area', icon: <Droplets className="h-3 w-3 text-cyan-400" /> },
+                        { id: 'voc', label: 'Voice-over', icon: <AudioLines className="h-3 w-3 text-sky-400" /> },
+                        { id: 'mus', label: 'Music', icon: <Music className="h-3 w-3 text-pink-400" /> },
+                      ] as const
+                    )
+                      .filter((t) => hiddenRows.has(t.id))
+                      .map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => onAddTrack(t.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-dashed border-slate-700 px-2 py-0.5 text-[10px] font-medium text-slate-400 hover:border-amber-500/50 hover:text-amber-200"
+                          title={t.id === 'blur' ? 'Draw a blur area on the video (it gets its own row here)' : `Add ${t.label.toLowerCase()} from the Media tab`}
+                        >
+                          <Plus className="h-3 w-3" />
+                          {t.icon}
+                          {t.label}
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              </div>
             )}
 
             {hoverT !== null && (
