@@ -572,7 +572,7 @@ const TOUR_SLIDES: { title: string; text: string }[] = [
   },
   {
     title: '1. Upload your video',
-    text: 'Drop a video on the first screen, or press Upload Video at the top. Captions are written automatically. It takes about a minute.',
+    text: 'Drop a video on the first screen, or press Upload Video at the top, and say what is in it: Urdu, Punjabi, Quran Tilawat or an Arabic dua. Captions are then written automatically. It takes about a minute.',
   },
   {
     title: '2. Check the captions',
@@ -580,7 +580,7 @@ const TOUR_SLIDES: { title: string; text: string }[] = [
   },
   {
     title: '3. Save your video',
-    text: 'Press Next, then Download video. If the captions are early or late, use the clock button at the top ("Out of sync?") to move them all at once.',
+    text: 'Press Next, then Download video. If the captions are early or late, use "Out of sync?" (the clock button above the caption list) to move them all at once.',
   },
 ];
 
