@@ -2,7 +2,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   blurBounds,
+  captionSpot,
   clampCaptionPos,
+  clearCaptionSpots,
+  placeOneCaption,
   clampCenter,
   fitRectInto,
   computeVideoBox,
@@ -220,3 +223,28 @@ describe('resolveVideoRadius', () => {
   });
 });
 
+
+describe('caption spots', () => {
+  const style = { positionX: 0.5, position: 0.7 };
+  const caps = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+
+  it('uses the shared spot unless a caption has its own', () => {
+    assert.deepEqual(captionSpot(style, caps[0]), { x: 0.5, y: 0.7 });
+    assert.deepEqual(captionSpot(style, { posX: 0.3, posY: 0.2 }), { x: 0.3, y: 0.2 });
+    assert.deepEqual(captionSpot(style, { posY: 0.4 }), { x: 0.5, y: 0.4 }, 'a missing side falls back');
+    assert.deepEqual(captionSpot({ position: 0.6 }, null), { x: 0.5, y: 0.6 });
+  });
+
+  it('moves only the dragged caption', () => {
+    const moved = placeOneCaption(caps, 'b', 0.25, 0.3333);
+    assert.deepEqual(moved[1], { id: 'b', posX: 0.25, posY: 0.333 });
+    assert.equal(moved[0], caps[0], 'the others are left untouched');
+    assert.equal(moved[2], caps[2]);
+  });
+
+  it('sends every caption back to the shared spot', () => {
+    const moved = placeOneCaption(caps, 'b', 0.25, 0.3);
+    assert.deepEqual(clearCaptionSpots(moved), caps);
+    assert.equal(clearCaptionSpots(caps), caps, 'nothing to clear: same array');
+  });
+});

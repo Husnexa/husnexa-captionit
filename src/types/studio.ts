@@ -22,6 +22,10 @@ export interface Caption {
   translation?: string;
   /** Optional Quran metadata: e.g. "سورة الإخلاص: 1" or Surah/Ayah reference */
   verseRef?: string;
+  /** This caption's own spot (0..1 of the frame, its centre), set by dragging it on the stage.
+   *  Left out = the shared caption spot (style.positionX / style.position). */
+  posX?: number;
+  posY?: number;
 }
 
 export interface EmojiSegment {

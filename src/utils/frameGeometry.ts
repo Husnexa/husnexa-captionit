@@ -296,3 +296,40 @@ export function resolveVideoRadius(
   return Math.max(0, raw) * scale;
 }
 
+
+/** A caption may have its own spot; left out = the shared caption spot (style.positionX / position). */
+export interface CaptionSpotFields {
+  id: string;
+  /** Own spot across the frame (0..1, centre of the caption). */
+  posX?: number;
+  /** Own spot down the frame (0..1, centre of the caption). */
+  posY?: number;
+}
+
+/** Where a caption sits (fractions of the frame): its own spot, else the shared one. */
+export function captionSpot(
+  style: { positionX?: number; position: number },
+  caption?: Partial<CaptionSpotFields> | null
+): { x: number; y: number } {
+  return {
+    x: clampCaptionPos(caption?.posX ?? style.positionX ?? 0.5),
+    y: clampCaptionPos(caption?.posY ?? style.position),
+  };
+}
+
+/** Gives one caption its own spot; the others stay where they are. */
+export function placeOneCaption<T extends CaptionSpotFields>(captions: T[], id: string, x: number, y: number): T[] {
+  const posX = Math.round(clampCaptionPos(x) * 1000) / 1000;
+  const posY = Math.round(clampCaptionPos(y) * 1000) / 1000;
+  return captions.map((c) => (c.id === id ? { ...c, posX, posY } : c));
+}
+
+/** Sends every caption back to the shared spot (same array when none had its own). */
+export function clearCaptionSpots<T extends CaptionSpotFields>(captions: T[]): T[] {
+  if (!captions.some((c) => c.posX !== undefined || c.posY !== undefined)) return captions;
+  return captions.map((c) => {
+    if (c.posX === undefined && c.posY === undefined) return c;
+    const { posX: _x, posY: _y, ...rest } = c;
+    return rest as T;
+  });
+}

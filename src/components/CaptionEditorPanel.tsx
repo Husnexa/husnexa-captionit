@@ -484,7 +484,13 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
       splitTime = Number((target.start + (target.end - target.start) * ratio).toFixed(2));
     }
 
+    // Both halves stay where the line was placed
+    const spot = {
+      ...(target.posX !== undefined ? { posX: target.posX } : {}),
+      ...(target.posY !== undefined ? { posY: target.posY } : {}),
+    };
     const firstCap: Caption = {
+      ...spot,
       id: `${target.id}a`,
       start: target.start,
       end: Number(Math.max(target.start + 0.25, splitTime - 0.02).toFixed(2)),
@@ -494,6 +500,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
     };
 
     const secondCap: Caption = {
+      ...spot,
       id: `${target.id}b`,
       start: Number(splitTime.toFixed(2)),
       end: target.end,
@@ -914,6 +921,16 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                   <span className="shrink-0 w-[4.4rem] font-mono text-[11px] tabular-nums text-slate-400">
                     {formatClock(cap.start)}
                   </span>
+                  {cap.verseRef && (
+                    <span
+                      dir="rtl"
+                      lang="ar"
+                      title="Surah and Ayah of this verse"
+                      className="shrink-0 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] leading-5 text-emerald-300"
+                    >
+                      {cap.verseRef}
+                    </span>
+                  )}
                   <span
                     dir="rtl"
                     lang="ur"
@@ -958,6 +975,16 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                     >
                       #{idx + 1}
                     </span>
+                    {cap.verseRef && (
+                      <span
+                        dir="rtl"
+                        lang="ar"
+                        title="Surah and Ayah of this verse"
+                        className="shrink-0 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] leading-5 text-emerald-300"
+                      >
+                        {cap.verseRef}
+                      </span>
+                    )}
 
                     <div
                       className="flex items-center bg-app border border-slate-800 rounded-md px-1.5 py-0.5"

@@ -301,6 +301,9 @@ export function mergeCaptionWithNext(captions: Caption[], index: number, videoDu
   };
   const joinedTranslation = [current.translation, nextCap.translation].map((t) => t?.trim()).filter(Boolean).join(' ');
   if (joinedTranslation) merged.translation = joinedTranslation;
+  // The joined line stays where the first one was placed
+  if (current.posX !== undefined) merged.posX = current.posX;
+  if (current.posY !== undefined) merged.posY = current.posY;
   const nextList = [...captions];
   nextList.splice(index, 2, merged);
   return clampNonOverlappingCaptions(nextList, videoDuration).map((c, idx) => ({ ...c, id: `c${idx + 1}` }));

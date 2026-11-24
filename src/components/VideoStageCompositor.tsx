@@ -108,6 +108,7 @@ import {
   resolveVideoRadius,
   VideoBox,
 } from '../utils/frameGeometry';
+import { captionSpot, clearCaptionSpots, placeOneCaption } from '../utils/frameGeometry';
 import {
   coveredZonesHit,
   defaultSafeZoneFor,
@@ -762,6 +763,8 @@ interface VideoStageCompositorProps {
   onUpdateVideoMeta?: (patch: Partial<VideoMetadata>) => void;
   /** Used when the captions are dragged on the stage. */
   onUpdateStyle?: (patch: Partial<StyleConfig>) => void;
+  /** Moves captions: one caption's own spot, or the shared spot for all (one undo step). */
+  onUpdateCaptionPlacement?: (patch: { style?: Partial<StyleConfig>; captions?: Caption[] }) => void;
   sampleType?: 'reference-punjabi' | 'clean-ghazal' | 'noisy-street';
   onExportBrowserVideo?: (blobUrl: string, mode: 'composite' | 'overlay') => void;
   /** Start an export from outside (e.g. the Export step). A new nonce starts a new export. */
@@ -795,6 +798,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   onTogglePlay,
   onUpdateVideoMeta,
   onUpdateStyle,
+  onUpdateCaptionPlacement,
   sampleType,
   onExportBrowserVideo,
   exportRequest,
@@ -809,10 +813,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const dragStateRef = useRef<{ startX: number; startY: number; initPanX: number; initPanY: number } | null>(null);
   /** Dragging the captions, emojis, or the credit line (each has its own spot). */
   const captionDragRef = useRef<
-    { target: 'caption' | 'emoji' | 'credit'; startX: number; startY: number; initX: number; initY: number } | null
+    { target: 'caption' | 'emoji' | 'credit'; captionId?: string | null; startX: number; startY: number; initX: number; initY: number } | null
   >(null);
   /** Where the caption was last drawn, in frame pixels, for dragging it. */
   const captionBoxRef = useRef<FrameRect | null>(null);
+  /** Which caption the preview is showing (the one a drag moves). */
+  const shownCaptionIdRef = useRef<string | null>(null);
   /** Where the emoji cluster was last drawn, in frame pixels, for dragging it. */
   const emojiBoxRef = useRef<FrameRect | null>(null);
   /** Where the credit line was last drawn, in frame pixels. */
@@ -1265,14 +1271,17 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       const creditFontSize = Math.round(22 * scale);
       const maxTextWidth = Math.round(W * 0.88);
       const edgeMargin = 14 * scale;
-      // The spot the person chose; each caption is then nudged so it stays fully inside the frame
-      const wantX = W * clampCaptionPos(style.positionX ?? 0.5);
-      const wantY = H * clampCaptionPos(style.position);
-      let anchorX = clampCenter(wantX, captionFontSize * 3, W, edgeMargin);
-      let anchorY = clampCenter(wantY, captionFontSize * 1.6, H, edgeMargin);
-
       // Layers hidden on the timeline are left out of the preview and the saved video
       const activeCaption = project.layers?.captions?.hidden ? undefined : captions.find((c) => t >= c.start && t <= c.end);
+      if (!source) shownCaptionIdRef.current = activeCaption?.id ?? null;
+
+      // The spot the person chose (this caption's own, else the shared one); each caption is then
+      // nudged so it stays fully inside the frame
+      const spot = captionSpot(style, activeCaption);
+      const wantX = W * spot.x;
+      const wantY = H * spot.y;
+      let anchorX = clampCenter(wantX, captionFontSize * 3, W, edgeMargin);
+      let anchorY = clampCenter(wantY, captionFontSize * 1.6, H, edgeMargin);
       const activeEmojiSeg = project.layers?.emojis?.hidden ? undefined : emojiSegments.find((s) => t >= s.start && t <= s.end);
 
       // Where a brush banner ends (frame pixels), for the credit that sits under it
@@ -1745,8 +1754,15 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     setCaptionHover(over);
   };
 
-  // Move tool: drag the caption to place every caption, drag the credit line to place it on its own,
-  // or drag anywhere else to move the picture
+  /** Puts every caption at the shared spot (clearing their own spots) in one change. */
+  const placeAllCaptions = (patch: Partial<StyleConfig>) => {
+    const stylePatch = { ...patch, positionLocked: true };
+    if (onUpdateCaptionPlacement) onUpdateCaptionPlacement({ style: stylePatch, captions: clearCaptionSpots(project.captions) });
+    else onUpdateStyle?.(stylePatch);
+  };
+
+  // Move tool: drag a caption to place it (Ctrl/Cmd + drag places every caption), drag the credit
+  // line to place it on its own, or drag anywhere else to move the picture
   const handleStagePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0 || isRecordingBrowser) return;
     const p = toFramePoint(e);
@@ -1755,6 +1771,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     if (target && box) {
       captionDragRef.current = {
         target,
+        captionId: target === 'caption' ? shownCaptionIdRef.current : null,
         startX: e.clientX,
         startY: e.clientY,
         // Start from where it is drawn (it may have been nudged in from an edge)
@@ -1792,12 +1809,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           emojiPositionX: Math.round(nx * 1000) / 1000,
           emojiPosition: Math.round(ny * 1000) / 1000,
         });
+      } else if (capDrag.captionId && onUpdateCaptionPlacement && !(e.ctrlKey || e.metaKey)) {
+        // Only the caption on screen moves; the others keep their spots
+        onUpdateCaptionPlacement({ captions: placeOneCaption(project.captions, capDrag.captionId, nx, ny) });
       } else {
-        onUpdateStyle?.({
-          positionX: Math.round(nx * 1000) / 1000,
-          position: Math.round(ny * 1000) / 1000,
-          positionLocked: true,
-        });
+        // Ctrl/Cmd + drag: every caption goes to this spot
+        placeAllCaptions({ positionX: Math.round(nx * 1000) / 1000, position: Math.round(ny * 1000) / 1000 });
       }
       return;
     }
@@ -3026,7 +3043,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             }`}
             title={
               captionHover === 'caption'
-                ? 'Drag to move the captions'
+                ? 'Drag to move this caption (hold Ctrl to move every caption)'
                 : captionHover === 'emoji'
                   ? 'Drag to place emojis'
                   : captionHover === 'credit'
@@ -3395,8 +3412,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">
               <button
                 type="button"
-                onClick={() => onUpdateStyle?.({ position: 0.22, positionLocked: true })}
-                title="Snap caption to top safe area"
+                onClick={() => placeAllCaptions({ position: 0.22 })}
+                title="Put every caption at the top"
                 className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
                   Math.abs((style.position ?? 0.58) - 0.22) < 0.05
                     ? 'bg-amber-500/30 text-amber-300'
@@ -3407,8 +3424,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onUpdateStyle?.({ position: 0.50, positionLocked: true })}
-                title="Snap caption to center"
+                onClick={() => placeAllCaptions({ position: 0.50 })}
+                title="Put every caption in the middle"
                 className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
                   Math.abs((style.position ?? 0.58) - 0.50) < 0.05
                     ? 'bg-amber-500/30 text-amber-300'
@@ -3419,8 +3436,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onUpdateStyle?.({ position: 0.72, positionLocked: true })}
-                title="Snap caption to bottom safe area"
+                onClick={() => placeAllCaptions({ position: 0.72 })}
+                title="Put every caption at the bottom"
                 className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
                   Math.abs((style.position ?? 0.58) - 0.72) < 0.05
                     ? 'bg-amber-500/30 text-amber-300'
@@ -3435,7 +3452,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">
               <button
                 type="button"
-                onClick={() => onUpdateStyle?.({ positionX: 0.28, positionLocked: true })}
+                onClick={() => placeAllCaptions({ positionX: 0.28 })}
                 title="Align left"
                 className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
                   Math.abs((style.positionX ?? 0.50) - 0.28) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
@@ -3445,7 +3462,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onUpdateStyle?.({ positionX: 0.50, positionLocked: true })}
+                onClick={() => placeAllCaptions({ positionX: 0.50 })}
                 title="Align center"
                 className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
                   Math.abs((style.positionX ?? 0.50) - 0.50) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
@@ -3455,7 +3472,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onUpdateStyle?.({ positionX: 0.72, positionLocked: true })}
+                onClick={() => placeAllCaptions({ positionX: 0.72 })}
                 title="Align right"
                 className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
                   Math.abs((style.positionX ?? 0.50) - 0.72) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
@@ -3464,6 +3481,40 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                 <AlignRight className="w-3 h-3" />
               </button>
             </div>
+
+            {/* This caption has its own spot: send it back, or use the spot for every caption */}
+            {(activeCaption.posX !== undefined || activeCaption.posY !== undefined) && onUpdateCaptionPlacement && (
+              <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-amber-500/40">
+                <span className="px-1 text-[10px] text-amber-300">Own spot</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateCaptionPlacement({
+                      captions: project.captions.map((c) => {
+                        if (c.id !== activeCaption.id) return c;
+                        const { posX: _x, posY: _y, ...rest } = c;
+                        return rest;
+                      }),
+                    })
+                  }
+                  title="Put this caption back where the others are"
+                  className="px-1.5 py-0.5 rounded text-[10px] font-semibold text-slate-300 hover:text-amber-300"
+                >
+                  Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const spot = captionSpot(style, activeCaption);
+                    placeAllCaptions({ positionX: spot.x, position: spot.y });
+                  }}
+                  title="Move every caption to this caption's spot"
+                  className="px-1.5 py-0.5 rounded text-[10px] font-semibold text-slate-300 hover:text-amber-300"
+                >
+                  Use for all
+                </button>
+              </div>
+            )}
 
             {/* Edit Script Button */}
             {onSelectTarget && (

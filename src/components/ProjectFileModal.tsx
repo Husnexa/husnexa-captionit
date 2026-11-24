@@ -16,7 +16,7 @@ import {
   Word,
 } from '../types/studio';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
-import { isFullCrop, sanitizeBlurRect, sanitizeCrop } from '../utils/frameGeometry';
+import { clampCaptionPos, isFullCrop, sanitizeBlurRect, sanitizeCrop } from '../utils/frameGeometry';
 import { TRANSITIONS } from '../utils/clipTimeline';
 
 export const OfflineIndicator: React.FC = () => {
@@ -179,6 +179,9 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
       text: asString(caption.text),
       fadeOut: Boolean(caption.fadeOut),
       ...(asString(caption.translation).trim() ? { translation: asString(caption.translation) } : {}),
+      ...(asString(caption.verseRef).trim() ? { verseRef: asString(caption.verseRef).slice(0, 80) } : {}),
+      ...(typeof caption.posX === 'number' && Number.isFinite(caption.posX) ? { posX: clampCaptionPos(caption.posX) } : {}),
+      ...(typeof caption.posY === 'number' && Number.isFinite(caption.posY) ? { posY: clampCaptionPos(caption.posY) } : {}),
       ...(words && words.length > 0 ? { words } : {}),
     };
   });

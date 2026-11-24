@@ -41,6 +41,7 @@ import { OverlayPanel } from './components/OverlayPanel';
 import { TimelineScrubber } from './components/TimelineScrubber';
 import { MediaPanel } from './components/MediaPanel';
 import { resolveAudioClips, resolveMedia, resolveVideoClips, withTimelineLength } from './utils/clipTimeline';
+import { STYLE_PACKS } from './utils/stylePacks';
 import { SystemSetupModal } from './components/SystemSetupModal';
 import { ProjectsModal } from './components/ProjectsModal';
 import { HomeScreen } from './components/HomeScreen';
@@ -1209,6 +1210,13 @@ export default function App() {
                 },
               })
             }
+            onUpdateCaptionPlacement={({ style, captions }) =>
+              handleUpdateProject({
+                ...activeJob.project,
+                ...(style ? { style: { ...activeJob.project.style, ...style } } : {}),
+                ...(captions ? { captions } : {}),
+              })
+            }
             sampleType={activeJob.sampleType}
             exportRequest={exportRequest}
             onExportStateChange={setExportState}
@@ -1298,7 +1306,7 @@ export default function App() {
                           : 'bg-slate-800 text-slate-400'
                       }`}
                     >
-                      45
+                      {STYLE_PACKS.length}
                     </span>
                   </button>
 
@@ -1361,7 +1369,7 @@ export default function App() {
                     }`}
                   >
                     <Palette className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Templates (45)</span>
+                    <span>Templates ({STYLE_PACKS.length})</span>
                   </button>
                   <button
                     type="button"
