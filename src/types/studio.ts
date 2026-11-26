@@ -242,6 +242,8 @@ export interface StyleConfig {
   /** Place the third caption line cleanly below the banner while keeping lines 1-2 inside. */
   thirdLineOutsideBanner?: boolean;
   fontScale?: number; // 0.7 to 1.6, default 1.0
+  /** Per-language size multipliers (0.5 to 2.0, default 1.0) so Arabic, Urdu, English can be resized independently. */
+  trackScales?: Partial<Record<CaptionTrackId, number>>;
   fontFamily: string;
   customFontUrl?: string;
   customFontName?: string;

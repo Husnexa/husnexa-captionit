@@ -53,6 +53,7 @@ import {
   layoutSubCaptionBlocks,
   resolveCaptionTrackLines,
   resolvePrimaryFontFamily,
+  trackFontScale,
 } from '../utils/translation';
 import { batchFileName, batchPatch, exportDimensionsFor, framingSnapshot, type ExportFps, type ExportQuality } from '../utils/exportPresets';
 import { clipAt, clipEnd, mediaTimeAt, transitionAt as findTransition } from '../utils/clipTimeline';
@@ -1374,6 +1375,9 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
       const resolvedLines = activeCaption ? resolveCaptionTrackLines(activeCaption, style) : [];
       const primaryLine = resolvedLines[0];
+      const primaryFontSize = primaryLine
+        ? Math.round(captionFontSize * trackFontScale(style, primaryLine.track))
+        : captionFontSize;
 
       // Where a brush banner ends (frame pixels), for the credit that sits under it
       let bannerBottomY: number | null = null;
@@ -1391,7 +1395,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         ctx.direction = isPrimaryRtl ? 'rtl' : 'ltr';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = `600 ${captionFontSize}px ${resolvePrimaryFontFamily(style.fontFamily, isPrimaryRtl)}`;
+        ctx.font = `600 ${primaryFontSize}px ${resolvePrimaryFontFamily(style.fontFamily, isPrimaryRtl)}`;
 
         const cleanPrimary = isPrimaryRtl ? normalizeUrduText(primaryLine.text) : primaryLine.text.trim();
         const tokens = cleanPrimary.split(/\s+/).filter(Boolean);
@@ -1434,16 +1438,16 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           lines = [{ text: cleanPrimary, tokens, width: fullW, startWordIdx: 0 }];
         }
 
-        const lineHeight = Math.round(captionFontSize * 1.8);
-        const totalHeight = lines.length === 1 ? captionFontSize : lineHeight + captionFontSize * 0.4;
+        const lineHeight = Math.round(primaryFontSize * 1.8);
+        const totalHeight = lines.length === 1 ? primaryFontSize : lineHeight + primaryFontSize * 0.4;
         const maxLineWidth = Math.max(...lines.map((l) => l.width));
         const overallFit = Math.min(1, maxTextWidth / Math.max(1, maxLineWidth));
         const mainHalfH =
           lines.length === 1
-            ? Math.max((totalHeight * 1.5) / 2, captionFontSize * 0.95)
-            : Math.max((totalHeight * 1.5) / 2, lineHeight * 0.5 + captionFontSize * 0.85);
+            ? Math.max((totalHeight * 1.5) / 2, primaryFontSize * 0.95)
+            : Math.max((totalHeight * 1.5) / 2, lineHeight * 0.5 + primaryFontSize * 0.85);
         // Multi-track captions: layout 2nd & 3rd tracks cleanly in lockstep with drawStylePreview
-        const mainBottom = lines.length === 1 ? captionFontSize * 0.65 : lineHeight * 0.55 + captionFontSize * 0.5;
+        const mainBottom = lines.length === 1 ? primaryFontSize * 0.65 : lineHeight * 0.55 + primaryFontSize * 0.5;
         const isPlateLook = isBrushLook(ov.captionLook) || ov.captionLook === 'box';
         const padX = ov.bannerPadding ?? (ov.captionLook === 'box' ? 30 : BANNER_PAD_X);
         const padY = ov.bannerPadY ?? 8;
@@ -1533,7 +1537,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           y: number,
           align: CanvasTextAlign,
           color: string,
-          size = captionFontSize,
+          size = primaryFontSize,
           forceVideoShadow = false
         ) => {
           ctx.textAlign = align;

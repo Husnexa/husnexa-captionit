@@ -1229,6 +1229,7 @@ export function applyCustomPreset(
       ...(s.thirdLineFont ? { thirdLineFont: s.thirdLineFont } : {}),
       ...(s.thirdLineColor ? { thirdLineColor: s.thirdLineColor } : {}),
       ...(s.thirdLineOutsideBanner !== undefined ? { thirdLineOutsideBanner: s.thirdLineOutsideBanner } : {}),
+      ...(s.trackScales ? { trackScales: s.trackScales } : {}),
       preset: preset.preset || s.preset,
       credit: s.credit,
       creditX: s.creditX,
@@ -1322,6 +1323,7 @@ export function applyStylePack(
       ...(s.thirdLineFont ? { thirdLineFont: s.thirdLineFont } : {}),
       ...(s.thirdLineColor ? { thirdLineColor: s.thirdLineColor } : {}),
       ...(s.thirdLineOutsideBanner !== undefined ? { thirdLineOutsideBanner: s.thirdLineOutsideBanner } : {}),
+      ...(s.trackScales ? { trackScales: s.trackScales } : {}),
       ...placement(project, pack.style, scope.layout),
       // The credit line is the person's own; a style never changes it or where it sits
       credit: s.credit,

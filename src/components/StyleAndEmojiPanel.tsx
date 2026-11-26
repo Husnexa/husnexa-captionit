@@ -14,6 +14,7 @@ import {
   Film,
 } from 'lucide-react';
 import {
+  CaptionTrackId,
   CaptionsProject,
   DEFAULT_RETRO_GRADING,
   EmojiSegment,
@@ -21,6 +22,11 @@ import {
   RetroGrading,
   StyleConfig,
 } from '../types/studio';
+import {
+  CAPTION_TRACK_LABELS,
+  activeTracksFromStyle,
+  trackFontScale,
+} from '../utils/translation';
 import { detectSilentGapsForEmojis } from '../utils/urduSegmenter';
 import { EmojiPicker } from './EmojiPicker';
 import { STYLE_PACKS } from '../utils/stylePacks';
@@ -780,6 +786,64 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
             aria-label="Caption font scale"
           />
         </div>
+
+        {/* Per-Language Size Multipliers */}
+        {(() => {
+          const tracks = activeTracksFromStyle(project.style, project.captions);
+          const hasCustom = Object.values(project.style.trackScales ?? {}).some(
+            (v) => typeof v === 'number' && Math.abs(v - 1) > 0.01
+          );
+          const setTrackScale = (track: CaptionTrackId, val: number) => {
+            const next = { ...(project.style.trackScales ?? {}), [track]: val };
+            if (Math.abs(val - 1) < 0.01) delete next[track];
+            updateStyle({ trackScales: Object.keys(next).length > 0 ? next : undefined });
+          };
+          return (
+            <div className="space-y-2 pt-2 border-t border-slate-800/80">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-300">Individual Language Sizes</span>
+                {hasCustom && (
+                  <button
+                    type="button"
+                    onClick={() => updateStyle({ trackScales: undefined })}
+                    className="text-[11px] text-amber-400 hover:underline"
+                  >
+                    Reset all
+                  </button>
+                )}
+              </div>
+              <div className="space-y-2">
+                {tracks.map((track) => {
+                  const label =
+                    track === 'other' && project.style.translationLanguage
+                      ? project.style.translationLanguage
+                      : CAPTION_TRACK_LABELS[track].label;
+                  const val = trackFontScale(project.style, track);
+                  return (
+                    <div key={track} className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-300 font-medium">{label}</span>
+                        <span className="font-mono tabular-nums text-slate-400">
+                          {Math.round(val * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.5}
+                        max={2.0}
+                        step={0.05}
+                        value={val}
+                        onChange={(e) => setTrackScale(track, parseFloat(e.target.value))}
+                        aria-label={`${label} font size`}
+                        className="w-full accent-amber-500 cursor-pointer"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* 2. Position & Alignment */}

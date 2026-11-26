@@ -1,17 +1,24 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  activeTracksFromStyle,
   batchLines,
   countTranslated,
+  getCaptionTrackText,
+  mergeTrackTranslations,
   mergeTranslations,
   normalizeTargetLanguage,
   parseTranslationReply,
+  resolveCaptionTrackLines,
+  setTrackTranslation,
   setTranslation,
+  stylePatchForTracks,
+  trackFontScale,
   translationToShow,
   wrapTranslation,
 } from '../utils/translation.ts';
-import { generateSrtContent, mergeCaptionWithNext } from '../utils/urduSegmenter.ts';
-import type { Caption } from '../types/studio.ts';
+import { generateSrtContent, mergeCaptionWithNext, rewrapCaptions } from '../utils/urduSegmenter.ts';
+import type { Caption, StyleConfig } from '../types/studio.ts';
 
 const caps: Caption[] = [
   { id: 'c1', start: 0, end: 2, text: 'تسی کی کردے او', fadeOut: false },
@@ -94,5 +101,139 @@ describe('bilingual captions elsewhere', () => {
     const merged = mergeCaptionWithNext(withT, 0, 10);
     assert.equal(merged.length, 1);
     assert.equal(merged[0].translation, 'How are you I am fine');
+  });
+});
+
+describe('multi-track non-destructive language layers', () => {
+  const arabicDuaCaps: Caption[] = [
+    {
+      id: 'c1',
+      start: 0,
+      end: 3,
+      text: 'اللَّهُمَّ إِنَّكَ عَفُوٌّ',
+      translation: 'اے اللہ تو معاف کرنے والا ہے',
+      verseRef: '2:255',
+      fadeOut: false,
+      words: [
+        { text: 'اللَّهُمَّ', start: 0, end: 1.5, confidence: 0.95 },
+        { text: 'إِنَّكَ', start: 1.5, end: 2.2, confidence: 0.95 },
+        { text: 'عَفُوٌّ', start: 2.2, end: 3.0, confidence: 0.95 },
+      ],
+    },
+  ];
+  const arabicStyle: Pick<StyleConfig, 'sourceTrack' | 'translationLanguage' | 'captionTracks' | 'showTranslation'> = {
+    sourceTrack: 'ar',
+    translationLanguage: 'Urdu',
+  };
+
+  it('adds English cleanly without overwriting existing Urdu or Arabic tracks', () => {
+    const withEn = mergeTrackTranslations(
+      arabicDuaCaps,
+      [{ id: 'c1', translation: 'O Allah, You are Pardoning' }],
+      'English',
+      arabicStyle
+    );
+    assert.equal(withEn[0].translations?.ar, 'اللَّهُمَّ إِنَّكَ عَفُوٌّ');
+    assert.equal(withEn[0].translations?.ur, 'اے اللہ تو معاف کرنے والا ہے');
+    assert.equal(withEn[0].translations?.en, 'O Allah, You are Pardoning');
+  });
+
+  it('resolves Arabic only, Ar+Ur, Ar+En, All 3, and Urdu+English combinations non-destructively', () => {
+    const c = mergeTrackTranslations(
+      arabicDuaCaps,
+      [{ id: 'c1', translation: 'O Allah, You are Pardoning' }],
+      'English',
+      arabicStyle
+    )[0];
+
+    const arOnly = resolveCaptionTrackLines(c, { ...arabicStyle, captionTracks: ['ar'] });
+    assert.deepEqual(arOnly.map((l) => [l.track, l.isSourcePrimary, l.isRtl]), [['ar', true, true]]);
+
+    const arEn = resolveCaptionTrackLines(c, { ...arabicStyle, captionTracks: ['ar', 'en'] });
+    assert.deepEqual(arEn.map((l) => [l.track, l.isSourcePrimary, l.isRtl]), [
+      ['ar', true, true],
+      ['en', false, false],
+    ]);
+
+    const all3 = resolveCaptionTrackLines(c, { ...arabicStyle, captionTracks: ['ar', 'ur', 'en'] });
+    assert.deepEqual(all3.map((l) => l.track), ['ar', 'ur', 'en']);
+
+    // Promoting Urdu + English hides Arabic without using Arabic word-timings on Urdu text
+    const urEn = resolveCaptionTrackLines(c, { ...arabicStyle, captionTracks: ['ur', 'en'] });
+    assert.deepEqual(urEn.map((l) => [l.track, l.isSourcePrimary, l.isRtl]), [
+      ['ur', false, true],
+      ['en', false, false],
+    ]);
+
+    const enOnly = resolveCaptionTrackLines(c, { ...arabicStyle, captionTracks: ['en'] });
+    assert.deepEqual(enOnly.map((l) => [l.track, l.isRtl]), [['en', false]]);
+  });
+
+  it('supports editing individual tracks and syncing style patches', () => {
+    const withEn = mergeTrackTranslations(
+      arabicDuaCaps,
+      [{ id: 'c1', translation: 'O Allah, You are Pardoning' }],
+      'English',
+      arabicStyle
+    );
+    const edited = setTrackTranslation(withEn, 'c1', 'en', 'O Allah, You love to pardon', arabicStyle);
+    assert.equal(getCaptionTrackText(edited[0], 'ur', arabicStyle), 'اے اللہ تو معاف کرنے والا ہے');
+    assert.equal(getCaptionTrackText(edited[0], 'en', arabicStyle), 'O Allah, You love to pardon');
+
+    const patch = stylePatchForTracks(arabicStyle, ['en', 'ar', 'ur'], edited);
+    assert.deepEqual(patch.captionTracks, ['ar', 'ur', 'en']);
+    assert.equal(patch.showTranslation, true);
+    assert.deepEqual(activeTracksFromStyle({ ...arabicStyle, ...patch }, edited), ['ar', 'ur', 'en']);
+  });
+
+  it('exports active tracks to SRT and preserves track maps on merge & rewrap', () => {
+    const two = [
+      arabicDuaCaps[0],
+      {
+        id: 'c2',
+        start: 3.1,
+        end: 6,
+        text: 'تُحِبُّ الْعَفْوَ فَاعْفُ عَنَّا',
+        translation: 'معافی پسند کرتا ہے پس معاف فرما',
+        fadeOut: false,
+        words: [
+          { text: 'تُحِبُّ', start: 3.1, end: 4.0, confidence: 0.95 },
+          { text: 'الْعَفْوَ', start: 4.0, end: 5.0, confidence: 0.95 },
+          { text: 'فَاعْفُ', start: 5.0, end: 5.5, confidence: 0.95 },
+          { text: 'عَنَّا', start: 5.5, end: 6.0, confidence: 0.95 },
+        ],
+      },
+    ];
+    const withEn = mergeTrackTranslations(
+      two,
+      [
+        { id: 'c1', translation: 'O Allah, You are Pardoning' },
+        { id: 'c2', translation: 'You love to pardon, so pardon us' },
+      ],
+      'English',
+      arabicStyle
+    );
+
+    const srtUrEn = generateSrtContent(withEn, { tracks: ['ur', 'en'], style: arabicStyle });
+    assert.ok(!srtUrEn.includes('اللَّهُمَّ'));
+    assert.ok(srtUrEn.includes('اے اللہ تو معاف کرنے والا ہے'));
+    assert.ok(srtUrEn.includes('O Allah, You are Pardoning'));
+
+    const merged = mergeCaptionWithNext(withEn, 0, 10);
+    assert.equal(merged[0].translations?.ur, 'اے اللہ تو معاف کرنے والا ہے معافی پسند کرتا ہے پس معاف فرما');
+    assert.equal(merged[0].translations?.en, 'O Allah, You are Pardoning You love to pardon, so pardon us');
+
+    const rewrapped = rewrapCaptions(withEn, 'classic');
+    assert.ok(rewrapped.some((c) => c.translations?.en));
+    assert.ok(rewrapped.some((c) => c.translations?.ur));
+  });
+
+  it('resolves and clamps individual language track scales independently', () => {
+    assert.equal(trackFontScale(undefined, 'ar'), 1);
+    assert.equal(trackFontScale({ trackScales: { ar: 1.4, ur: 0.85, en: 1.25 } }, 'ar'), 1.4);
+    assert.equal(trackFontScale({ trackScales: { ar: 1.4, ur: 0.85, en: 1.25 } }, 'ur'), 0.85);
+    assert.equal(trackFontScale({ trackScales: { ar: 1.4, ur: 0.85, en: 1.25 } }, 'en'), 1.25);
+    assert.equal(trackFontScale({ trackScales: { ar: 0.1, en: 5 } }, 'ar'), 0.5);
+    assert.equal(trackFontScale({ trackScales: { ar: 0.1, en: 5 } }, 'en'), 2);
   });
 });
