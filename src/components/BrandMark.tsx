@@ -33,8 +33,8 @@ export const BrandWordmark: React.FC = () => (
         Husnexa{' '}
         <span className="bg-gradient-to-r from-[#4F46E5] to-[#7C3AED] bg-clip-text text-transparent">Captionit</span>
       </span>
-      <span className="mt-1 hidden text-[10px] font-medium uppercase tracking-[0.18em] text-slate-500 sm:block">
-        Urdu, Punjabi &amp; Arabic captions
+      <span className="mt-0.5 text-[10px] font-medium tracking-wide text-slate-500">
+        by M.Husnan With ❤️
       </span>
     </span>
   </span>
