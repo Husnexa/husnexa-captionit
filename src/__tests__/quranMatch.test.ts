@@ -101,4 +101,25 @@ describe('finding a heard line in the Quran', () => {
   it('does not place one or two words anywhere without context', () => {
     assert.equal(matchQuranLine(corpus, 'الرحمن الرحيم'), null);
   });
+
+  it('populates verified English alongside Urdu when an English corpus is loaded', () => {
+    const sampleQuran = [
+      '1|1|بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ',
+      '1|2|ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ',
+    ].join('\n');
+    const sampleUr = [
+      '1|1|شروع اللہ کے نام سے',
+      '1|2|سب تعریفیں اللہ کے لیے ہیں',
+    ].join('\n');
+    const sampleEn = [
+      '1|1|In the name of Allah, the Entirely Merciful, the Especially Merciful.',
+      '1|2|[All] praise is [due] to Allah, Lord of the worlds -',
+    ].join('\n');
+    const biCorpus = buildQuranCorpus(sampleQuran, sampleUr, sampleEn);
+    const matched = matchQuranLines(biCorpus, [{ text: 'الحمد لله رب العالمين' }]);
+    assert.equal(matched[0].matched, true);
+    assert.equal(matched[0].verseRef, '1:2');
+    assert.equal(matched[0].translation, 'سب تعریفیں اللہ کے لیے ہیں');
+    assert.equal(matched[0].translationEn, '[All] praise is [due] to Allah, Lord of the worlds -');
+  });
 });

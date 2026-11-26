@@ -20,13 +20,19 @@ export const EXPORT_FPS = 30;
 export type EncodedCodec = 'h264' | 'vp9' | 'vp8';
 
 /** The best encoder this browser has for the frame size: H.264 (no re-encode needed), else VP9 / VP8. */
-export async function pickVideoEncoder(width: number, height: number): Promise<{ codec: EncodedCodec; config: VideoEncoderConfig } | null> {
+export async function pickVideoEncoder(
+  width: number,
+  height: number,
+  fps: number = EXPORT_FPS
+): Promise<{ codec: EncodedCodec; config: VideoEncoderConfig } | null> {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
+  const safeFps = Number.isFinite(fps) && fps > 0 ? Math.round(fps) : EXPORT_FPS;
   const pixels = width * height;
-  // About 4.4 Mbit/s for 1080x1350 and 6.2 Mbit/s for 1080x1920: sharp, and small enough for WhatsApp
-  const bitrate = Math.round(Math.min(12_000_000, Math.max(2_500_000, pixels * 3)));
+  // About 4.4 Mbit/s for 1080x1350 and 6.2 Mbit/s for 1080x1920 at 30fps: sharp, and small enough for WhatsApp
+  const bitrateCap = safeFps > EXPORT_FPS ? 16_000_000 : 12_000_000;
+  const bitrate = Math.round(Math.min(bitrateCap, Math.max(2_500_000, pixels * 3 * (safeFps / EXPORT_FPS))));
   // latencyMode: 'realtime' forces sequential presentation order without B-frame reordering
-  const base = { width, height, bitrate, framerate: EXPORT_FPS, latencyMode: 'realtime' as const };
+  const base = { width, height, bitrate, framerate: safeFps, latencyMode: 'realtime' as const };
   // Level 5.1 covers frames up to 4096x2304
   const options: { codec: EncodedCodec; config: VideoEncoderConfig }[] = [
     { codec: 'h264', config: { ...base, codec: 'avc1.640033', avc: { format: 'annexb' } } },
@@ -53,7 +59,10 @@ export async function pickVideoEncoder(width: number, height: number): Promise<{
 export class EncodedVideoSink {
   private parts: BlobPart[] = [];
   private frames = 0;
-  constructor(private codec: EncodedCodec, private width: number, private height: number) {}
+  private readonly fps: number;
+  constructor(private codec: EncodedCodec, private width: number, private height: number, fps: number = EXPORT_FPS) {
+    this.fps = Number.isFinite(fps) && fps > 0 ? Math.round(fps) : EXPORT_FPS;
+  }
 
   add(chunk: EncodedVideoChunk) {
     const data = new Uint8Array(chunk.byteLength);
@@ -61,7 +70,7 @@ export class EncodedVideoSink {
     if (this.codec !== 'h264') {
       const head = new DataView(new ArrayBuffer(12));
       head.setUint32(0, data.byteLength, true);
-      head.setUint32(4, this.frames, true); // timestamp in frames (time base 1/30)
+      head.setUint32(4, this.frames, true); // timestamp in frames (time base 1/fps)
       head.setUint32(8, 0, true);
       this.parts.push(head.buffer);
     }
@@ -78,7 +87,7 @@ export class EncodedVideoSink {
     (this.codec === 'vp9' ? 'VP90' : 'VP80').split('').forEach((ch, i) => header.setUint8(8 + i, ch.charCodeAt(0)));
     header.setUint16(12, this.width, true);
     header.setUint16(14, this.height, true);
-    header.setUint32(16, EXPORT_FPS, true);
+    header.setUint32(16, this.fps, true);
     header.setUint32(20, 1, true);
     header.setUint32(24, this.frames, true);
     return new Blob([header.buffer, ...this.parts], { type: 'video/x-ivf' });

@@ -32,6 +32,8 @@ export interface QuranCorpus {
   ayaStart: Map<string, number>;
   /** Urdu translation by "sura:aya" ("1:1" is also used for a separate Bismillah). */
   translation: Map<string, string>;
+  /** English translation by "sura:aya" ("1:1" is also used for a separate Bismillah). */
+  translationEn: Map<string, string>;
 }
 
 export interface QuranMatch {
@@ -42,8 +44,10 @@ export interface QuranMatch {
   plain: string;
   /** "2:255", "2:255-256", or "بسم اللہ" for the Bismillah alone. */
   ref: string;
-  /** Translation of every ayah the span touches (the whole ayah, also for a part of it). */
+  /** Urdu translation of every ayah the span touches (the whole ayah, also for a part of it). */
   translation: string;
+  /** English translation of every ayah the span touches (the whole ayah, also for a part of it). */
+  translationEn: string;
   /** Share of the heard words that matched, 0..1. */
   score: number;
   /** Word positions [start, end) in the corpus, for continuing with the next line. */
@@ -70,12 +74,20 @@ function splitWords(text: string): string[] {
   return text.split(/\s+/).filter(Boolean);
 }
 
+function parseTranslationMap(rawText: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const line of rawText.split(/\r?\n/)) {
+    const m = /^(\d+)\|(\d+)\|(.+)$/.exec(line.trim());
+    if (m) map.set(`${m[1]}:${m[2]}`, m[3].trim());
+  }
+  return map;
+}
+
 /** Reads the Tanzil "sura|aya|text" files (comment lines start with #). */
-export function buildQuranCorpus(quranText: string, translationText = ''): QuranCorpus {
+export function buildQuranCorpus(quranText: string, translationText = '', translationEnText = ''): QuranCorpus {
   const words: QuranWord[] = [];
   const index = new Map<string, number[]>();
   const ayaStart = new Map<string, number>();
-  const translation = new Map<string, string>();
   let bismillah: string[] | null = null;
 
   const push = (w: Omit<QuranWord, 'key'>) => {
@@ -104,11 +116,9 @@ export function buildQuranCorpus(quranText: string, translationText = ''): Quran
     ayaStart.set(`${sura}:${aya}`, words.length);
     ws.forEach((text, i) => push({ text, sura, aya, ayaEnd: i === ws.length - 1 }));
   }
-  for (const line of translationText.split(/\r?\n/)) {
-    const m = /^(\d+)\|(\d+)\|(.+)$/.exec(line.trim());
-    if (m) translation.set(`${m[1]}:${m[2]}`, m[3].trim());
-  }
-  return { words, index, ayaStart, translation };
+  const translation = parseTranslationMap(translationText);
+  const translationEn = parseTranslationMap(translationEnText);
+  return { words, index, ayaStart, translation, translationEn };
 }
 
 function similarity(a: string, b: string): number {
@@ -285,22 +295,25 @@ export function describeSpan(corpus: QuranCorpus, start: number, end: number, sc
         ? `${first.sura}:${first.aya}`
         : `${first.sura}:${first.aya}-${last.aya}`;
   }
-  const translation = ayas
-    .map((a) => corpus.translation.get(a.aya === 0 ? '1:1' : `${a.sura}:${a.aya}`))
-    .filter((t): t is string => Boolean(t))
-    .join(' ');
-  return { text: parts.join(' '), plain: span.map((w) => w.text).join(' '), ref, translation, score, start, end };
+  const joinMap = (map: Map<string, string>) =>
+    ayas
+      .map((a) => map.get(a.aya === 0 ? '1:1' : `${a.sura}:${a.aya}`))
+      .filter((t): t is string => Boolean(t))
+      .join(' ');
+  const translation = joinMap(corpus.translation);
+  const translationEn = joinMap(corpus.translationEn);
+  return { text: parts.join(' '), plain: span.map((w) => w.text).join(' '), ref, translation, translationEn, score, start, end };
 }
 
 /**
  * Matches the lines of a recitation in order. Lines that are not found keep the AI's text
  * and get `matched: false`; found lines get the Tanzil words as `text`, the same with ayah signs
- * as `display`, the reference and the translation.
+ * as `display`, the reference and the Urdu & English translations.
  */
-export function matchQuranLines<T extends { text: string; translation?: string; verseRef?: string; display?: string }>(
+export function matchQuranLines<T extends { text: string; translation?: string; translationEn?: string; verseRef?: string; display?: string }>(
   corpus: QuranCorpus,
   lines: T[]
-): (T & { matched: boolean; display?: string; translation?: string; verseRef?: string })[] {
+): (T & { matched: boolean; display?: string; translation?: string; translationEn?: string; verseRef?: string })[] {
   const W = corpus.words;
   const keysOf = (text: string) => splitWords(text).map(arabicKey).filter(Boolean);
   const sameAt = (keys: string[], at: number) =>
@@ -348,6 +361,14 @@ export function matchQuranLines<T extends { text: string; translation?: string; 
     const m = found[i];
     if (!m) return { ...line, verseRef: undefined, matched: false };
     // text = Tanzil words (timing reads these); display = the same with the ayah signs (captions show this)
-    return { ...line, text: m.plain, display: m.text, translation: m.translation || line.translation, verseRef: m.ref, matched: true };
+    return {
+      ...line,
+      text: m.plain,
+      display: m.text,
+      translation: m.translation || line.translation,
+      ...(m.translationEn || line.translationEn ? { translationEn: m.translationEn || line.translationEn } : {}),
+      verseRef: m.ref,
+      matched: true,
+    };
   });
 }

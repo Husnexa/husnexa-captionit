@@ -48,6 +48,7 @@ export interface RawPhrase {
   end: number;
   text: string;
   translation?: string;
+  translationEn?: string;
   verseRef?: string;
   /** Text to show in the caption when it differs from `text` (Quran: the Tanzil words with ayah signs). */
   display?: string;

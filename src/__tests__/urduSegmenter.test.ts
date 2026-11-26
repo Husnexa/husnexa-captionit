@@ -9,6 +9,7 @@ import {
   localRomanToUrdu,
   detectSilentGapsForEmojis,
   mergeCaptionWithNext,
+  rewrapCaptions,
 } from '../utils/urduSegmenter.ts';
 import { Word, Caption } from '../types/studio.ts';
 
@@ -182,5 +183,125 @@ describe('segmentWordsToCaptions line breaks', () => {
     const caps = segmentWordsToCaptions([{ text: 'دل', start: 1, end: 6, confidence: 0.95 }], 10);
     assert.equal(caps.length, 1);
     assert.ok(caps[0].end >= 6, `ends at ${caps[0].end}`);
+  });
+});
+
+describe('rewrapCaptions', () => {
+  it('returns empty array for empty input', () => {
+    assert.deepEqual(rewrapCaptions([], 'punchy'), []);
+  });
+
+  it('splits classic captions into punchy lines while preserving word emphasis, spot, verseRef, translation, and trailing fadeOut', () => {
+    const words: Word[] = [
+      { text: 'ویکھ', start: 0.6, end: 1.0, confidence: 0.95 },
+      { text: 'کے', start: 1.05, end: 1.3, confidence: 0.95 },
+      { text: 'تے', start: 1.35, end: 1.6, confidence: 0.95 },
+      { text: 'میں', start: 1.65, end: 1.9, confidence: 0.95 },
+      { text: 'دنگ', start: 1.95, end: 2.3, confidence: 0.95, emphasis: true },
+      { text: 'رہ', start: 2.35, end: 2.6, confidence: 0.95 },
+      { text: 'گئی۔', start: 2.65, end: 3.1, confidence: 0.95 },
+    ];
+    const classic: Caption[] = [
+      {
+        id: 'c1',
+        start: 0.55,
+        end: 3.2,
+        text: 'ویکھ کے تے میں دنگ رہ گئی۔',
+        fadeOut: true,
+        words,
+        translation: 'Look, I was stunned.',
+        verseRef: '1:1',
+        posX: 0.35,
+        posY: 0.72,
+      },
+    ];
+
+    const punchy = rewrapCaptions(classic, 'punchy');
+    assert.ok(punchy.length >= 2);
+    for (let i = 0; i < punchy.length - 1; i++) {
+      assert.ok(punchy[i].end <= punchy[i + 1].start, 'rewrapped captions must not overlap');
+      assert.equal(punchy[i].fadeOut, false, 'only the last split piece should fade out');
+    }
+    assert.equal(punchy[punchy.length - 1].fadeOut, true);
+    assert.ok(punchy.every((c) => c.posX === 0.35 && c.posY === 0.72));
+    assert.ok(punchy.every((c) => c.verseRef === '1:1'));
+    assert.ok(punchy.every((c) => c.translation === 'Look, I was stunned.'));
+
+    const allPunchyWords = punchy.flatMap((c) => c.words ?? []);
+    assert.equal(allPunchyWords.find((w) => w.text === 'دنگ')?.emphasis, true);
+
+    // Round-trip back to classic deduplicates the repeated split translation
+    const back = rewrapCaptions(punchy, 'classic');
+    assert.equal(back.length, 1);
+    assert.equal(back[0].text, 'ویکھ کے تے میں دنگ رہ گئی۔');
+    assert.equal(back[0].translation, 'Look, I was stunned.');
+    assert.equal(back[0].fadeOut, true);
+    assert.equal(back[0].words?.find((w) => w.text === 'دنگ')?.emphasis, true);
+  });
+
+  it('merges adjacent punchy captions into classic and joins distinct translations', () => {
+    const punchy: Caption[] = [
+      {
+        id: 'c1',
+        start: 0.5,
+        end: 1.4,
+        text: 'ویکھ کے تے',
+        fadeOut: false,
+        translation: 'Having looked',
+        posX: 0.4,
+        posY: 0.8,
+        words: [
+          { text: 'ویکھ', start: 0.55, end: 0.85, confidence: 0.95 },
+          { text: 'کے', start: 0.9, end: 1.1, confidence: 0.95 },
+          { text: 'تے', start: 1.15, end: 1.35, confidence: 0.95 },
+        ],
+      },
+      {
+        id: 'c2',
+        start: 1.4,
+        end: 2.3,
+        text: 'میں دنگ رہ',
+        fadeOut: true,
+        translation: 'I stood stunned',
+        words: [
+          { text: 'میں', start: 1.42, end: 1.65, confidence: 0.95 },
+          { text: 'دنگ', start: 1.7, end: 1.95, confidence: 0.95, emphasis: true },
+          { text: 'رہ', start: 2.0, end: 2.2, confidence: 0.95 },
+        ],
+      },
+    ];
+
+    const classic = rewrapCaptions(punchy, 'classic');
+    assert.equal(classic.length, 1);
+    assert.equal(classic[0].text, 'ویکھ کے تے میں دنگ رہ');
+    assert.equal(classic[0].translation, 'Having looked I stood stunned');
+    assert.equal(classic[0].fadeOut, true);
+    assert.equal(classic[0].posX, 0.4);
+    assert.equal(classic[0].posY, 0.8);
+    assert.equal(classic[0].words?.find((w) => w.text === 'دنگ')?.emphasis, true);
+  });
+
+  it('spreads words evenly when words are missing or word counts do not match, and supports >42s clips', () => {
+    const captions: Caption[] = [
+      {
+        id: 'c1',
+        start: 50.0,
+        end: 53.0,
+        text: 'ایک دو تین چار پانچ چھے',
+        fadeOut: false,
+        // Deliberately mismatched words length
+        words: [{ text: 'ایک', start: 50, end: 51 }],
+        translation: 'One through six',
+      },
+    ];
+
+    const punchy = rewrapCaptions(captions, 'punchy');
+    assert.equal(punchy.length, 2);
+    assert.equal(punchy[0].text, 'ایک دو تین');
+    assert.equal(punchy[1].text, 'چار پانچ چھے');
+    assert.ok(punchy[0].start >= 49.95 && punchy[1].end <= 53.1);
+    assert.ok(punchy[0].end <= punchy[1].start);
+    assert.equal(punchy[0].translation, 'One through six');
+    assert.equal(punchy[1].translation, 'One through six');
   });
 });

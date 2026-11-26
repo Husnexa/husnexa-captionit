@@ -1,4 +1,5 @@
-import { Caption, EmojiSegment, Word } from '../types/studio';
+import { Caption, CaptionTrackId, CaptionTranslationsMap, EmojiSegment, StyleConfig, Word } from '../types/studio';
+import { CAPTION_TRACK_ORDER, resolveCaptionTrackLines } from './translation';
 
 /**
  * Rule 7: Normalise to NFC before rendering; strip stray LRM/RLM controls unless intentional.
@@ -301,6 +302,17 @@ export function mergeCaptionWithNext(captions: Caption[], index: number, videoDu
   };
   const joinedTranslation = [current.translation, nextCap.translation].map((t) => t?.trim()).filter(Boolean).join(' ');
   if (joinedTranslation) merged.translation = joinedTranslation;
+  if (current.translations || nextCap.translations) {
+    const joinedMap: CaptionTranslationsMap = {};
+    for (const track of CAPTION_TRACK_ORDER) {
+      const part = [current.translations?.[track], nextCap.translations?.[track]]
+        .map((t) => t?.trim())
+        .filter(Boolean)
+        .join(' ');
+      if (part) joinedMap[track] = part;
+    }
+    if (Object.keys(joinedMap).length > 0) merged.translations = joinedMap;
+  }
   // The joined line stays where the first one was placed
   if (current.posX !== undefined) merged.posX = current.posX;
   if (current.posY !== undefined) merged.posY = current.posY;
@@ -448,7 +460,10 @@ export function getEmojiBlinkOpacity(timeSec: number, blinkEnabled = true): numb
 /**
  * Generates SRT subtitle file content from captions.json
  */
-export function generateSrtContent(captions: Caption[], opts: { bilingual?: boolean } = {}): string {
+export function generateSrtContent(
+  captions: Caption[],
+  opts: { bilingual?: boolean; style?: Partial<StyleConfig>; tracks?: CaptionTrackId[] } = {}
+): string {
   const formatSrtTime = (sec: number): string => {
     const hrs = Math.floor(sec / 3600);
     const mins = Math.floor((sec % 3600) / 60);
@@ -457,8 +472,23 @@ export function generateSrtContent(captions: Caption[], opts: { bilingual?: bool
     return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
   };
 
+  const trackStyle =
+    opts.tracks && opts.tracks.length > 0
+      ? { ...(opts.style || {}), captionTracks: opts.tracks }
+      : opts.style;
+
   return captions
     .map((cap, i) => {
+      if (trackStyle) {
+        const activeLines = resolveCaptionTrackLines(cap, trackStyle);
+        const formatted = activeLines
+          .map((l) => {
+            const cleaned = l.isRtl ? normalizeUrduText(l.text) : l.text.replace(/\s*\r?\n\s*/g, ' ').trim();
+            return l.isRtl ? `\u202B${cleaned}\u202C` : cleaned;
+          })
+          .join('\n');
+        return `${i + 1}\n${formatSrtTime(cap.start)} --> ${formatSrtTime(cap.end)}\n${formatted || `\u202B${normalizeUrduText(cap.text)}\u202C`}\n`;
+      }
       const translation = opts.bilingual ? cap.translation?.replace(/\s*\r?\n\s*/g, ' ').trim() : '';
       return `${i + 1}\n${formatSrtTime(cap.start)} --> ${formatSrtTime(cap.end)}\n\u202B${normalizeUrduText(cap.text)}\u202C\n${translation ? `${translation}\n` : ''}`;
     })
@@ -544,4 +574,214 @@ export function parseSrtOrVtt(content: string, videoDuration = 42.0): Caption[] 
 
   flush();
   return clampNonOverlappingCaptions(captions, videoDuration);
+}
+
+interface ExtractedWord {
+  word: Word;
+  origIdx: number;
+}
+
+/** Extracts timed words across captions, falling back to even spacing when word counts differ. */
+function extractTimedWords(sortedCaptions: Caption[]): ExtractedWord[] {
+  const entries: ExtractedWord[] = [];
+  for (let origIdx = 0; origIdx < sortedCaptions.length; origIdx++) {
+    const c = sortedCaptions[origIdx];
+    const tokens = normalizeUrduText(c.text).split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) continue;
+
+    if (c.words && c.words.length === tokens.length) {
+      for (let i = 0; i < tokens.length; i++) {
+        const w = c.words[i];
+        entries.push({
+          origIdx,
+          word: {
+            text: tokens[i],
+            start: w.start,
+            end: w.end,
+            ...(w.confidence !== undefined ? { confidence: w.confidence } : {}),
+            ...(w.emphasis === true ? { emphasis: true } : {}),
+          },
+        });
+      }
+      continue;
+    }
+
+    const start = Math.max(0, c.start);
+    const span = Math.max(0.05, c.end - start);
+    const step = span / tokens.length;
+    for (let i = 0; i < tokens.length; i++) {
+      entries.push({
+        origIdx,
+        word: {
+          text: tokens[i],
+          start: Number((start + i * step).toFixed(2)),
+          end: Number((start + (i + 1) * step).toFixed(2)),
+          confidence: c.words?.[0]?.confidence ?? 0.5,
+        },
+      });
+    }
+  }
+  return entries.sort((a, b) => a.word.start - b.word.start);
+}
+
+function captionOverlap(a: { start: number; end: number }, b: { start: number; end: number }): number {
+  return Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
+}
+
+function pickPrimaryOrigin(
+  uniqueOrigins: number[],
+  counts: Map<number, number>,
+  newCap: Caption,
+  sortedOrig: Caption[]
+): number {
+  let bestIdx = uniqueOrigins[0];
+  let bestCount = -1;
+  let bestOverlap = -1;
+  for (const origIdx of uniqueOrigins) {
+    const count = counts.get(origIdx) ?? 0;
+    const overlap = captionOverlap(newCap, sortedOrig[origIdx]);
+    if (count > bestCount || (count === bestCount && overlap > bestOverlap)) {
+      bestCount = count;
+      bestOverlap = overlap;
+      bestIdx = origIdx;
+    }
+  }
+  return bestIdx;
+}
+
+function resolveRewrapTrack(
+  uniqueOrigins: number[],
+  newIdx: number,
+  primaryOrig: Caption,
+  primaryNewForOrig: Map<number, number>,
+  sortedOrig: Caption[],
+  pick: (c: Caption) => string | undefined
+): string | undefined {
+  const parts: string[] = [];
+  for (const origIdx of uniqueOrigins) {
+    const t = pick(sortedOrig[origIdx])?.trim();
+    if (!t) continue;
+    if (uniqueOrigins.length === 1 || primaryNewForOrig.get(origIdx) === newIdx) {
+      if (parts[parts.length - 1] !== t) parts.push(t);
+    }
+  }
+  if (parts.length > 0) return parts.join(' ');
+  const primaryVal = pick(primaryOrig)?.trim();
+  return primaryVal || undefined;
+}
+
+function resolveRewrapTracksMap(
+  uniqueOrigins: number[],
+  newIdx: number,
+  primaryOrig: Caption,
+  primaryNewForOrig: Map<number, number>,
+  sortedOrig: Caption[]
+): CaptionTranslationsMap | undefined {
+  const hasAny = uniqueOrigins.some((origIdx) => Boolean(sortedOrig[origIdx].translations));
+  if (!hasAny) return undefined;
+  const out: CaptionTranslationsMap = {};
+  for (const track of CAPTION_TRACK_ORDER) {
+    const val = resolveRewrapTrack(
+      uniqueOrigins,
+      newIdx,
+      primaryOrig,
+      primaryNewForOrig,
+      sortedOrig,
+      (c) => c.translations?.[track]
+    );
+    if (val) out[track] = val;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Re-segments existing captions into 'punchy' or 'classic' line lengths while preserving
+ * per-word timings, emphasis, and line metadata (translation, fadeOut, posX/posY, verseRef).
+ */
+export function rewrapCaptions(captions: Caption[], mode: 'punchy' | 'classic'): Caption[] {
+  if (!captions || captions.length === 0) return [];
+  const sortedOrig = [...captions].sort((a, b) => a.start - b.start);
+  const entries = extractTimedWords(sortedOrig);
+  if (entries.length === 0) return [];
+
+  const allWords = entries.map((e) => e.word);
+  const videoDuration = Math.max(
+    0.5,
+    ...sortedOrig.map((c) => c.end),
+    ...allWords.map((w) => w.end)
+  );
+  const segmented = segmentWordsToCaptions(allWords, videoDuration, { mode });
+
+  let cursor = 0;
+  const wordCountByNew = new Map<number, Map<number, number>>();
+  const lastNewForOrig = new Map<number, number>();
+  segmented.forEach((cap, newIdx) => {
+    const len = cap.words?.length ?? 0;
+    const counts = new Map<number, number>();
+    for (const entry of entries.slice(cursor, cursor + len)) {
+      counts.set(entry.origIdx, (counts.get(entry.origIdx) ?? 0) + 1);
+      lastNewForOrig.set(entry.origIdx, newIdx);
+    }
+    cursor += len;
+    wordCountByNew.set(newIdx, counts);
+  });
+
+  const primaryNewForOrig = new Map<number, number>();
+  for (let origIdx = 0; origIdx < sortedOrig.length; origIdx++) {
+    let bestNew = -1;
+    let bestCount = 0;
+    for (let newIdx = 0; newIdx < segmented.length; newIdx++) {
+      const count = wordCountByNew.get(newIdx)?.get(origIdx) ?? 0;
+      if (count > bestCount) {
+        bestCount = count;
+        bestNew = newIdx;
+      }
+    }
+    if (bestNew >= 0) primaryNewForOrig.set(origIdx, bestNew);
+  }
+
+  return segmented.map((cap, newIdx) => {
+    const counts = wordCountByNew.get(newIdx) ?? new Map<number, number>();
+    const uniqueOrigins = [...counts.keys()];
+    if (uniqueOrigins.length === 0) return cap;
+
+    const primaryOrig = sortedOrig[pickPrimaryOrigin(uniqueOrigins, counts, cap, sortedOrig)];
+    const lastOrigIdx = uniqueOrigins[uniqueOrigins.length - 1];
+    const endsOrig = lastNewForOrig.get(lastOrigIdx) === newIdx;
+    const fadeOut = cap.fadeOut || (endsOrig && sortedOrig[lastOrigIdx].fadeOut);
+    const translation = resolveRewrapTrack(
+      uniqueOrigins,
+      newIdx,
+      primaryOrig,
+      primaryNewForOrig,
+      sortedOrig,
+      (c) => c.translation
+    );
+    const translations = resolveRewrapTracksMap(
+      uniqueOrigins,
+      newIdx,
+      primaryOrig,
+      primaryNewForOrig,
+      sortedOrig
+    );
+
+    const spotOrig =
+      primaryOrig.posX !== undefined || primaryOrig.posY !== undefined
+        ? primaryOrig
+        : uniqueOrigins.map((i) => sortedOrig[i]).find((c) => c.posX !== undefined || c.posY !== undefined);
+    const verseOrig =
+      primaryOrig.verseRef !== undefined
+        ? primaryOrig
+        : uniqueOrigins.map((i) => sortedOrig[i]).find((c) => c.verseRef !== undefined);
+
+    return {
+      ...cap,
+      fadeOut,
+      ...(translation !== undefined ? { translation } : {}),
+      ...(translations ? { translations } : {}),
+      ...(verseOrig?.verseRef !== undefined ? { verseRef: verseOrig.verseRef } : {}),
+      ...(spotOrig?.posX !== undefined ? { posX: spotOrig.posX } : {}),
+      ...(spotOrig?.posY !== undefined ? { posY: spotOrig.posY } : {}),
+    };
+  });
 }

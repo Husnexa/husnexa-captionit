@@ -19,6 +19,27 @@ export function isBrushLook(look?: string): look is BrushVariant {
 /** Space between the text and the banner's ends, at scale 1. */
 export const BANNER_PAD_X = 54;
 
+/** Parses a 6-digit hex color into `rgba(r, g, b, alpha)`, falling back to `fallbackRgb`. */
+export function hexToRgba(hex: string | undefined, alpha: number, fallbackRgb = '0, 0, 0'): string {
+  const clean = (hex ?? '').trim();
+  const m = /^#([0-9a-f]{6})$/i.exec(clean);
+  const a = Math.min(1, Math.max(0, alpha));
+  if (!m) return `rgba(${fallbackRgb}, ${a})`;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
+
+/** True when a 6-digit hex color is perceptually dark (useful for auto text contrast). */
+export function isDarkHex(hex: string | undefined): boolean {
+  const m = /^#([0-9a-f]{6})$/i.exec((hex ?? '').trim());
+  if (!m) return false;
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return 0.299 * r + 0.587 * g + 0.114 * b < 140;
+}
+
 /**
  * The banner's size and centre for a caption whose text is `textW` wide. `mainHalfH` is half the height
  * of the main lines' box (it is centred on the caption anchor); `belowBottom` is how far below the anchor
@@ -29,12 +50,21 @@ export function brushBannerBox(
   textW: number,
   mainHalfH: number,
   belowBottom: number,
-  scale: number
+  scale: number,
+  padX = BANNER_PAD_X,
+  padY = 0,
+  minW = 0
 ): { w: number; h: number; centerY: number; top: number; bottom: number } {
-  const w = textW + BANNER_PAD_X * scale * 2;
-  const bottom = Math.max(mainHalfH, belowBottom);
-  const top = -mainHalfH;
+  const w = Math.max(minW, textW + padX * scale * 2);
+  const extraY = padY * scale;
+  const bottom = Math.max(mainHalfH, belowBottom) + extraY;
+  const top = -mainHalfH - extraY;
   return { w, h: bottom - top, centerY: (top + bottom) / 2, top, bottom };
+}
+
+/** Resolves the quoted emoji text for a brush banner: independent `captionBadge` when defined, else `emojis`. */
+export function resolveBannerBadge(style: { captionBadge?: string; emojis?: string }): string {
+  return style.captionBadge !== undefined ? style.captionBadge : (style.emojis ?? '');
 }
 
 /** The quoted emoji row, or '' for none (an empty emoji set turns the row off). */
@@ -54,9 +84,11 @@ export function creditFollowsBanner(style: { credit?: string; creditUnderBanner?
 }
 
 /** Size of the credit text under the banner, at scale 1. */
-export const BANNER_CREDIT_SIZE = 13;
-/** Gap between the banner's bottom and the credit text. */
-export const BANNER_CREDIT_GAP = 8;
+export const BANNER_CREDIT_SIZE = 14;
+/** Default gap between the banner's bottom and the credit text. */
+export const BANNER_CREDIT_GAP = 14;
+/** Default gap between the banner's top and the quoted emoji row. */
+export const BANNER_QUOTE_GAP = 18;
 
 /**
  * Draws an artistic horizontal banner behind the caption text with organic frayed bristles,
@@ -69,9 +101,13 @@ export function drawBrushBanner(
   boxW: number,
   boxH: number,
   scale: number,
-  variant: BrushVariant
+  variant: BrushVariant,
+  opts?: { fillColor?: string; opacity?: number }
 ): void {
   ctx.save();
+  if (typeof opts?.opacity === 'number' && Number.isFinite(opts.opacity)) {
+    ctx.globalAlpha *= Math.min(1, Math.max(0.15, opts.opacity));
+  }
   const w = Math.max(120 * scale, boxW);
   const h = Math.max(36 * scale, boxH);
   const left = anchorX - w / 2;
@@ -85,7 +121,10 @@ export function drawBrushBanner(
   ctx.shadowOffsetY = 3.5 * scale;
 
   // 2. Base Fill Color
-  if (variant === 'brush') {
+  const customFill = opts?.fillColor?.trim();
+  if (customFill) {
+    ctx.fillStyle = customFill;
+  } else if (variant === 'brush') {
     ctx.fillStyle = '#FFFFFF';
   } else if (variant === 'paper') {
     ctx.fillStyle = '#F8F5EC'; // Warm antique cream parchment
@@ -166,7 +205,7 @@ export function drawBrushBanner(
     });
 
     // Splatter & bristle specks on far edges
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.fillStyle = customFill || 'rgba(255, 255, 255, 0.88)';
     ctx.fillRect(right + 16 * scale, top + h * 0.25, 6 * scale, 1.5 * scale);
     ctx.fillRect(right + 22 * scale, top + h * 0.48, 8 * scale, 2 * scale);
     ctx.fillRect(right + 14 * scale, top + h * 0.7, 5 * scale, 1.5 * scale);
@@ -174,13 +213,13 @@ export function drawBrushBanner(
     ctx.fillRect(left - 16 * scale, top + h * 0.55, 5 * scale, 1.5 * scale);
     ctx.fillRect(left - 24 * scale, top + h * 0.72, 8 * scale, 2 * scale);
   } else if (variant === 'paper') {
-    // Subtle paper grain and deckle edge tint
-    ctx.strokeStyle = 'rgba(180, 160, 130, 0.28)';
-    ctx.lineWidth = 1 * scale;
-    [0.3, 0.55, 0.75].forEach((r) => {
+    // Faint warm paper fibre texture (kept very subtle so small Urdu translation text reads cleanly)
+    ctx.strokeStyle = 'rgba(180, 160, 130, 0.11)';
+    ctx.lineWidth = 0.8 * scale;
+    [0.24, 0.78].forEach((r) => {
       ctx.beginPath();
-      ctx.moveTo(left + 15 * scale, top + h * r);
-      ctx.lineTo(right - 15 * scale, top + h * r);
+      ctx.moveTo(left + 18 * scale, top + h * r);
+      ctx.lineTo(right - 18 * scale, top + h * r);
       ctx.stroke();
     });
   } else if (variant === 'noir-brush') {
@@ -208,7 +247,8 @@ export function drawBrushTopQuote(
   anchorX: number,
   bannerTopY: number,
   scale: number,
-  emojis: string
+  emojis: string,
+  gapPx = BANNER_QUOTE_GAP
 ): void {
   const quoteText = bannerQuoteText(emojis);
   if (!quoteText) return;
@@ -224,7 +264,7 @@ export function drawBrushTopQuote(
   ctx.shadowBlur = 8 * scale;
   ctx.shadowOffsetY = 2 * scale;
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillText(quoteText, anchorX, bannerTopY - 7 * scale);
+  ctx.fillText(quoteText, anchorX, bannerTopY - gapPx * scale);
   ctx.restore();
 }
 
@@ -237,24 +277,30 @@ export function drawBrushBottomCredit(
   anchorX: number,
   bannerBottomY: number,
   scale: number,
-  credit: string
+  credit: string,
+  opts?: { scale?: number; color?: string; font?: string; gap?: number }
 ): { x: number; y: number; w: number; h: number } | null {
   const clean = (credit || '').trim();
   if (!clean) return null;
-  const fontSize = Math.round(BANNER_CREDIT_SIZE * scale);
-  const top = bannerBottomY + BANNER_CREDIT_GAP * scale;
+  const creditScale = Math.min(2.2, Math.max(0.6, opts?.scale ?? 1));
+  const fontSize = Math.round(BANNER_CREDIT_SIZE * scale * creditScale);
+  const gap = (opts?.gap ?? BANNER_CREDIT_GAP) * scale;
+  const top = bannerBottomY + gap;
+  const family = opts?.font?.trim()
+    ? `"${opts.font.trim()}", "Plus Jakarta Sans", "Noto Nastaliq Urdu", sans-serif`
+    : '"Plus Jakarta Sans", "Segoe UI", sans-serif';
 
   ctx.save();
   ctx.direction = 'ltr';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", "Segoe UI", sans-serif`;
+  ctx.font = `700 ${fontSize}px ${family}`;
   ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
   ctx.shadowBlur = 7 * scale;
   ctx.shadowOffsetY = 1.5 * scale;
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+  ctx.fillStyle = opts?.color?.trim() || 'rgba(255, 255, 255, 0.95)';
   ctx.fillText(clean, anchorX, top);
   const w = ctx.measureText(clean).width;
   ctx.restore();
-  return { x: anchorX - w / 2, y: top, w, h: fontSize * 1.3 };
+  return { x: anchorX - w / 2, y: top, w, h: fontSize * 1.35 };
 }

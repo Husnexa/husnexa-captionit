@@ -11,6 +11,8 @@ each with its own copyright notice at the end. Do not edit them.
 - `ur.jalandhry.txt`: Urdu translation by Fateh Muhammad Jalandhry (ur.jalandhry), from
   https://tanzil.net/trans/. Tanzil's translations are for non-commercial use only; other
   use needs the translator's or publisher's permission.
+- `en.sahih.txt`: English translation by Sahih International (en.sahih), from
+  https://tanzil.net/trans/. Tanzil's translations are for non-commercial use only.
 
 Used by Quran Tilawat mode: the AI only says which ayah is recited; the text and translation
 shown in the captions come from these files.

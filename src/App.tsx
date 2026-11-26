@@ -64,6 +64,7 @@ import {
   StepBar,
   SyncHelper,
   TourModal,
+  UndoRedo,
 } from './components/BeginnerKit';
 
 type WorkspaceTab = 'captions' | 'templates' | 'style' | 'effects' | 'brand' | 'emojis' | 'media';
@@ -680,17 +681,17 @@ export default function App() {
       if (!e.ctrlKey && !e.metaKey && !e.altKey && !showWelcome && flowStage === 'edit') {
         if (key === '1') {
           e.preventDefault();
-          setActiveTab('templates');
+          setActiveTab(lastCaptionTab);
           return;
         }
         if (key === '2') {
           e.preventDefault();
-          setActiveTab(lastVisualTab);
+          setActiveTab('templates');
           return;
         }
         if (key === '3') {
           e.preventDefault();
-          setActiveTab(lastCaptionTab);
+          setActiveTab(lastVisualTab);
           return;
         }
         if (key === '4') {
@@ -698,6 +699,17 @@ export default function App() {
           setActiveTab('media');
           return;
         }
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !showWelcome && key === '5' && hasCaptions) {
+        e.preventDefault();
+        setIsPlaying(false);
+        if (flowStage === 'export') {
+          setFlowStage('edit');
+        } else {
+          setIsFocusMode(false);
+          setFlowStage('export');
+        }
+        return;
       }
       if (!(e.ctrlKey || e.metaKey)) return;
       if (key === 'z' && !e.shiftKey) {
@@ -710,7 +722,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo, isFocusMode, showWelcome, flowStage, lastVisualTab, lastCaptionTab]);
+  }, [handleUndo, handleRedo, isFocusMode, showWelcome, flowStage, hasCaptions, lastVisualTab, lastCaptionTab]);
 
   // Move every caption (and word / emoji block) earlier or later in one go
   const handleShiftAll = (deltaSec: number) => {
@@ -1160,7 +1172,7 @@ export default function App() {
 
         {/* Zone 2: Navigation Steps */}
         {!showWelcome && (
-          <div className="hidden xl:flex items-center justify-center">
+          <div className="hidden lg:flex items-center justify-center">
             <StepBar
               step={flowStep}
               hasCaptions={hasCaptions}
@@ -1438,48 +1450,7 @@ export default function App() {
               {/* Streamlined Studio Navigation Rail (Templates promoted to a direct 1-click tab) */}
               <div className="shrink-0 flex items-center justify-between gap-1 px-2.5 sm:px-3 py-1.5 border-b border-slate-800 bg-app/90 overflow-x-auto no-scrollbar">
                 <div className="flex items-center gap-1 min-w-max">
-                  {/* Studio 1: Templates (1-click direct tab) */}
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('templates')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                      activeTab === 'templates'
-                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-                    }`}
-                    title="Browse, customize, and save caption & video templates"
-                  >
-                    <Palette className="w-3.5 h-3.5" />
-                    <span>Templates</span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        activeTab === 'templates'
-                          ? 'bg-black/25 text-on-accent'
-                          : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      {STYLE_PACKS.length}
-                    </span>
-                  </button>
-
-                  {/* Studio 2: Style & FX (Fonts, Layout, Effects, Brand & Intro) */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(lastVisualTab);
-                    }}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                      activeTab === 'style' || activeTab === 'effects' || activeTab === 'brand'
-                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-                    }`}
-                    title="Urdu typography, layout, color grading, visual effects, and brand intro"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Style &amp; FX</span>
-                  </button>
-
-                  {/* Studio 3: Captions & Script (Lines & Emojis) */}
+                  {/* Studio 1: Captions & Script (Lines & Emojis) */}
                   <button
                     type="button"
                     onClick={() => {
@@ -1490,7 +1461,7 @@ export default function App() {
                         ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
                     }`}
-                    title="Line-by-line Urdu text editor, diacritics, word rhythm, and silent-gap emojis"
+                    title="Line-by-line Urdu text editor, diacritics, word rhythm, and silent-gap emojis (Shortcut: 1)"
                   >
                     <Subtitles className="w-3.5 h-3.5" />
                     <span>Captions &amp; Script</span>
@@ -1505,6 +1476,47 @@ export default function App() {
                     </span>
                   </button>
 
+                  {/* Studio 2: Templates (1-click direct tab) */}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('templates')}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      activeTab === 'templates'
+                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                    }`}
+                    title="Browse, customize, and save caption & video templates (Shortcut: 2)"
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>Templates</span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                        activeTab === 'templates'
+                          ? 'bg-black/25 text-on-accent'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {STYLE_PACKS.length}
+                    </span>
+                  </button>
+
+                  {/* Studio 3: Style & FX (Fonts, Layout, Effects, Brand & Intro) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(lastVisualTab);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      activeTab === 'style' || activeTab === 'effects' || activeTab === 'brand'
+                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                    }`}
+                    title="Urdu typography, layout, color grading, visual effects, and brand intro (Shortcut: 3)"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Style &amp; FX</span>
+                  </button>
+
                   {/* Studio 4: Media & Audio (Clips, Music, Voiceover, Stock) */}
                   <button
                     type="button"
@@ -1514,11 +1526,19 @@ export default function App() {
                         ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
                     }`}
-                    title="Video clips, voiceovers, background music, and Pexels stock footage"
+                    title="Video clips, voiceovers, background music, and Pexels stock footage (Shortcut: 4)"
                   >
                     <Clapperboard className="w-3.5 h-3.5" />
                     <span>Media &amp; Audio</span>
                   </button>
+                </div>
+                <div className="shrink-0 hidden sm:flex items-center pl-2">
+                  <UndoRedo
+                    canUndo={canUndo}
+                    canRedo={canRedo}
+                    onUndo={handleUndo}
+                    onRedo={handleRedo}
+                  />
                 </div>
               </div>
 

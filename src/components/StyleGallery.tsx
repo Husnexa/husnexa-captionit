@@ -1,9 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Search, Check, LayoutGrid, Columns } from 'lucide-react';
+import {
+  X,
+  Search,
+  Check,
+  LayoutGrid,
+  Columns,
+  Star,
+  Pencil,
+  Copy,
+  RefreshCw,
+} from 'lucide-react';
 import { Caption, CaptionsProject, StyleConfig } from '../types/studio';
 import { STYLE_CATEGORIES, STYLE_PACKS, StyleCategory, StylePack } from '../utils/stylePacks';
 import { drawStylePreview, PREVIEW_HEIGHT, PREVIEW_WIDTH } from '../utils/stylePreview';
 import { clipAt, mediaTimeAt, resolveMedia, resolveVideoClips } from '../utils/clipTimeline';
+import { CustomTemplateMap } from '../utils/customTemplates';
 
 const FALLBACK_TEXT = 'اک ویکھ کے ونگ';
 
@@ -52,7 +63,7 @@ function useVideoFrame(project: CaptionsProject, atTime: number): HTMLCanvasElem
     }
     wanted.current = { url, time: step + 0.5 };
     const run = async () => {
-      if (busy.current) return; // the running grab picks up the newest wish when it is done
+      if (busy.current) return;
       busy.current = true;
       try {
         while (wanted.current) {
@@ -119,38 +130,43 @@ function useFontReady(family: string): number {
 }
 
 /** Shortens the caption nearest the playhead into sample text for the previews. */
-function pickSampleTranslation(captions: Caption[], time: number): string {
-  if (captions.length === 0) return '';
+function pickSampleCaption(captions: Caption[], time: number): Pick<Caption, 'text' | 'translation' | 'translations' | 'verseRef'> {
+  if (captions.length === 0) return { text: FALLBACK_TEXT };
   const near =
     captions.find((c) => time >= c.start && time <= c.end) ??
     [...captions].sort((a, b) => Math.abs(a.start - time) - Math.abs(b.start - time))[0];
-  return (near.translation ?? '').trim().split(/\s+/).slice(0, 6).join(' ');
-}
-
-function pickSampleText(captions: Caption[], time: number): string {
-  if (captions.length === 0) return FALLBACK_TEXT;
-  const near =
-    captions.find((c) => time >= c.start && time <= c.end) ??
-    [...captions].sort((a, b) => Math.abs(a.start - time) - Math.abs(b.start - time))[0];
-  const words = near.text.trim().split(/\s+/).filter(Boolean);
-  return words.length > 0 ? words.slice(0, 4).join(' ') : FALLBACK_TEXT;
+  const shortLine = (raw: string | undefined, maxWords: number) =>
+    (raw ?? '').trim().split(/\s+/).filter(Boolean).slice(0, maxWords).join(' ');
+  const translations = near.translations
+    ? {
+        ...(near.translations.ar ? { ar: shortLine(near.translations.ar, 5) } : {}),
+        ...(near.translations.ur ? { ur: shortLine(near.translations.ur, 7) } : {}),
+        ...(near.translations.en ? { en: shortLine(near.translations.en, 7) } : {}),
+        ...(near.translations.other ? { other: shortLine(near.translations.other, 7) } : {}),
+      }
+    : undefined;
+  return {
+    text: shortLine(near.text, 4) || FALLBACK_TEXT,
+    ...(near.translation ? { translation: shortLine(near.translation, 6) } : {}),
+    ...(translations ? { translations } : {}),
+    ...(near.verseRef ? { verseRef: near.verseRef } : {}),
+  };
 }
 
 const StylePreviewCanvas: React.FC<{
   style: Partial<StyleConfig>;
-  text: string;
+  caption: Pick<Caption, 'text' | 'translation' | 'translations' | 'verseRef'>;
   frame: HTMLCanvasElement | null;
   fontFamily: string;
   fontTick: number;
-  translation?: string;
   compact?: boolean;
-}> = ({ style, text, frame, fontFamily, fontTick, translation, compact }) => {
+}> = ({ style, caption, frame, fontFamily, fontTick, compact }) => {
   const ref = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d');
     if (!ctx) return;
-    drawStylePreview(ctx, { frame, style, text, fontFamily, translation });
-  }, [style, text, frame, fontFamily, fontTick, translation]);
+    drawStylePreview(ctx, { frame, style, text: caption.text, caption, fontFamily, translation: caption.translation });
+  }, [style, caption, frame, fontFamily, fontTick]);
   return (
     <canvas
       ref={ref}
@@ -182,16 +198,39 @@ function getPackBadges(pack: StylePack): { label: string; icon: string }[] {
   return badges.slice(0, 3);
 }
 
+type GalleryFilter = StyleCategory | 'All' | 'Favorites' | 'My Presets';
+
 export const StyleGallery: React.FC<{
   project: CaptionsProject;
   currentTime: number;
   onApply: (pack: StylePack) => void;
-  customPresets: Record<string, StyleConfig>;
+  customPresets: CustomTemplateMap;
   onApplyCustom: (name: string) => void;
+  onUpdateCustom?: (name: string) => void;
+  onRenameCustom?: (oldName: string, nextName: string) => void;
+  onDuplicateCustom?: (name: string) => void;
+  onToggleFavoriteCustom?: (name: string) => void;
   onDeleteCustom: (name: string) => void;
-}> = ({ project, currentTime, onApply, customPresets, onApplyCustom, onDeleteCustom }) => {
-  const [category, setCategory] = useState<StyleCategory | 'All'>('All');
+  favoritePackIds?: string[];
+  onToggleFavoritePack?: (id: string) => void;
+}> = ({
+  project,
+  currentTime,
+  onApply,
+  customPresets,
+  onApplyCustom,
+  onUpdateCustom,
+  onRenameCustom,
+  onDuplicateCustom,
+  onToggleFavoriteCustom,
+  onDeleteCustom,
+  favoritePackIds = [],
+  onToggleFavoritePack,
+}) => {
+  const [category, setCategory] = useState<GalleryFilter>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [renamingName, setRenamingName] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const [density, setDensity] = useState<'compact' | 'comfort'>(() => {
     try {
       return (localStorage.getItem('ucs_gallery_density') as 'compact' | 'comfort') || 'compact';
@@ -211,29 +250,31 @@ export const StyleGallery: React.FC<{
   const fontTick = useFontReady(fontFamily);
   const frame = useVideoFrame(project, currentTime);
 
-  const activePack = useMemo(
-    () => STYLE_PACKS.find((p) => p.id === project.style.preset),
-    [project.style.preset]
-  );
+  const favSet = useMemo(() => new Set(favoritePackIds), [favoritePackIds]);
 
-  // Fixed once per mount, so previews do not flicker while the video plays behind the panel.
-  const text = useMemo(
-    () => pickSampleText(project.captions, currentTime),
+  const sampleCaption = useMemo(
+    () => pickSampleCaption(project.captions, currentTime),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [project.video.videoUrl, project.captions.length]
   );
 
-  const translation = useMemo(
-    () => pickSampleTranslation(project.captions, currentTime),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [project.video.videoUrl, project.captions.length, project.style.showTranslation]
-  );
+  const customNames = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const names = Object.keys(customPresets).sort((a, b) => {
+      const af = customPresets[a]?.favorite ? 1 : 0;
+      const bf = customPresets[b]?.favorite ? 1 : 0;
+      return bf - af;
+    });
+    if (!q) return names;
+    return names.filter((n) => n.toLowerCase().includes(q));
+  }, [customPresets, searchQuery]);
 
   const packs = useMemo(() => {
+    if (category === 'My Presets') return [];
     const q = searchQuery.trim().toLowerCase();
     return STYLE_PACKS.filter((pack) => {
-      const matchCat = category === 'All' || pack.category === category;
-      if (!matchCat) return false;
+      if (category === 'Favorites' && !favSet.has(pack.id)) return false;
+      if (category !== 'All' && category !== 'Favorites' && pack.category !== category) return false;
       if (!q) return true;
       return (
         pack.name.toLowerCase().includes(q) ||
@@ -242,33 +283,193 @@ export const StyleGallery: React.FC<{
         (pack.style.emojis && pack.style.emojis.includes(q))
       );
     });
-  }, [category, searchQuery]);
+  }, [category, searchQuery, favSet]);
 
-  const customNames = Object.keys(customPresets);
+  const favoriteCustomNames = useMemo(
+    () => customNames.filter((n) => customPresets[n]?.favorite),
+    [customNames, customPresets]
+  );
+
+  const totalFavoritesCount = favoritePackIds.length + Object.values(customPresets).filter((c) => c.favorite).length;
+  const totalCustomCount = Object.keys(customPresets).length;
+
+  const visibleCustomNames =
+    category === 'My Presets' || category === 'All'
+      ? customNames
+      : category === 'Favorites'
+      ? favoriteCustomNames
+      : [];
+
+  const commitRename = (oldName: string) => {
+    const trimmed = renameDraft.trim();
+    if (trimmed && trimmed !== oldName) {
+      onRenameCustom?.(oldName, trimmed);
+    }
+    setRenamingName(null);
+  };
+
+  const categoriesList: GalleryFilter[] = [
+    'All',
+    ...(totalFavoritesCount > 0 ? (['Favorites'] as const) : []),
+    ...(totalCustomCount > 0 ? (['My Presets'] as const) : []),
+    ...STYLE_CATEGORIES,
+  ];
+
+  const activeCustomName = project.style.preset?.startsWith('custom:')
+    ? project.style.preset.slice('custom:'.length)
+    : null;
+
+  const renderCustomSection = visibleCustomNames.length > 0 && (
+    <div className={category === 'My Presets' ? '' : 'pb-2 border-b border-slate-800/80'}>
+      <div className="mb-1.5 flex items-center justify-between">
+        <p className="text-[11px] font-semibold text-amber-300">My Templates ({visibleCustomNames.length})</p>
+      </div>
+      <div className={density === 'compact' ? 'grid grid-cols-2 sm:grid-cols-3 gap-2' : 'grid grid-cols-2 gap-2.5'}>
+        {visibleCustomNames.map((name) => {
+          const entry = customPresets[name];
+          const isSelected = activeCustomName === name;
+          return (
+            <div
+              key={name}
+              className={`relative rounded-lg border transition-all ${
+                density === 'compact' ? 'p-1.5' : 'p-2'
+              } ${
+                isSelected
+                  ? 'border-amber-400 bg-amber-500/10 ring-2 ring-amber-400/40'
+                  : 'border-amber-500/30 bg-amber-500/[0.05] hover:border-amber-400/60'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => onApplyCustom(name)}
+                className="w-full text-left"
+              >
+                <div className="relative overflow-hidden rounded">
+                  <StylePreviewCanvas
+                    style={{
+                      ...entry.style,
+                      credit: project.style.credit?.trim() || entry.style.credit || '@your_name',
+                      creditUnderBanner: project.style.creditUnderBanner,
+                      captionTracks: project.style.captionTracks ?? entry.style.captionTracks,
+                      sourceTrack: project.style.sourceTrack,
+                      showTranslation: project.style.captionTracks ? project.style.showTranslation : entry.style.showTranslation,
+                    }}
+                    caption={sampleCaption}
+                    frame={frame}
+                    fontFamily={entry.style.fontFamily || fontFamily}
+                    fontTick={fontTick}
+                    compact={density === 'compact'}
+                  />
+                  {entry.aspect && (
+                    <span className="absolute bottom-1 left-1 rounded bg-black/80 px-1 py-0.2 text-[8px] font-semibold text-amber-200 border border-white/10">
+                      {entry.aspect}
+                    </span>
+                  )}
+                  {isSelected && (
+                    <span className="absolute top-1 left-1 rounded-full bg-amber-500 text-on-accent p-0.5 shadow-md">
+                      <Check className="w-2.5 h-2.5 stroke-[3]" />
+                    </span>
+                  )}
+                </div>
+              </button>
+
+              {renamingName === name ? (
+                <input
+                  type="text"
+                  autoFocus
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onBlur={() => commitRename(name)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitRename(name);
+                    if (e.key === 'Escape') setRenamingName(null);
+                  }}
+                  className="mt-1 w-full rounded border border-amber-400 bg-app px-1.5 py-0.5 text-[11px] font-semibold text-ink focus:outline-none"
+                />
+              ) : (
+                <div className="mt-1 flex items-center justify-between gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onApplyCustom(name)}
+                    className="truncate text-left text-[11px] font-semibold text-amber-200 hover:underline"
+                    title={name}
+                  >
+                    {name}
+                  </button>
+                  {isSelected && (
+                    <span className="shrink-0 rounded bg-amber-500/20 px-1 text-[8px] font-bold text-amber-300">
+                      Active
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Quick actions */}
+              <div className="mt-1 flex items-center justify-between gap-0.5 border-t border-slate-800/70 pt-1">
+                {onToggleFavoriteCustom && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavoriteCustom(name)}
+                    title={entry.favorite ? 'Remove from favorites' : 'Favorite template'}
+                    className={`rounded p-1 transition-colors ${
+                      entry.favorite ? 'text-amber-400' : 'text-slate-400 hover:text-amber-300'
+                    }`}
+                  >
+                    <Star className={`h-3 w-3 ${entry.favorite ? 'fill-amber-400' : ''}`} />
+                  </button>
+                )}
+                {onUpdateCustom && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateCustom(name)}
+                    title="Update this template with your current style"
+                    className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-amber-300"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                  </button>
+                )}
+                {onRenameCustom && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRenamingName(name);
+                      setRenameDraft(name);
+                    }}
+                    title="Rename template"
+                    className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                )}
+                {onDuplicateCustom && (
+                  <button
+                    type="button"
+                    onClick={() => onDuplicateCustom(name)}
+                    title="Duplicate template"
+                    className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                  >
+                    <Copy className="h-3 w-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onDeleteCustom(name)}
+                  title={`Delete template "${name}"`}
+                  aria-label={`Delete preset ${name}`}
+                  className="ml-auto rounded p-1 text-slate-400 hover:bg-rose-500/20 hover:text-rose-400"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-2.5">
-      {/* Active Template Spotlight Banner */}
-      {activePack && (
-        <div className="flex items-center justify-between px-3 py-1.5 bg-amber-500/10 border border-amber-500/25 rounded-lg text-xs">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0 animate-pulse" />
-            <span className="text-slate-400 text-[11px]">Active Style:</span>
-            <span className="font-semibold text-amber-200 truncate">{activePack.name}</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 font-medium shrink-0">
-              {activePack.category}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onApply(activePack)}
-            className="text-[10px] text-amber-400 hover:text-amber-300 font-medium shrink-0 underline decoration-amber-400/40"
-          >
-            Re-apply
-          </button>
-        </div>
-      )}
-
       {/* Search Bar & Density Switcher */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1">
@@ -277,7 +478,7 @@ export const StyleGallery: React.FC<{
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search templates (e.g. cinema, podcast, noor, retro, rain)..."
+            placeholder="Search templates (e.g. brush, poetry, podcast, retro)..."
             className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-900 border border-slate-800 rounded-lg text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-500/70"
           />
           {searchQuery && (
@@ -325,8 +526,15 @@ export const StyleGallery: React.FC<{
 
       {/* Category Tabs */}
       <div role="tablist" aria-label="Style categories" className="flex flex-wrap items-center gap-1.5">
-        {(['All', ...STYLE_CATEGORIES] as const).map((name) => {
-          const count = name === 'All' ? STYLE_PACKS.length : STYLE_PACKS.filter((p) => p.category === name).length;
+        {categoriesList.map((name) => {
+          const count =
+            name === 'All'
+              ? STYLE_PACKS.length + totalCustomCount
+              : name === 'Favorites'
+              ? totalFavoritesCount
+              : name === 'My Presets'
+              ? totalCustomCount
+              : STYLE_PACKS.filter((p) => p.category === name).length;
           return (
             <button
               key={name}
@@ -353,146 +561,139 @@ export const StyleGallery: React.FC<{
         })}
       </div>
 
-      {/* Grid of Templates */}
-      {packs.length === 0 ? (
-        <div className="text-center py-6 px-4 bg-slate-900/50 rounded-lg border border-slate-800/80">
-          <p className="text-xs text-slate-400">No templates found matching &ldquo;{searchQuery}&rdquo;</p>
-          <button
-            type="button"
-            onClick={() => {
-              setSearchQuery('');
-              setCategory('All');
-            }}
-            className="mt-2 text-xs text-amber-400 hover:underline font-medium"
-          >
-            Reset filter
-          </button>
-        </div>
-      ) : (
-        <div className={density === 'compact' ? 'grid grid-cols-2 sm:grid-cols-3 gap-2' : 'grid grid-cols-2 gap-2.5'}>
-          {packs.map((pack) => {
-            const selected = project.style.preset === pack.id;
-            const badges = getPackBadges(pack);
-            return (
-              <button
-                key={pack.id}
-                type="button"
-                onClick={() => onApply(pack)}
-                aria-pressed={selected}
-                className={`group relative rounded-lg border text-left transition-all ${
-                  density === 'compact' ? 'p-1.5' : 'p-2'
-                } ${
-                  selected
-                    ? 'border-amber-400 bg-amber-500/10 ring-2 ring-amber-400/40 shadow-md shadow-amber-500/10'
-                    : 'border-slate-800 bg-panel hover:border-slate-600 hover:bg-slate-800/40'
-                }`}
-              >
-                <div className="relative overflow-hidden rounded">
-                  <StylePreviewCanvas
-                    style={{
-                      ...pack.style,
-                      // Brush looks show the person's own credit under the banner (a sample when they have none)
-                      credit: project.style.credit?.trim() || '@your_name',
-                      creditUnderBanner: project.style.creditUnderBanner,
-                      overlay: pack.overlay,
-                      grading: pack.style.grading ?? project.style.grading,
-                    }}
-                    text={text}
-                    frame={frame}
-                    fontFamily={fontFamily}
-                    fontTick={fontTick}
-                    translation={translation}
-                    compact={density === 'compact'}
-                  />
-                  {selected && (
-                    <span className="absolute top-1 right-1 rounded-full bg-amber-500 text-on-accent p-0.5 shadow-md">
-                      <Check className="w-2.5 h-2.5 stroke-[3]" />
-                    </span>
-                  )}
-                  {/* Key highlight micro-badge directly on canvas in compact mode */}
-                  {badges[0] && (
-                    <span className="absolute bottom-1 left-1 inline-flex items-center gap-0.5 text-[8px] font-semibold px-1 py-0.2 rounded bg-black/80 backdrop-blur-sm text-slate-200 border border-white/10 pointer-events-none">
-                      <span aria-hidden="true">{badges[0].icon}</span>
-                      <span className="truncate max-w-[65px]">{badges[0].label}</span>
-                    </span>
-                  )}
-                </div>
+      {/* My Templates surfaced at the top when viewing All / My Presets / Favorites */}
+      {renderCustomSection}
 
-                <div className="mt-1 flex items-center justify-between gap-1">
-                  <span className="truncate text-[11px] font-semibold text-ink group-hover:text-amber-300 transition-colors">
-                    {pack.name}
-                  </span>
-                  {selected && (
-                    <span className="shrink-0 rounded bg-amber-500/20 px-1 py-0.2 text-[8px] font-bold text-amber-300 border border-amber-500/30">
-                      Active
-                    </span>
-                  )}
-                </div>
-
-                {density === 'comfort' ? (
-                  <>
-                    <p className="mt-0.5 line-clamp-1 text-[10px] leading-snug text-slate-400">{pack.hint}</p>
-                    {badges.length > 0 && (
-                      <div className="mt-1 flex flex-wrap items-center gap-1">
-                        {badges.map((b, idx) => (
-                          <span
-                            key={idx}
-                            className="inline-flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-slate-700/60"
-                          >
-                            <span aria-hidden="true">{b.icon}</span>
-                            <span className="capitalize">{b.label}</span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <p className="text-[10px] text-slate-400 truncate">{pack.category}</p>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {customNames.length > 0 && (
-        <div className="pt-2 border-t border-slate-800/80">
-          <p className="mb-1.5 text-[11px] font-medium text-slate-400">My presets</p>
-          <div className={density === 'compact' ? 'grid grid-cols-2 sm:grid-cols-3 gap-2' : 'grid grid-cols-2 gap-2.5'}>
-            {customNames.map((name) => (
-              <div key={name} className="relative">
-                <button
-                  type="button"
-                  onClick={() => onApplyCustom(name)}
-                  className={`w-full rounded-lg border border-amber-500/30 bg-amber-500/[0.06] text-left transition-colors hover:bg-amber-500/10 ${
-                    density === 'compact' ? 'p-1.5' : 'p-2'
-                  }`}
-                >
-                  <StylePreviewCanvas
-                    style={customPresets[name]}
-                    text={text}
-                    frame={frame}
-                    fontFamily={fontFamily}
-                    fontTick={fontTick}
-                    translation={translation}
-                    compact={density === 'compact'}
-                  />
-                  <div className="mt-1 truncate pr-5 text-[11px] font-semibold text-amber-200">{name}</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDeleteCustom(name)}
-                  className="absolute right-2.5 top-2.5 rounded-md bg-black/60 p-1 text-slate-200 hover:bg-rose-500/80 hover:text-white"
-                  title={`Delete preset "${name}"`}
-                  aria-label={`Delete preset ${name}`}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            ))}
+      {/* Grid of Built-in Templates */}
+      {category !== 'My Presets' &&
+        (packs.length === 0 && visibleCustomNames.length === 0 ? (
+          <div className="text-center py-6 px-4 bg-slate-900/50 rounded-lg border border-slate-800/80">
+            <p className="text-xs text-slate-400">
+              {searchQuery ? `No templates found matching "${searchQuery}"` : 'No templates in this filter yet.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setCategory('All');
+              }}
+              className="mt-2 text-xs text-amber-400 hover:underline font-medium"
+            >
+              Reset filter
+            </button>
           </div>
-        </div>
-      )}
+        ) : (
+          packs.length > 0 && (
+            <div className={density === 'compact' ? 'grid grid-cols-2 sm:grid-cols-3 gap-2' : 'grid grid-cols-2 gap-2.5'}>
+              {packs.map((pack) => {
+                const selected = project.style.preset === pack.id;
+                const isFav = favSet.has(pack.id);
+                const badges = getPackBadges(pack);
+                return (
+                  <div
+                    key={pack.id}
+                    className={`group relative rounded-lg border text-left transition-all ${
+                      density === 'compact' ? 'p-1.5' : 'p-2'
+                    } ${
+                      selected
+                        ? 'border-amber-400 bg-amber-500/10 ring-2 ring-amber-400/40 shadow-md shadow-amber-500/10'
+                        : 'border-slate-800 bg-panel hover:border-slate-600 hover:bg-slate-800/40'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onApply(pack)}
+                      aria-pressed={selected}
+                      className="w-full text-left"
+                    >
+                      <div className="relative overflow-hidden rounded">
+                        <StylePreviewCanvas
+                          style={{
+                            ...pack.style,
+                            credit: project.style.credit?.trim() || '@your_name',
+                            creditUnderBanner: project.style.creditUnderBanner,
+                            captionTracks: project.style.captionTracks,
+                            sourceTrack: project.style.sourceTrack,
+                            showTranslation: project.style.captionTracks ? project.style.showTranslation : pack.style.showTranslation,
+                            overlay: pack.overlay,
+                            grading: pack.style.grading ?? project.style.grading,
+                          }}
+                          caption={sampleCaption}
+                          frame={frame}
+                          fontFamily={pack.style.fontFamily || fontFamily}
+                          fontTick={fontTick}
+                          compact={density === 'compact'}
+                        />
+                        {selected && (
+                          <span className="absolute top-1 left-1 rounded-full bg-amber-500 text-on-accent p-0.5 shadow-md">
+                            <Check className="w-2.5 h-2.5 stroke-[3]" />
+                          </span>
+                        )}
+                        {badges[0] && (
+                          <span className="absolute bottom-1 left-1 inline-flex items-center gap-0.5 text-[8px] font-semibold px-1 py-0.2 rounded bg-black/80 backdrop-blur-sm text-slate-200 border border-white/10 pointer-events-none">
+                            <span aria-hidden="true">{badges[0].icon}</span>
+                            <span className="truncate max-w-[65px]">{badges[0].label}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-1 flex items-center justify-between gap-1 pr-5">
+                        <span className="truncate text-[11px] font-semibold text-ink group-hover:text-amber-300 transition-colors">
+                          {pack.name}
+                        </span>
+                        {selected && (
+                          <span className="shrink-0 rounded bg-amber-500/20 px-1 py-0.2 text-[8px] font-bold text-amber-300 border border-amber-500/30">
+                            Active
+                          </span>
+                        )}
+                      </div>
+
+                      {density === 'comfort' ? (
+                        <>
+                          <p className="mt-0.5 line-clamp-1 text-[10px] leading-snug text-slate-400">{pack.hint}</p>
+                          {badges.length > 0 && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              {badges.map((b, idx) => (
+                                <span
+                                  key={idx}
+                                  className="inline-flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-slate-700/60"
+                                >
+                                  <span aria-hidden="true">{b.icon}</span>
+                                  <span className="capitalize">{b.label}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <p className="text-[10px] text-slate-400 truncate">{pack.category}</p>
+                      )}
+                    </button>
+
+                    {onToggleFavoritePack && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFavoritePack(pack.id);
+                        }}
+                        title={isFav ? 'Remove from favorites' : 'Pin to favorites'}
+                        aria-label={isFav ? `Unfavorite ${pack.name}` : `Favorite ${pack.name}`}
+                        className={`absolute right-2 top-2 rounded-full p-1 transition-all ${
+                          isFav
+                            ? 'bg-black/75 text-amber-400 opacity-100'
+                            : 'bg-black/55 text-slate-300 opacity-0 group-hover:opacity-100 hover:text-amber-300'
+                        }`}
+                      >
+                        <Star className={`h-3 w-3 ${isFav ? 'fill-amber-400' : ''}`} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ))}
     </div>
   );
 };

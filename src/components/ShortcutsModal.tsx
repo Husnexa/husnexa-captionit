@@ -18,6 +18,7 @@ const GROUPS: { title: string; items: { keys: string[]; what: string }[] }[] = [
       { keys: [']'], what: 'End the selected caption at the playhead' },
       { keys: ['M'], what: 'Merge the selected caption with the next one' },
       { keys: ['Delete'], what: 'Delete the selected blocks' },
+      { keys: ['Shift', 'Delete'], what: 'Ripple delete selected blocks' },
       { keys: ['Ctrl', 'D'], what: 'Duplicate the selected blocks' },
       { keys: ['Alt', '← / →'], what: 'Nudge the selected blocks 0.1 s (add Shift for 0.5 s)' },
       { keys: ['Ctrl', 'Z'], what: 'Undo' },
@@ -38,6 +39,14 @@ const GROUPS: { title: string; items: { keys: string[]; what: string }[] }[] = [
       { keys: ['Esc'], what: 'Clear the selection' },
       { keys: ['Drag a white line'], what: 'Move the boundary between two words' },
       { keys: ['?'], what: 'Show this list' },
+    ],
+  },
+  {
+    title: 'Navigation',
+    items: [
+      { keys: ['1–4'], what: 'Switch right-panel tabs: Captions & Script, Templates, Style & FX, Media & Audio' },
+      { keys: ['5'], what: 'Toggle Save Video (Export) / Back to Edit' },
+      { keys: ['F'], what: 'Toggle Focus Mode (expand video preview)' },
     ],
   },
 ];

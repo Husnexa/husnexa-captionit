@@ -11,6 +11,8 @@ import {
   itemsInRange,
   parseItemKey,
   retimeCaption,
+  rippleDeleteBlocks,
+  shiftBlurTrack,
   sliderToZoom,
   zoomToSlider,
   MAX_ZOOM,
@@ -18,6 +20,7 @@ import {
   Tracks,
   TrackId,
 } from '../utils/timelineMath.ts';
+import type { AudioClip, BlurRegion, Caption, EmojiSegment, VideoClip } from '../types/studio.ts';
 
 const caps: TimedItem[] = [
   { id: 'a', start: 0, end: 2 },
@@ -218,5 +221,214 @@ describe('blur track timeline support', () => {
     assert.equal(out.blur[0].from, 'b1');
     assert.equal(out.blur[0].start, 4);
     assert.equal(out.blur[0].end, 7);
+  });
+});
+
+describe('rippleDeleteBlocks', () => {
+  const makeCap = (id: string, start: number, end: number, text = id, words?: Caption['words']): Caption => ({
+    id,
+    start,
+    end,
+    text,
+    fadeOut: false,
+    ...(words ? { words } : {}),
+  });
+  const makeEmo = (id: string, start: number, end: number, emojis = '💔'): EmojiSegment => ({ id, start, end, emojis });
+  const makeVid = (id: string, start: number, len: number): VideoClip => ({
+    id,
+    mediaId: 'main',
+    start,
+    inPoint: 0,
+    outPoint: len,
+  });
+  const makeAud = (id: string, role: 'voice' | 'music', start: number, len: number): AudioClip => ({
+    id,
+    mediaId: `${role}-m`,
+    role,
+    start,
+    inPoint: 0,
+    outPoint: len,
+  });
+  const makeBlur = (id: string, start?: number, end?: number, track?: BlurRegion['track']): BlurRegion => ({
+    id,
+    x: 0.1,
+    y: 0.2,
+    w: 0.3,
+    h: 0.3,
+    shape: 'rect',
+    mode: 'blur',
+    strength: 0.5,
+    start,
+    end,
+    ...(track ? { track } : {}),
+  });
+
+  it('removes a single selected block and shifts later items across all unlocked tracks', () => {
+    const captions = [
+      makeCap('c1', 0, 2, 'پہلا'),
+      makeCap('c2', 2, 5, 'درمیانی'),
+      makeCap('c3', 5, 8, 'آخری', [
+        { text: 'آخری', start: 5.2, end: 6.4, confidence: 0.9 },
+        { text: 'لفظ', start: 6.5, end: 7.8, confidence: 0.85 },
+      ]),
+    ];
+    const emojiSegments = [makeEmo('e1', 0.5, 1.5), makeEmo('e2', 5.5, 6.5)];
+    const clips = [makeVid('v1', 0, 2), makeVid('v2', 5, 3)];
+    const audioClips = [makeAud('a1', 'voice', 5, 2), makeAud('a2', 'music', 6, 4)];
+    const blurRegions = [
+      makeBlur('b1', 0.5, 1.5, [{ t: 1, cx: 0.2, cy: 0.3 }]),
+      makeBlur('b2', 5.5, 7.5, [{ t: 5.75, cx: 0.4, cy: 0.5 }, { t: 7.25, cx: 0.6, cy: 0.5 }]),
+    ];
+
+    const res = rippleDeleteBlocks({
+      captions,
+      emojiSegments,
+      blurRegions,
+      clips,
+      audioClips,
+      selected: new Set(['cap:c2']),
+      duration: 12,
+    });
+
+    assert.equal(res.changed, true);
+    assert.deepEqual(res.captions.map((c) => [c.id, c.start, c.end]), [['c1', 0, 2], ['c3', 2, 5]]);
+    assert.deepEqual(res.captions[1].words, [
+      { text: 'آخری', start: 2.2, end: 3.4, confidence: 0.9 },
+      { text: 'لفظ', start: 3.5, end: 4.8, confidence: 0.85 },
+    ]);
+    assert.deepEqual(res.emojiSegments.map((s) => [s.id, s.start, s.end]), [['e1', 0.5, 1.5], ['e2', 2.5, 3.5]]);
+    assert.deepEqual(res.clips.map((c) => [c.id, c.start]), [['v1', 0], ['v2', 2]]);
+    assert.deepEqual(res.audioClips.map((c) => [c.id, c.start]), [['a1', 2], ['a2', 3]]);
+    assert.deepEqual(res.blurRegions.map((b) => [b.id, b.start, b.end]), [['b1', 0.5, 1.5], ['b2', 2.5, 4.5]]);
+    assert.deepEqual(res.blurRegions[1].track, [
+      { t: 2.75, cx: 0.4, cy: 0.5 },
+      { t: 4.25, cx: 0.6, cy: 0.5 },
+    ]);
+    // Input objects remain unmutated
+    assert.equal(captions[2].start, 5);
+    assert.equal(blurRegions[1].track![0].t, 5.75);
+  });
+
+  it('merges contiguous and overlapping selected spans across tracks without double-shifting', () => {
+    const captions = [makeCap('c1', 0, 2), makeCap('c2', 2, 5), makeCap('c3', 6, 8)];
+    const emojiSegments = [makeEmo('e1', 3, 6), makeEmo('e2', 6, 7)];
+    const res = rippleDeleteBlocks({
+      captions,
+      emojiSegments,
+      selected: new Set(['cap:c2', 'emo:e1']),
+    });
+    // Union of [2, 5] and [3, 6] is [2, 6] (length 4)
+    assert.equal(res.changed, true);
+    assert.deepEqual(res.captions.map((c) => [c.id, c.start, c.end]), [['c1', 0, 2], ['c3', 2, 4]]);
+    assert.deepEqual(res.emojiSegments.map((e) => [e.id, e.start, e.end]), [['e2', 2, 3]]);
+  });
+
+  it('handles multiple disjoint selected intervals via cumulative shiftBefore', () => {
+    const captions = [
+      makeCap('c0', 0, 1),
+      makeCap('c1', 1, 3),
+      makeCap('c2', 3, 5),
+      makeCap('c3', 6, 8),
+      makeCap('c4', 8, 10),
+    ];
+    const res = rippleDeleteBlocks({
+      captions,
+      selected: new Set(['cap:c1', 'cap:c3']),
+    });
+    assert.equal(res.changed, true);
+    assert.deepEqual(res.captions.map((c) => [c.id, c.start, c.end]), [
+      ['c0', 0, 1],
+      ['c2', 1, 3],
+      ['c4', 4, 6],
+    ]);
+  });
+
+  it('handles floating-point clip lengths accurately with round2', () => {
+    const clips = [makeVid('v1', 1.1, 2.2), makeVid('v2', 3.3, 1.5)];
+    const captions = [makeCap('c1', 3.3, 4.8)];
+    const res = rippleDeleteBlocks({
+      clips,
+      captions,
+      selected: new Set(['vid:v1']),
+    });
+    assert.equal(res.changed, true);
+    assert.deepEqual(res.clips.map((c) => [c.id, c.start]), [['v2', 1.1]]);
+    assert.deepEqual(res.captions.map((c) => [c.id, c.start, c.end]), [['c1', 1.1, 2.6]]);
+  });
+
+  it('respects locked tracks when deleting and shifting', () => {
+    const captions = [makeCap('c1', 1, 3), makeCap('c2', 5, 7)];
+    const clips = [makeVid('v1', 2, 3), makeVid('v2', 5, 2)];
+    const audioClips = [makeAud('voc1', 'voice', 5, 2), makeAud('mus1', 'music', 5, 4)];
+
+    const res = rippleDeleteBlocks({
+      captions,
+      clips,
+      audioClips,
+      selected: new Set(['cap:c1', 'vid:v1', 'mus:mus1']),
+      layers: {
+        captions: { locked: true },
+        music: { locked: true },
+      },
+    });
+
+    // Only vid:v1 ([2, 5]) is unlocked and deleted; locked captions & music neither delete nor shift
+    assert.equal(res.changed, true);
+    assert.equal(res.captions, captions);
+    assert.deepEqual(res.clips.map((c) => [c.id, c.start]), [['v2', 2]]);
+    assert.deepEqual(res.audioClips.map((c) => [c.id, c.start]), [['voc1', 2], ['mus1', 5]]);
+  });
+
+  it('handles blur regions with missing start/end and clamps shiftBlurTrack to >= 0', () => {
+    const blurRegions = [
+      makeBlur('b_open_end', 5, undefined),
+      makeBlur('b_sel_no_end', 1, undefined),
+    ];
+    const captions = [makeCap('c1', 1, 3), makeCap('c2', 4, 6)];
+    const res = rippleDeleteBlocks({
+      captions,
+      blurRegions: [blurRegions[0]],
+      selected: new Set(['cap:c1']),
+      duration: 10,
+    });
+    assert.deepEqual(res.blurRegions.map((b) => [b.id, b.start, b.end]), [['b_open_end', 3, undefined]]);
+
+    const resDelBlur = rippleDeleteBlocks({
+      captions,
+      blurRegions: [makeBlur('b_open', 2, 4)],
+      selected: new Set(['blur:b_open']),
+      duration: 10,
+    });
+    assert.deepEqual(resDelBlur.captions.map((c) => [c.id, c.start, c.end]), [['c1', 1, 3], ['c2', 2, 4]]);
+    assert.deepEqual(shiftBlurTrack([{ t: 1, cx: 0.5, cy: 0.5 }, { t: 4.5, cx: 0.6, cy: 0.6 }], -2), [
+      { t: 0, cx: 0.5, cy: 0.5 },
+      { t: 2.5, cx: 0.6, cy: 0.6 },
+    ]);
+  });
+
+  it('returns changed: false and preserves references when nothing unlocked matches', () => {
+    const captions = [makeCap('c1', 0, 2)];
+    const resEmpty = rippleDeleteBlocks({ captions, selected: new Set() });
+    assert.equal(resEmpty.changed, false);
+    assert.equal(resEmpty.captions, captions);
+
+    const resLocked = rippleDeleteBlocks({
+      captions,
+      selected: new Set(['cap:c1']),
+      layers: { captions: { locked: true } },
+    });
+    assert.equal(resLocked.changed, false);
+    assert.equal(resLocked.captions, captions);
+
+    const resMissing = rippleDeleteBlocks({ captions, selected: new Set(['cap:missing']) });
+    assert.equal(resMissing.changed, false);
+    assert.equal(resMissing.captions, captions);
+  });
+
+  it('removes zero-length selected items without shifting subsequent items', () => {
+    const captions = [makeCap('z', 2, 2), makeCap('c2', 3, 5)];
+    const res = rippleDeleteBlocks({ captions, selected: new Set(['cap:z']) });
+    assert.equal(res.changed, true);
+    assert.deepEqual(res.captions.map((c) => [c.id, c.start, c.end]), [['c2', 3, 5]]);
   });
 });

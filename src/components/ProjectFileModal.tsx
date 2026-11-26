@@ -3,6 +3,7 @@ import { sanitizeFollowTrack, sanitizeReframe } from '../utils/reframe';
 import { CheckCircle2, Download, FolderUp, X } from 'lucide-react';
 import {
   Caption,
+  CaptionTranslationsMap,
   CaptionsProject,
   DEFAULT_OVERLAY,
   DEFAULT_RETRO_GRADING,
@@ -15,6 +16,7 @@ import {
   StyleConfig,
   Word,
 } from '../types/studio';
+import { normalizeTrackList } from '../utils/translation';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { clampCaptionPos, isFullCrop, sanitizeBlurRect, sanitizeCrop } from '../utils/frameGeometry';
 import { TRANSITIONS } from '../utils/clipTimeline';
@@ -150,6 +152,7 @@ function normaliseWord(value: unknown): Word | null {
     start: Math.max(0, start),
     end: Math.max(start + 0.01, end),
     ...(Number.isFinite(Number(word.confidence)) ? { confidence: Number(word.confidence) } : {}),
+    ...(word.emphasis === true ? { emphasis: true } : {}),
   };
 }
 
@@ -172,6 +175,14 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
     const words = Array.isArray(caption.words)
       ? caption.words.map(normaliseWord).filter((word): word is Word => Boolean(word))
       : undefined;
+    const rawMap = asRecord(caption.translations);
+    const translations: CaptionTranslationsMap = {};
+    if (rawMap) {
+      for (const key of ['ar', 'ur', 'en', 'other'] as const) {
+        const val = asString(rawMap[key]).trim();
+        if (val) translations[key] = asString(rawMap[key]);
+      }
+    }
     return {
       id: asString(caption.id) || `cap-import-${index + 1}`,
       start: Math.max(0, start),
@@ -179,6 +190,7 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
       text: asString(caption.text),
       fadeOut: Boolean(caption.fadeOut),
       ...(asString(caption.translation).trim() ? { translation: asString(caption.translation) } : {}),
+      ...(Object.keys(translations).length > 0 ? { translations } : {}),
       ...(asString(caption.verseRef).trim() ? { verseRef: asString(caption.verseRef).slice(0, 80) } : {}),
       ...(typeof caption.posX === 'number' && Number.isFinite(caption.posX) ? { posX: clampCaptionPos(caption.posX) } : {}),
       ...(typeof caption.posY === 'number' && Number.isFinite(caption.posY) ? { posY: clampCaptionPos(caption.posY) } : {}),
@@ -221,7 +233,16 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
       ? { creditY: Math.min(0.95, Math.max(0.05, rawStyle.creditY)) }
       : {}),
     ...(rawStyle.creditUnderBanner === false ? { creditUnderBanner: false } : {}),
+    ...(typeof rawStyle.creditScale === 'number' && Number.isFinite(rawStyle.creditScale)
+      ? { creditScale: Math.min(2.2, Math.max(0.6, rawStyle.creditScale)) }
+      : {}),
+    ...(asString(rawStyle.creditColor) ? { creditColor: asString(rawStyle.creditColor).slice(0, 32) } : {}),
+    ...(asString(rawStyle.creditFont) ? { creditFont: asString(rawStyle.creditFont).slice(0, 80) } : {}),
+    ...(typeof rawStyle.creditGap === 'number' && Number.isFinite(rawStyle.creditGap)
+      ? { creditGap: Math.min(48, Math.max(4, rawStyle.creditGap)) }
+      : {}),
     ...(rawStyle.bannerEmojis === false ? { bannerEmojis: false } : {}),
+    ...(typeof rawStyle.captionBadge === 'string' ? { captionBadge: rawStyle.captionBadge } : {}),
     playLabel: rawStyle.playLabel !== false,
     roundedFrame: rawStyle.roundedFrame !== false,
     position: Math.min(0.95, Math.max(0.05, asNumber(rawStyle.position, 0.58))),
@@ -234,7 +255,26 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
     ...(asString(rawStyle.customFontUrl) ? { customFontUrl: asString(rawStyle.customFontUrl) } : {}),
     ...(asString(rawStyle.customFontName) ? { customFontName: asString(rawStyle.customFontName) } : {}),
     ...(typeof rawStyle.showTranslation === 'boolean' ? { showTranslation: rawStyle.showTranslation } : {}),
+    ...(normalizeTrackList(rawStyle.captionTracks) ? { captionTracks: normalizeTrackList(rawStyle.captionTracks) } : {}),
+    ...(rawStyle.sourceTrack === 'ar' || rawStyle.sourceTrack === 'ur' || rawStyle.sourceTrack === 'other'
+      ? { sourceTrack: rawStyle.sourceTrack }
+      : {}),
     ...(asString(rawStyle.translationLanguage) ? { translationLanguage: asString(rawStyle.translationLanguage).slice(0, 40) } : {}),
+    ...(typeof rawStyle.translationScale === 'number' && Number.isFinite(rawStyle.translationScale)
+      ? { translationScale: Math.min(1, Math.max(0.35, rawStyle.translationScale)) }
+      : {}),
+    ...(asString(rawStyle.translationFont) ? { translationFont: asString(rawStyle.translationFont).slice(0, 80) } : {}),
+    ...(asString(rawStyle.translationColor) ? { translationColor: asString(rawStyle.translationColor).slice(0, 32) } : {}),
+    ...(typeof rawStyle.translationGap === 'number' && Number.isFinite(rawStyle.translationGap)
+      ? { translationGap: Math.min(48, Math.max(0, rawStyle.translationGap)) }
+      : {}),
+    ...(rawStyle.translationOutsideBanner === true ? { translationOutsideBanner: true } : {}),
+    ...(typeof rawStyle.thirdLineScale === 'number' && Number.isFinite(rawStyle.thirdLineScale)
+      ? { thirdLineScale: Math.min(0.85, Math.max(0.3, rawStyle.thirdLineScale)) }
+      : {}),
+    ...(asString(rawStyle.thirdLineFont) ? { thirdLineFont: asString(rawStyle.thirdLineFont).slice(0, 80) } : {}),
+    ...(asString(rawStyle.thirdLineColor) ? { thirdLineColor: asString(rawStyle.thirdLineColor).slice(0, 32) } : {}),
+    ...(rawStyle.thirdLineOutsideBanner === true ? { thirdLineOutsideBanner: true } : {}),
   };
 
   const emojiSegments: EmojiSegment[] = (Array.isArray(raw.emojiSegments) ? raw.emojiSegments : [])

@@ -66,3 +66,28 @@ export function batchFileName(aspect: string, base = 'urdu_captioned_video'): st
 export function batchPatch(aspect: Exclude<AspectRatioPreset, 'original'>): Partial<VideoMetadata> {
   return presetPatch({ aspect, fitMode: aspect === '16:9' ? 'contain' : 'cover', blurPadding: true });
 }
+
+export type ExportQuality = '720p' | '1080p';
+export type ExportFps = 30 | 60;
+
+const evenDimension = (n: number): number =>
+  Number.isFinite(n) ? Math.max(2, Math.round(n / 2) * 2) : 2;
+
+/** Pixel dimensions for the chosen export quality, rounded to the nearest even integer (minimum 2). */
+export function exportDimensionsFor(
+  video: Pick<VideoMetadata, 'width' | 'height'>,
+  quality: ExportQuality
+): { width: number; height: number } {
+  const shortSide = Math.min(video.width, video.height);
+  if (quality === '720p' && Number.isFinite(shortSide) && shortSide > 720) {
+    const scale = 720 / shortSide;
+    return {
+      width: evenDimension(video.width * scale),
+      height: evenDimension(video.height * scale),
+    };
+  }
+  return {
+    width: evenDimension(video.width),
+    height: evenDimension(video.height),
+  };
+}
