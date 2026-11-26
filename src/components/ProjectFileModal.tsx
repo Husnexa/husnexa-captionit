@@ -159,7 +159,7 @@ function normaliseWord(value: unknown): Word | null {
 /** Repairs partially written or older .ucs.json files instead of letting undefined fields reach the renderer. */
 export function normaliseImportedProject(value: unknown): CaptionsProject {
   const raw = asRecord(value);
-  if (!raw) throw new Error('This file is not a valid Captionit project.');
+  if (!raw) throw new Error('This file is not a valid Husnexa Captionit project.');
 
   const rawCaptions = Array.isArray(raw.captions) ? raw.captions : null;
   if (!rawCaptions) throw new Error('This project has no caption list.');
@@ -240,6 +240,44 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
     ...(asString(rawStyle.creditFont) ? { creditFont: asString(rawStyle.creditFont).slice(0, 80) } : {}),
     ...(typeof rawStyle.creditGap === 'number' && Number.isFinite(rawStyle.creditGap)
       ? { creditGap: Math.min(48, Math.max(4, rawStyle.creditGap)) }
+      : {}),
+    ...(rawStyle.creditStyle === 'clean' ||
+    rawStyle.creditStyle === 'outline' ||
+    rawStyle.creditStyle === 'pill' ||
+    rawStyle.creditStyle === 'neon' ||
+    rawStyle.creditStyle === 'stamp' ||
+    rawStyle.creditStyle === 'emboss'
+      ? { creditStyle: rawStyle.creditStyle }
+      : {}),
+    ...(typeof rawStyle.creditOpacity === 'number' && Number.isFinite(rawStyle.creditOpacity)
+      ? { creditOpacity: Math.min(1, Math.max(0.1, rawStyle.creditOpacity)) }
+      : {}),
+    ...(typeof rawStyle.credit2Enabled === 'boolean' ? { credit2Enabled: rawStyle.credit2Enabled } : {}),
+    ...(asString(rawStyle.credit2) ? { credit2: asString(rawStyle.credit2).slice(0, 120) } : {}),
+    ...(rawStyle.credit2Motion === 'static' ||
+    rawStyle.credit2Motion === 'float' ||
+    rawStyle.credit2Motion === 'bounce' ||
+    rawStyle.credit2Motion === 'orbit' ||
+    rawStyle.credit2Motion === 'sweep' ||
+    rawStyle.credit2Motion === 'corners'
+      ? { credit2Motion: rawStyle.credit2Motion }
+      : {}),
+    ...(typeof rawStyle.credit2Speed === 'number' && Number.isFinite(rawStyle.credit2Speed)
+      ? { credit2Speed: Math.min(3, Math.max(0.25, rawStyle.credit2Speed)) }
+      : {}),
+    ...(rawStyle.credit2Style === 'clean' ||
+    rawStyle.credit2Style === 'outline' ||
+    rawStyle.credit2Style === 'pill' ||
+    rawStyle.credit2Style === 'neon' ||
+    rawStyle.credit2Style === 'stamp' ||
+    rawStyle.credit2Style === 'emboss'
+      ? { credit2Style: rawStyle.credit2Style }
+      : {}),
+    ...(typeof rawStyle.credit2Opacity === 'number' && Number.isFinite(rawStyle.credit2Opacity)
+      ? { credit2Opacity: Math.min(1, Math.max(0.1, rawStyle.credit2Opacity)) }
+      : {}),
+    ...(typeof rawStyle.credit2Scale === 'number' && Number.isFinite(rawStyle.credit2Scale)
+      ? { credit2Scale: Math.min(2, Math.max(0.5, rawStyle.credit2Scale)) }
       : {}),
     ...(rawStyle.bannerEmojis === false ? { bannerEmojis: false } : {}),
     ...(typeof rawStyle.captionBadge === 'string' ? { captionBadge: rawStyle.captionBadge } : {}),

@@ -18,12 +18,10 @@ import {
   Plus,
   ScanFace,
   X,
-  ChevronDown,
   Minimize2,
   RectangleHorizontal,
   Smartphone,
   Type,
-  Sparkles,
   MoreHorizontal,
 } from 'lucide-react';
 import {
@@ -66,7 +64,6 @@ import type { ParticleKind } from '../utils/overlayFx';
 import {
   BANNER_PAD_X,
   BANNER_QUOTE_GAP,
-  brushBannerBox,
   creditFollowsBanner,
   drawBrushBanner,
   drawBrushBottomCredit,
@@ -1777,7 +1774,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         );
         const spot = creditSpot(style);
         const pos = watermarkPositionAt({
-          motion: style.credit2Enabled ? 'static' : style.creditMotion,
+          motion: 'static',
           t,
           duration,
           baseX: W * spot.x,

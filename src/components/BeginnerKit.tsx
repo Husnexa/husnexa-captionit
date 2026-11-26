@@ -864,7 +864,7 @@ export const HelpAndMore: React.FC<{
               </>
             )}
             <p className="mt-1 border-t border-slate-800 px-3 pt-2 pb-1 text-[10px] text-slate-500">
-              Captionit · version {typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'}
+              Husnexa Captionit · version {typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'}
             </p>
             {/* Required by the Tanzil licence: name the source and link to it */}
             <p className="px-3 pb-2 text-[10px] leading-snug text-slate-500">

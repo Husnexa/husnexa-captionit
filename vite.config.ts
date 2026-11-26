@@ -50,12 +50,12 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           id: '/',
-          name: 'Captionit',
+          name: 'Husnexa Captionit',
           short_name: 'Captionit',
           description:
-            'Local-first video captioning studio for spoken Urdu and Punjabi clips with RTL Nastaliq typography, 5 Hz blinking emojis, retro VHS/CRT styling, and one-click caption styles.',
-          theme_color: '#f3f5f9',
-          background_color: '#f3f5f9',
+            'Local-first video captioning studio for spoken Urdu, Punjabi, and Arabic clips with RTL Nastaliq typography, 5 Hz blinking emojis, retro VHS/CRT styling, and one-click caption styles.',
+          theme_color: '#f4f5fb',
+          background_color: '#f4f5fb',
           display: 'standalone',
           start_url: '/',
           scope: '/',

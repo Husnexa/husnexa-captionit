@@ -1,5 +1,5 @@
 @echo off
-title Captionit
+title Husnexa Captionit
 cd /d "%~dp0"
 
 where node >nul 2>nul

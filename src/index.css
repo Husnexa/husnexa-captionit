@@ -1,22 +1,22 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Light theme.
+/* Light theme (Indigo & Violet color theory).
    The UI was written for a dark background, so the grey and accent scales are turned around here:
    "slate-900" (a dark panel before) is now a soft grey panel, "text-slate-200" (light text before) is
-   now dark text, "text-amber-300" is a deep amber that reads on white, and so on. Step 500 is the
-   middle of every scale and stays the same, so the orange buttons keep their colour.
+   now dark text, "text-amber-300" is a deep indigo that reads on white, and so on. Step 500 is the
+   middle of every scale and stays the same, so the primary indigo buttons keep their colour.
    Named surfaces: app (page), panel (cards), panel-2, subbar, app-deep; ink = main text;
-   on-accent = text on orange buttons. The video picture and captions are drawn by the canvas and
+   on-accent = text on primary indigo buttons. The video picture and captions are drawn by the canvas and
    are not affected. */
 @theme {
-  --color-app: #f3f5f9;
-  --color-app-deep: #e8ecf2;
+  --color-app: #f4f5fb;
+  --color-app-deep: #e8ebf5;
   --color-panel: #ffffff;
-  --color-panel-2: #f8fafc;
+  --color-panel-2: #f8f9fd;
   --color-subbar: #ffffff;
   --color-ink: #0f172a;
-  --color-on-accent: #1f1300;
+  --color-on-accent: #ffffff;
 
   --color-slate-50: #020617;
   --color-slate-100: #0f172a;
@@ -30,17 +30,17 @@
   --color-slate-900: #eef2f6;
   --color-slate-950: #f8fafc;
 
-  --color-amber-50: #451a03;
-  --color-amber-100: #78350f;
-  --color-amber-200: #92400e;
-  --color-amber-300: #b45309;
-  --color-amber-400: #d97706;
-  --color-amber-500: #f59e0b;
-  --color-amber-600: #fbbf24;
-  --color-amber-700: #fcd34d;
-  --color-amber-800: #fde68a;
-  --color-amber-900: #fef3c7;
-  --color-amber-950: #fffbeb;
+  --color-amber-50: #1e1b4b;
+  --color-amber-100: #312e81;
+  --color-amber-200: #3730a3;
+  --color-amber-300: #4338ca;
+  --color-amber-400: #4f46e5;
+  --color-amber-500: #6366f1;
+  --color-amber-600: #818cf8;
+  --color-amber-700: #a5b4fc;
+  --color-amber-800: #c7d2fe;
+  --color-amber-900: #e0e7ff;
+  --color-amber-950: #eef2ff;
 
   --color-emerald-50: #022c22;
   --color-emerald-100: #064e3b;
@@ -119,13 +119,13 @@
 html.dark {
   color-scheme: dark;
 
-  --color-app: #0b0f17;
-  --color-app-deep: #06090f;
-  --color-panel: #111827;
-  --color-panel-2: #161f30;
-  --color-subbar: #111827;
+  --color-app: #0a0c16;
+  --color-app-deep: #05070e;
+  --color-panel: #111524;
+  --color-panel-2: #171c30;
+  --color-subbar: #111524;
   --color-ink: #f8fafc;
-  --color-on-accent: #1f1300;
+  --color-on-accent: #ffffff;
 
   --color-slate-50: #f8fafc;
   --color-slate-100: #f1f5f9;
@@ -139,17 +139,17 @@ html.dark {
   --color-slate-900: #0f172a;
   --color-slate-950: #020617;
 
-  --color-amber-50: #fffbeb;
-  --color-amber-100: #fef3c7;
-  --color-amber-200: #fde68a;
-  --color-amber-300: #fcd34d;
-  --color-amber-400: #fbbf24;
-  --color-amber-500: #f59e0b;
-  --color-amber-600: #d97706;
-  --color-amber-700: #b45309;
-  --color-amber-800: #92400e;
-  --color-amber-900: #78350f;
-  --color-amber-950: #451a03;
+  --color-amber-50: #eef2ff;
+  --color-amber-100: #e0e7ff;
+  --color-amber-200: #c7d2fe;
+  --color-amber-300: #a5b4fc;
+  --color-amber-400: #818cf8;
+  --color-amber-500: #6366f1;
+  --color-amber-600: #4f46e5;
+  --color-amber-700: #4338ca;
+  --color-amber-800: #3730a3;
+  --color-amber-900: #312e81;
+  --color-amber-950: #1e1b4b;
 
   --color-emerald-50: #ecfdf5;
   --color-emerald-100: #d1fae5;

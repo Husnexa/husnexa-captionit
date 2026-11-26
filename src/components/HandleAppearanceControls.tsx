@@ -292,9 +292,6 @@ export const HandleAppearanceControls: React.FC<HandleAppearanceControlsProps> =
               onUpdateStyle({
                 credit2Enabled: e.target.checked,
                 ...(e.target.checked && !style.credit2Motion ? { credit2Motion: 'orbit' } : {}),
-                ...(e.target.checked && style.creditMotion && style.creditMotion !== 'static'
-                  ? { creditMotion: 'static' }
-                  : {}),
               })
             }
             className="h-4 w-4 rounded accent-amber-500"
@@ -303,6 +300,11 @@ export const HandleAppearanceControls: React.FC<HandleAppearanceControlsProps> =
 
         {style.credit2Enabled && (
           <div className="space-y-2.5 pt-2 border-t border-slate-800/80">
+            {!style.credit?.trim() && !style.credit2?.trim() && (
+              <p className="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/30 rounded-md px-2 py-1">
+                Enter a handle above or custom text below to display the moving watermark.
+              </p>
+            )}
             <div>
               <label
                 htmlFor={compact ? 'handle-2-text-style' : 'handle-2-text-tpl'}

@@ -1,5 +1,5 @@
 @echo off
-title Build Captionit Desktop App
+title Build Husnexa Captionit Desktop App
 cd /d "%~dp0"
 
 where node >nul 2>nul
@@ -26,5 +26,5 @@ if errorlevel 1 (
 )
 
 echo.
-echo Build complete. Run the Captionit Setup installer in dist-desktop.
+echo Build complete. Run the Husnexa Captionit Setup installer in dist-desktop.
 pause

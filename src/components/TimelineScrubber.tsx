@@ -15,8 +15,6 @@ import {
   Copy,
   Type,
   Smile,
-  Film,
-  Volume2,
   VolumeX,
   Mic,
   Music,

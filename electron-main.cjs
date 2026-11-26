@@ -1,13 +1,13 @@
-/** Captionit (formerly Urdu Caption Studio) — desktop application main process. */
+/** Husnexa Captionit (formerly Captionit / Urdu Caption Studio) — desktop application main process. */
 
 const { app, BrowserWindow, dialog, safeStorage, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
-const APP_NAME = 'Captionit';
-// Saved clips, captions, settings and the encrypted API keys live in %APPDATA%\Urdu Caption Studio.
-// The app was renamed, but it keeps using that folder so nothing is lost; set before anything reads it.
-app.setPath('userData', path.join(app.getPath('appData'), 'Urdu Caption Studio'));
+const APP_NAME = 'Husnexa Captionit';
+// Saved clips, captions, settings and the encrypted API keys live in %APPDATA%\Husnexa Captionit.
+// Kept separate from Captionit / Urdu Caption Studio so both apps can be installed side-by-side.
+app.setPath('userData', path.join(app.getPath('appData'), 'Husnexa Captionit'));
 app.setName(APP_NAME);
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -31,9 +31,9 @@ if (!gotSingleInstanceLock) {
     }
 
     process.env.NODE_ENV = 'production';
-    // The same address every time, so the app's saved preferences (timeline layout, etc.) are kept;
-    // the server falls back to any free port if this one is busy
-    process.env.PORT = '47321';
+    // Separate default port from Captionit (47321) so both apps can run side-by-side
+    // without sharing browser origin preferences; falls back to any free port if busy
+    process.env.PORT = '47322';
     process.env.UCS_PORT_FALLBACK = '1';
     process.env.UCS_DESKTOP = '1';
     process.env.HOST = '127.0.0.1';
@@ -68,7 +68,7 @@ if (!gotSingleInstanceLock) {
       minWidth: 1024,
       minHeight: 680,
       title: APP_NAME,
-      backgroundColor: '#F3F5F9',
+      backgroundColor: '#F4F5FB',
       autoHideMenuBar: true,
       icon: path.join(__dirname, 'public', 'pwa-512x512.png'),
       webPreferences: {

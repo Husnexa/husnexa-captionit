@@ -1,6 +1,6 @@
 {
-  "appId": "com.urdustudio.desktop",
-  "productName": "Captionit",
+  "appId": "com.husnexa.captionit",
+  "productName": "Husnexa Captionit",
   "asar": false,
   "npmRebuild": false,
   "electronLanguages": [
@@ -33,7 +33,7 @@
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "Captionit",
-    "uninstallDisplayName": "Captionit"
+    "shortcutName": "Husnexa Captionit",
+    "uninstallDisplayName": "Husnexa Captionit"
   }
 }

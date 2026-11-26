@@ -17,10 +17,7 @@ import {
   Palette,
   Type,
   Smile,
-  Trash2,
-  Maximize2,
   Languages,
-  Minimize2,
   Sun,
   Moon,
   Download,
@@ -387,8 +384,17 @@ export default function App() {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      // Space on a focused button or caption row presses that control; it must not also play/pause.
-      if (e.code === 'Space' && target?.closest?.('button, a, summary, [role="button"], [role="radio"], [role="tab"]')) return;
+      // Space on a keyboard-focused control presses that control; after a mouse click, Space plays/pauses.
+      const interactive = target?.closest?.('button, a, summary, [role="button"], [role="radio"], [role="tab"]');
+      if (e.code === 'Space' && interactive) {
+        let keyboardFocused = false;
+        try {
+          keyboardFocused = interactive.matches(':focus-visible');
+        } catch {
+          keyboardFocused = true;
+        }
+        if (keyboardFocused) return;
+      }
       if (e.key === '?') {
         e.preventDefault();
         setIsShortcutsOpen((open) => !open);
@@ -1937,7 +1943,9 @@ export default function App() {
                   },
                 },
               });
-              setActiveTab('style');
+              setIsFocusMode(false);
+              setActiveTab('brand');
+              setLastVisualTab('brand');
               return;
             }
             if (track === 'blur') {
@@ -1953,6 +1961,9 @@ export default function App() {
               if (activeTab === 'media') setActiveTab('captions');
             } else if (track === 'emo') {
               setActiveTab('emojis');
+            } else if (track === 'title') {
+              setActiveTab('brand');
+              setLastVisualTab('brand');
             } else if (track === 'vid' || track === 'voc' || track === 'mus') {
               setActiveTab('media');
             }
@@ -2055,7 +2066,7 @@ export default function App() {
               </>
             ) : (
               <p className="mt-5 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs leading-relaxed text-amber-100/80">
-                Encrypted storage is unavailable in this session. For the installed Windows app, add <code className="text-amber-200">GEMINI_API_KEY=…</code> to <code className="text-amber-200">%APPDATA%\Urdu Caption Studio\.env</code> (the app keeps its data in that folder), then restart the app.
+                Encrypted storage is unavailable in this session. For the installed Windows app, add <code className="text-amber-200">GEMINI_API_KEY=…</code> to <code className="text-amber-200">%APPDATA%\Husnexa Captionit\.env</code> (the app keeps its data in that folder), then restart the app.
               </p>
             )}
 

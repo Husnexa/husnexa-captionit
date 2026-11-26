@@ -97,10 +97,10 @@ export const HomeScreen: React.FC<{
         {isUploading ? <Loader2 className="h-7 w-7 animate-spin text-amber-400" /> : <Upload className="h-7 w-7 text-amber-400" />}
       </div>
       <h2 className="font-display text-2xl font-bold text-ink sm:text-3xl">
-        {hasProjects ? 'Start a new video' : 'Add Urdu captions to your video'}
+        {hasProjects ? 'Start a new video' : 'Add Urdu, Punjabi & Arabic captions'}
       </h2>
       <p className="mt-2 max-w-md text-sm text-slate-400">
-        Drop a video here, or choose a file. We listen to it and write the Urdu / Punjabi captions for you.
+        Drop a video here, or choose a file. We listen to it and write the Urdu, Punjabi & Arabic captions for you.
       </p>
       <label
         className={`mt-7 inline-flex items-center gap-2 rounded-xl bg-amber-500 px-6 py-3 text-sm font-semibold text-on-accent transition-colors hover:bg-amber-400 ${
