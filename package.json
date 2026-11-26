@@ -1,7 +1,7 @@
 {
   "name": "urdu-caption-studio",
   "private": true,
-  "version": "1.2.27",
+  "version": "1.2.28",
   "description": "Local-first video captioning studio for spoken Urdu and Punjabi clips with RTL Nastaliq typography, 5 Hz blinking emojis, and Retro VHS styling.",
   "author": "Captionit",
   "main": "electron-main.cjs",

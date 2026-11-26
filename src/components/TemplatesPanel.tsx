@@ -121,7 +121,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
     ...readJsonStorage<Partial<TemplateApplyScope>>(APPLY_SCOPE_STORAGE_KEY, {}),
   }));
 
-  const [customizeOpen, setCustomizeOpen] = useState(true);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
   const [scopeOpen, setScopeOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const [newPresetName, setNewPresetName] = useState('');
