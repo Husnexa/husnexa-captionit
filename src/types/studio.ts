@@ -212,6 +212,20 @@ export interface StyleConfig {
   creditOpacity?: number;
   /** Movement preset for the watermark/handle across the video. */
   creditMotion?: 'static' | 'float' | 'bounce' | 'orbit' | 'sweep' | 'corners';
+  /** Enable a 2nd independent moving watermark copy of the handle while the primary stays still. */
+  credit2Enabled?: boolean;
+  /** Optional custom text for the 2nd moving watermark (defaults to `credit` when omitted/empty). */
+  credit2?: string;
+  /** Movement preset for the 2nd moving watermark. */
+  credit2Motion?: 'static' | 'float' | 'bounce' | 'orbit' | 'sweep' | 'corners';
+  /** Movement speed multiplier for the 2nd moving watermark (0.25 to 3.0, default 1.0). */
+  credit2Speed?: number;
+  /** Text style preset for the 2nd moving watermark. */
+  credit2Style?: 'clean' | 'outline' | 'pill' | 'neon' | 'stamp' | 'emboss';
+  /** Opacity (0.1 to 1.0) for the 2nd moving watermark (default 0.35). */
+  credit2Opacity?: number;
+  /** Size multiplier (0.5 to 2.0) for the 2nd moving watermark (default 0.9). */
+  credit2Scale?: number;
   /** Uploaded brand logo (data URL or image URL) drawn on the video. */
   logoUrl?: string;
   /** Logo horizontal center (0.05 to 0.95 of frame, default 0.15). */

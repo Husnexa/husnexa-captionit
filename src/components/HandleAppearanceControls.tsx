@@ -6,7 +6,7 @@ import {
   isBrushLook,
 } from '../utils/brushBanner';
 import {
-  WATERMARK_MOTIONS,
+  WATERMARK_MOVING_MOTIONS,
   WATERMARK_STYLES,
 } from '../utils/watermark';
 
@@ -230,8 +230,8 @@ export const HandleAppearanceControls: React.FC<HandleAppearanceControlsProps> =
         </div>
       )}
 
-      {/* Stylish Watermark Text Style & Movement */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      {/* Primary Handle Style & Opacity (stays still) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
         <div>
           <label
             htmlFor={compact ? 'handle-style-select-style' : 'handle-style-select-tpl'}
@@ -255,52 +255,181 @@ export const HandleAppearanceControls: React.FC<HandleAppearanceControlsProps> =
           </select>
         </div>
 
-        <div>
-          <label
-            htmlFor={compact ? 'handle-motion-select-style' : 'handle-motion-select-tpl'}
-            className="block text-[11px] font-medium text-slate-400 mb-1"
-          >
-            Watermark Movement
-          </label>
-          <select
-            id={compact ? 'handle-motion-select-style' : 'handle-motion-select-tpl'}
-            value={style.creditMotion ?? 'static'}
-            onChange={(e) => {
-              const val = e.target.value as NonNullable<StyleConfig['creditMotion']>;
-              onUpdateStyle({
-                creditMotion: val,
-                ...(val !== 'static' ? { creditUnderBanner: false } : {}),
-              });
-            }}
-            className="w-full px-2.5 py-1.5 text-xs bg-panel border border-slate-700 rounded-lg text-ink focus:outline-none focus:border-amber-500"
-          >
-            {WATERMARK_MOTIONS.map((wm) => (
-              <option key={wm.id} value={wm.id} title={wm.hint}>
-                {wm.label}
-              </option>
-            ))}
-          </select>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-medium text-slate-400">Watermark Opacity</span>
+            <span className="font-mono text-amber-300">
+              {Math.round((style.creditOpacity ?? 0.92) * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            aria-label="Watermark Opacity"
+            min={0.1}
+            max={1}
+            step={0.05}
+            value={style.creditOpacity ?? 0.92}
+            onChange={(e) => onUpdateStyle({ creditOpacity: parseFloat(e.target.value) })}
+            className="w-full accent-amber-500"
+          />
         </div>
       </div>
 
-      {/* Watermark Opacity */}
-      <div className="space-y-1">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="font-medium text-slate-400">Watermark Opacity</span>
-          <span className="font-mono text-amber-300">
-            {Math.round((style.creditOpacity ?? 0.92) * 100)}%
-          </span>
-        </div>
-        <input
-          type="range"
-          aria-label="Watermark Opacity"
-          min={0.1}
-          max={1}
-          step={0.05}
-          value={style.creditOpacity ?? 0.92}
-          onChange={(e) => onUpdateStyle({ creditOpacity: parseFloat(e.target.value) })}
-          className="w-full accent-amber-500"
-        />
+      {/* 2nd Independent Moving Watermark */}
+      <div className="p-2.5 rounded-lg bg-panel border border-slate-800 space-y-2.5">
+        <label className="flex items-center justify-between gap-2 text-xs text-slate-200 cursor-pointer">
+          <div>
+            <span className="block font-medium">2nd Moving Watermark</span>
+            <span className="block text-[10px] text-slate-400">
+              Add a second moving copy of your handle while the original stays still
+            </span>
+          </div>
+          <input
+            type="checkbox"
+            aria-label="Enable 2nd Moving Watermark"
+            checked={Boolean(style.credit2Enabled)}
+            onChange={(e) =>
+              onUpdateStyle({
+                credit2Enabled: e.target.checked,
+                ...(e.target.checked && !style.credit2Motion ? { credit2Motion: 'orbit' } : {}),
+                ...(e.target.checked && style.creditMotion && style.creditMotion !== 'static'
+                  ? { creditMotion: 'static' }
+                  : {}),
+              })
+            }
+            className="h-4 w-4 rounded accent-amber-500"
+          />
+        </label>
+
+        {style.credit2Enabled && (
+          <div className="space-y-2.5 pt-2 border-t border-slate-800/80">
+            <div>
+              <label
+                htmlFor={compact ? 'handle-2-text-style' : 'handle-2-text-tpl'}
+                className="block text-[11px] font-medium text-slate-400 mb-1"
+              >
+                Moving Watermark Text <span className="text-slate-500">(optional)</span>
+              </label>
+              <input
+                id={compact ? 'handle-2-text-style' : 'handle-2-text-tpl'}
+                type="text"
+                value={style.credit2 ?? ''}
+                onChange={(e) => onUpdateStyle({ credit2: e.target.value || undefined })}
+                placeholder={style.credit ? `Same as handle (${style.credit})` : 'Uses your handle text'}
+                className="w-full px-2.5 py-1.5 text-xs bg-app border border-slate-700 rounded-lg text-ink focus:outline-none focus:border-amber-500"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label
+                  htmlFor={compact ? 'handle-2-motion-style' : 'handle-2-motion-tpl'}
+                  className="block text-[11px] font-medium text-slate-400 mb-1"
+                >
+                  Movement Pattern
+                </label>
+                <select
+                  id={compact ? 'handle-2-motion-style' : 'handle-2-motion-tpl'}
+                  value={style.credit2Motion ?? 'orbit'}
+                  onChange={(e) =>
+                    onUpdateStyle({
+                      credit2Motion: e.target.value as NonNullable<StyleConfig['credit2Motion']>,
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 text-xs bg-app border border-slate-700 rounded-lg text-ink focus:outline-none focus:border-amber-500"
+                >
+                  {WATERMARK_MOVING_MOTIONS.map((wm) => (
+                    <option key={wm.id} value={wm.id} title={wm.hint}>
+                      {wm.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[11px] mb-1">
+                  <span className="font-medium text-slate-400">Movement Speed</span>
+                  <span className="font-mono text-amber-300">
+                    {(style.credit2Speed ?? 1).toFixed(2).replace(/\.00$/, '.0')}x
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Moving Watermark Speed"
+                  min={0.25}
+                  max={3}
+                  step={0.05}
+                  value={style.credit2Speed ?? 1}
+                  onChange={(e) => onUpdateStyle({ credit2Speed: parseFloat(e.target.value) })}
+                  className="w-full accent-amber-500 mt-1"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label
+                  htmlFor={compact ? 'handle-2-style-style' : 'handle-2-style-tpl'}
+                  className="block text-[11px] font-medium text-slate-400 mb-1"
+                >
+                  Moving Text Style
+                </label>
+                <select
+                  id={compact ? 'handle-2-style-style' : 'handle-2-style-tpl'}
+                  value={style.credit2Style ?? style.creditStyle ?? 'clean'}
+                  onChange={(e) =>
+                    onUpdateStyle({ credit2Style: e.target.value as StyleConfig['credit2Style'] })
+                  }
+                  className="w-full px-2.5 py-1.5 text-xs bg-app border border-slate-700 rounded-lg text-ink focus:outline-none focus:border-amber-500"
+                >
+                  {WATERMARK_STYLES.map((ws) => (
+                    <option key={ws.id} value={ws.id} title={ws.hint}>
+                      {ws.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[11px] mb-1">
+                  <span className="font-medium text-slate-400">Moving Size</span>
+                  <span className="font-mono text-amber-300">
+                    {Math.round((style.credit2Scale ?? 0.9) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Moving Watermark Size"
+                  min={0.5}
+                  max={2}
+                  step={0.05}
+                  value={style.credit2Scale ?? 0.9}
+                  onChange={(e) => onUpdateStyle({ credit2Scale: parseFloat(e.target.value) })}
+                  className="w-full accent-amber-500 mt-1"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-medium text-slate-400">Moving Watermark Opacity</span>
+                <span className="font-mono text-amber-300">
+                  {Math.round((style.credit2Opacity ?? 0.35) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Moving Watermark Opacity"
+                min={0.1}
+                max={1}
+                step={0.05}
+                value={style.credit2Opacity ?? 0.35}
+                onChange={(e) => onUpdateStyle({ credit2Opacity: parseFloat(e.target.value) })}
+                className="w-full accent-amber-500"
+              />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

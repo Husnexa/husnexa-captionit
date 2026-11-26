@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { WATERMARK_MOTIONS, WATERMARK_STYLES, watermarkPositionAt } from '../utils/watermark.ts';
+import { WATERMARK_MOTIONS, WATERMARK_MOVING_MOTIONS, WATERMARK_STYLES, watermarkPositionAt } from '../utils/watermark.ts';
 
 describe('watermark styles & movement presets', () => {
   it('exposes style and motion preset metadata', () => {
@@ -55,5 +55,36 @@ describe('watermark styles & movement presets', () => {
       const moved = pts.some((p) => Math.abs(p.x - pts[0].x) > 1 || Math.abs(p.y - pts[0].y) > 1);
       assert.ok(moved, `${motion} should move over time`);
     }
+  });
+
+  it('scales watermark movement with speed and excludes static from moving motions', () => {
+    assert.ok(WATERMARK_MOVING_MOTIONS.every((m) => m.id !== 'static'));
+    const pAt2sNormal = watermarkPositionAt({
+      motion: 'orbit',
+      speed: 1,
+      t: 2,
+      duration: 20,
+      baseX: 540,
+      baseY: 960,
+      boxW: 160,
+      boxH: 40,
+      frameW: 1080,
+      frameH: 1920,
+      edgeMargin: 20,
+    });
+    const pAt1sDouble = watermarkPositionAt({
+      motion: 'orbit',
+      speed: 2,
+      t: 1,
+      duration: 20,
+      baseX: 540,
+      baseY: 960,
+      boxW: 160,
+      boxH: 40,
+      frameW: 1080,
+      frameH: 1920,
+      edgeMargin: 20,
+    });
+    assert.deepEqual(pAt1sDouble, pAt2sNormal);
   });
 });

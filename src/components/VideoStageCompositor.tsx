@@ -60,7 +60,7 @@ import { blurRectAt, moveTrackedRegion, reframedFraming, reframeTrackFor, should
 import { useAutoReframe } from './useAutoReframe';
 import { round2 } from '../utils/timelineMath';
 import { titleEnd, titlePoseAt } from '../utils/titleCard';
-import { watermarkPositionAt } from '../utils/watermark';
+import { drawWatermarkBox, measureWatermarkBox, watermarkPositionAt } from '../utils/watermark';
 import { cssFilterString, filterRecipe, isNeutralRecipe, particleAt, particleCount, recDotOn, recTimecode } from '../utils/overlayFx';
 import type { ParticleKind } from '../utils/overlayFx';
 import {
@@ -1767,18 +1767,17 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         const freeCreditFont = style.creditFont?.trim()
           ? `700 ${freeCreditSize}px "${style.creditFont.trim()}", "Plus Jakarta Sans", "Noto Nastaliq Urdu", sans-serif`
           : `700 ${freeCreditSize}px "Plus Jakarta Sans", "Segoe UI", sans-serif`;
-        ctx.save();
-        ctx.font = freeCreditFont;
-        const creditText = style.creditStyle === 'stamp' ? style.credit.toUpperCase() : style.credit;
-        const creditW = ctx.measureText(creditText).width;
-        const creditH = freeCreditSize * 1.4;
-        const padX = style.creditStyle === 'pill' || style.creditStyle === 'stamp' ? 18 * scale : 0;
-        const padY = style.creditStyle === 'pill' || style.creditStyle === 'stamp' ? 8 * scale : 0;
-        const boxW = creditW + padX * 2;
-        const boxH = creditH + padY * 2;
+        const { text: creditText, boxW, boxH } = measureWatermarkBox(
+          ctx,
+          style.credit,
+          freeCreditFont,
+          freeCreditSize,
+          scale,
+          style.creditStyle
+        );
         const spot = creditSpot(style);
         const pos = watermarkPositionAt({
-          motion: style.creditMotion,
+          motion: style.credit2Enabled ? 'static' : style.creditMotion,
           t,
           duration,
           baseX: W * spot.x,
@@ -1789,56 +1788,67 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           frameH: H,
           edgeMargin,
         });
-        const creditX = pos.x;
-        const creditY = pos.y;
-        const creditAlpha = Math.min(1, Math.max(0.1, style.creditOpacity ?? 0.92));
-        const fillHex = style.creditColor?.trim() || '#FFFFFF';
-        const cStyle = style.creditStyle ?? 'clean';
+        drawWatermarkBox({
+          ctx,
+          text: creditText,
+          x: pos.x,
+          y: pos.y,
+          boxW,
+          boxH,
+          font: freeCreditFont,
+          fontSize: freeCreditSize,
+          scale,
+          fillHex: style.creditColor?.trim() || '#FFFFFF',
+          wmStyle: style.creditStyle,
+          opacity: style.creditOpacity ?? 0.92,
+        });
+        if (!source) creditBoxRef.current = { x: pos.x - boxW / 2, y: pos.y - boxH / 2, w: boxW, h: boxH };
+      }
 
-        ctx.globalAlpha = creditAlpha;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-
-        if (cStyle === 'pill') {
-          ctx.fillStyle = 'rgba(15, 15, 20, 0.72)';
-          ctx.beginPath();
-          ctx.roundRect(creditX - boxW / 2, creditY - boxH / 2, boxW, boxH, boxH / 2);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-          ctx.lineWidth = Math.max(1, 1.5 * scale);
-          ctx.stroke();
-        } else if (cStyle === 'stamp') {
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-          ctx.beginPath();
-          ctx.roundRect(creditX - boxW / 2, creditY - boxH / 2, boxW, boxH, 6 * scale);
-          ctx.fill();
-          ctx.strokeStyle = fillHex;
-          ctx.lineWidth = Math.max(1.5, 2 * scale);
-          ctx.stroke();
-        }
-
-        if (cStyle === 'outline') {
-          ctx.lineJoin = 'round';
-          ctx.lineWidth = Math.max(2, freeCreditSize * 0.16);
-          ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
-          ctx.strokeText(creditText, creditX, creditY);
-        } else if (cStyle === 'neon') {
-          ctx.shadowColor = fillHex;
-          ctx.shadowBlur = 18 * scale;
-        } else if (cStyle === 'emboss') {
-          ctx.shadowColor = 'rgba(255, 255, 255, 0.45)';
-          ctx.shadowBlur = 2 * scale;
-          ctx.shadowOffsetY = -1 * scale;
-        } else {
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
-          ctx.shadowBlur = 8 * scale;
-        }
-
-        ctx.fillStyle = fillHex;
-        ctx.fillText(creditText, creditX, creditY);
-        if (cStyle === 'neon') ctx.fillText(creditText, creditX, creditY);
-        ctx.restore();
-        if (!source) creditBoxRef.current = { x: creditX - boxW / 2, y: creditY - boxH / 2, w: boxW, h: boxH };
+      // 3b. Optional 2nd Independent Moving Watermark (while original handle stays still)
+      const movingWatermarkRaw = (style.credit2?.trim() || style.credit?.trim() || '').trim();
+      if (style.credit2Enabled && movingWatermarkRaw) {
+        const wm2Size = Math.round(creditFontSize * Math.min(2.0, Math.max(0.5, style.credit2Scale ?? 0.9)));
+        const wm2Font = style.creditFont?.trim()
+          ? `700 ${wm2Size}px "${style.creditFont.trim()}", "Plus Jakarta Sans", "Noto Nastaliq Urdu", sans-serif`
+          : `700 ${wm2Size}px "Plus Jakarta Sans", "Segoe UI", sans-serif`;
+        const wm2Style = style.credit2Style ?? style.creditStyle ?? 'clean';
+        const { text: wm2Text, boxW, boxH } = measureWatermarkBox(
+          ctx,
+          movingWatermarkRaw,
+          wm2Font,
+          wm2Size,
+          scale,
+          wm2Style
+        );
+        const spot = creditSpot(style);
+        const pos = watermarkPositionAt({
+          motion: style.credit2Motion ?? 'orbit',
+          speed: style.credit2Speed ?? 1,
+          t,
+          duration,
+          baseX: W * spot.x,
+          baseY: H * spot.y,
+          boxW,
+          boxH,
+          frameW: W,
+          frameH: H,
+          edgeMargin,
+        });
+        drawWatermarkBox({
+          ctx,
+          text: wm2Text,
+          x: pos.x,
+          y: pos.y,
+          boxW,
+          boxH,
+          font: wm2Font,
+          fontSize: wm2Size,
+          scale,
+          fillHex: style.creditColor?.trim() || '#FFFFFF',
+          wmStyle: wm2Style,
+          opacity: style.credit2Opacity ?? 0.35,
+        });
       }
 
       // Uploaded brand logo overlay
