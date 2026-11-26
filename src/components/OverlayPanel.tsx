@@ -8,68 +8,29 @@ import {
   Tv,
   Check,
   X,
-  Layers,
-  Activity,
-  Droplets,
   Sun,
-  Video,
   Clock,
   Type,
-  Flame,
-  Radio,
-  SlidersVertical,
   Wand2,
 } from 'lucide-react';
 import {
-  CaptionAnimation,
-  CaptionLook,
   CaptionsProject,
   DEFAULT_OVERLAY,
   OverlayConfig,
   OverlayTint,
   resolveOverlay,
 } from '../types/studio';
-import { cssFilterString, filterRecipe, FILTERS, FRAMES, PARTICLES, FilterId, FrameOverlay, ParticleKind } from '../utils/overlayFx';
-import { isBrushLook, showsBannerEmojis } from '../utils/brushBanner';
-import { TITLE_INTRO_S, TITLE_MAX_S, TITLE_MIN_S, titleEnd } from '../utils/titleCard';
-
-/** One-tap emoji sets for the row above a brush banner. */
-const BANNER_EMOJI_SETS: { label: string; emojis: string }[] = [
-  { label: 'Sad', emojis: '🥺❤️‍🩹🥀🙏' },
-  { label: 'Broken', emojis: '😭💔🥀' },
-  { label: 'Love', emojis: '❤️🌹💕' },
-  { label: 'Fire', emojis: '🔥💯👑' },
-  { label: 'Dua', emojis: '🤲🕌🌙' },
-];
+import { cssFilterString, filterRecipe, FILTERS, FRAMES, PARTICLES } from '../utils/overlayFx';
+import { TitleCardControls } from './TitleCardControls';
 
 interface OverlayPanelProps {
   project: CaptionsProject;
   onUpdateProject: (next: CaptionsProject) => void;
   onSeek: (timeSec: number) => void;
+  onOpenTemplates?: () => void;
 }
 
 type EffectCategory = 'all' | 'filters' | 'atmosphere' | 'retro' | 'particles' | 'frames' | 'progress' | 'textfx';
-
-const LOOKS: { id: CaptionLook; label: string; hint: string }[] = [
-  { id: 'classic', label: 'Classic', hint: 'Clean text with soft shadow' },
-  { id: 'box', label: 'Pill Box', hint: 'Translucent backing plate' },
-  { id: 'brush', label: 'Paint Brush', hint: 'White artistic brush stroke with dark text' },
-  { id: 'paper', label: 'Torn Paper', hint: 'Vintage deckled ripped parchment paper' },
-  { id: 'noir-brush', label: 'Noir Brush', hint: 'Obsidian black ink brush with glowing text' },
-  { id: 'outline', label: 'Bold Outline', hint: 'Crisp stroke for readability' },
-  { id: 'neon', label: 'Neon Glow', hint: 'Luminous glowing accent' },
-];
-
-const ANIMATIONS: { id: CaptionAnimation; label: string; hint: string }[] = [
-  { id: 'none', label: 'None', hint: 'Appears instantly' },
-  { id: 'fade', label: 'Smooth Fade', hint: 'Gentle opacity fade' },
-  { id: 'pop', label: 'Punchy Pop', hint: 'Scale spring in' },
-  { id: 'bounce', label: 'Bounce', hint: 'Dynamic bounce landing' },
-  { id: 'slide-up', label: 'Slide Up', hint: 'Smooth vertical rise' },
-  { id: 'slide-in', label: 'Slide In', hint: 'Enters from right' },
-  { id: 'word-pop', label: 'Word Pop', hint: 'Active word scales up' },
-  { id: 'typewriter', label: 'Typewriter', hint: 'Reveals letter by letter' },
-];
 
 const TINTS: { id: OverlayTint; label: string; swatch: string }[] = [
   { id: 'none', label: 'None', swatch: 'bg-slate-700' },
@@ -86,7 +47,8 @@ const QUICK_LOOKS: {
   name: string;
   icon: string;
   hint: string;
-  gradient: string;
+  accent: string;
+  tint: string;
   patch: Partial<OverlayConfig>;
   retro?: boolean;
   roundedFrame?: boolean;
@@ -96,21 +58,24 @@ const QUICK_LOOKS: {
     name: 'Cinematic 2.39:1',
     icon: '🎬',
     hint: 'Letterbox bars, dark edges, warm color grade',
-    gradient: 'from-amber-950 via-slate-900 to-black',
+    accent: 'bg-amber-500',
+    tint: 'from-amber-500/10 via-transparent to-transparent',
     patch: { letterbox: 0.1, vignette: 0.45, grain: 0.25, tint: 'warm', tintAmount: 0.2 },
   },
   {
     name: 'Dreamy Glow',
     icon: '✨',
     hint: 'Soft bloom, atmospheric light leaks, rose tint',
-    gradient: 'from-pink-950 via-purple-950 to-slate-900',
+    accent: 'bg-violet-500',
+    tint: 'from-violet-500/10 via-transparent to-transparent',
     patch: { glow: 0.55, lightLeaks: 0.5, tint: 'rose', tintAmount: 0.18, vignette: 0.2 },
   },
   {
     name: 'Retro VHS 1990',
     icon: '📼',
     hint: 'CRT scanlines, tape glitch, TV bezel, blinking PLAY',
-    gradient: 'from-emerald-950 via-slate-900 to-indigo-950',
+    accent: 'bg-emerald-500',
+    tint: 'from-emerald-500/10 via-transparent to-transparent',
     patch: { grain: 0.35, vignette: 0.3 },
     retro: true,
     roundedFrame: true,
@@ -120,56 +85,64 @@ const QUICK_LOOKS: {
     name: 'Golden Hour',
     icon: '🌇',
     hint: 'Rich sunset warmth, floating dust motes, subtle fade',
-    gradient: 'from-amber-900 via-orange-950 to-stone-900',
+    accent: 'bg-amber-500',
+    tint: 'from-amber-500/12 via-transparent to-transparent',
     patch: { filter: 'golden', filterAmount: 0.8, particles: 'dust', particleAmount: 0.4, grain: 0.25, vignette: 0.35 },
   },
   {
     name: 'Cyberpunk Neon',
     icon: '🌃',
     hint: 'High-contrast cyan & magenta with bokeh lights',
-    gradient: 'from-fuchsia-950 via-cyan-950 to-slate-950',
+    accent: 'bg-fuchsia-500',
+    tint: 'from-fuchsia-500/10 via-transparent to-transparent',
     patch: { filter: 'cyberpunk', filterAmount: 0.9, particles: 'bokeh', particleAmount: 0.6, vignette: 0.35, captionLook: 'neon', accentColor: '#38BDF8' },
   },
   {
     name: 'Winter Tale',
     icon: '❄️',
     hint: 'Desaturated cold tone with gentle falling snow',
-    gradient: 'from-sky-950 via-slate-900 to-blue-950',
+    accent: 'bg-sky-500',
+    tint: 'from-sky-500/10 via-transparent to-transparent',
     patch: { filter: 'cold', filterAmount: 0.85, particles: 'snow', particleAmount: 0.65, vignette: 0.3 },
   },
   {
     name: 'Love Story',
     icon: '💖',
     hint: 'Pastel palette with floating glowing hearts',
-    gradient: 'from-rose-950 via-pink-950 to-slate-900',
+    accent: 'bg-rose-500',
+    tint: 'from-rose-500/10 via-transparent to-transparent',
     patch: { filter: 'pastel', filterAmount: 0.8, particles: 'hearts', particleAmount: 0.45, glow: 0.35 },
   },
   {
     name: '35mm Classic Film',
     icon: '🎞️',
     hint: 'High-contrast black & white with film grain',
-    gradient: 'from-stone-900 via-zinc-900 to-black',
+    accent: 'bg-slate-500',
+    tint: 'from-slate-500/10 via-transparent to-transparent',
     patch: { filter: 'noir', filterAmount: 1, grain: 0.55, vignette: 0.45 },
   },
   {
     name: 'Camcorder VLOG',
     icon: '📹',
     hint: 'Blinking REC overlay, live timecode, vivid punch',
-    gradient: 'from-red-950 via-slate-900 to-slate-950',
+    accent: 'bg-red-500',
+    tint: 'from-red-500/10 via-transparent to-transparent',
     patch: { frameOverlay: 'rec', filter: 'vivid', filterAmount: 0.6 },
   },
   {
     name: 'Karaoke Beat',
     icon: '🎤',
     hint: 'Word highlight glow with progress tracking line',
-    gradient: 'from-amber-950 via-slate-900 to-yellow-950',
+    accent: 'bg-amber-500',
+    tint: 'from-amber-500/10 via-transparent to-transparent',
     patch: { wordHighlight: true, captionLook: 'outline', accentColor: '#FACC15', progressBar: true, progressPosition: 'bottom' },
   },
   {
     name: 'Clean & Natural',
     icon: '🌿',
     hint: 'Reset all filters, particles, and frame overlays',
-    gradient: 'from-slate-900 to-slate-950',
+    accent: 'bg-emerald-500',
+    tint: 'from-slate-500/5 via-transparent to-transparent',
     patch: {},
     retro: false,
     roundedFrame: false,
@@ -206,7 +179,7 @@ const Swatches: React.FC<{ value: string; onChange: (hex: string) => void }> = (
   </div>
 );
 
-export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdateProject, onSeek }) => {
+export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdateProject, onSeek, onOpenTemplates }) => {
   const [activeCategory, setActiveCategory] = useState<EffectCategory>('all');
   const [showColorTuning, setShowColorTuning] = useState(false);
 
@@ -338,7 +311,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
     { id: 'particles', label: 'Particles', icon: <Sparkles className="w-3.5 h-3.5" />, count: ov.particles !== 'none' ? 1 : undefined },
     { id: 'frames', label: 'Frames', icon: <Film className="w-3.5 h-3.5" />, count: ov.frameOverlay !== 'none' ? 1 : undefined },
     { id: 'progress', label: 'Progress & Title', icon: <Clock className="w-3.5 h-3.5" />, count: (ov.progressBar ? 1 : 0) + (ov.titleCard ? 1 : 0) || undefined },
-    { id: 'textfx', label: 'Captions Look', icon: <Type className="w-3.5 h-3.5" /> },
+    { id: 'textfx', label: 'Captions', icon: <Type className="w-3.5 h-3.5" /> },
   ];
 
   return (
@@ -459,14 +432,16 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                   key={ql.name}
                   type="button"
                   onClick={() => applyQuickLook(ql)}
-                  className="group relative text-left p-2.5 rounded-xl border border-slate-800 bg-app hover:border-amber-500/50 hover:bg-slate-800/60 transition-all overflow-hidden flex flex-col justify-between min-h-[76px]"
+                  className="group relative text-left p-2.5 rounded-xl border border-slate-800 bg-panel hover:border-amber-500/50 hover:bg-panel-2 transition-all overflow-hidden flex flex-col justify-between min-h-[76px]"
                 >
-                  <div className={`absolute inset-0 bg-gradient-to-br ${ql.gradient} opacity-20 group-hover:opacity-30 transition-opacity`} />
+                  <div className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${ql.tint}`} />
+                  <span className={`pointer-events-none absolute inset-x-0 top-0 h-0.5 ${ql.accent} opacity-65 group-hover:opacity-100 transition-opacity`} />
                   <div className="relative z-10 flex items-center gap-2">
                     <span className="text-base">{ql.icon}</span>
                     <span className="text-xs font-semibold text-slate-100 group-hover:text-amber-200 transition-colors leading-tight">
                       {ql.name}
                     </span>
+                    <span className={`ml-auto w-1.5 h-1.5 rounded-full shrink-0 ${ql.accent} opacity-75`} />
                   </div>
                   <span className="relative z-10 text-[10px] text-slate-400 line-clamp-2 mt-1 leading-relaxed">
                     {ql.hint}
@@ -990,253 +965,35 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
             </div>
 
             {/* Intro Title Card */}
-            <div className="p-3 bg-panel border border-slate-800 rounded-lg space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-200">Show Opening Title Card</span>
-                <input
-                  type="checkbox"
-                  checked={ov.titleCard}
-                  onChange={(e) => patch({ titleCard: e.target.checked })}
-                  className="rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0"
-                />
-              </div>
-
-              {ov.titleCard && (
-                <div className="pt-2 space-y-2.5 border-t border-slate-800/80">
-                  <input
-                    type="text"
-                    value={ov.titleText}
-                    onChange={(e) => patch({ titleText: e.target.value })}
-                    placeholder="Title text (Urdu or English)"
-                    className="w-full px-3 py-2 text-xs bg-app border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500"
-                  />
-                  <input
-                    type="text"
-                    value={ov.titleSubtext}
-                    onChange={(e) => patch({ titleSubtext: e.target.value })}
-                    placeholder="Subtitle / author name (optional)"
-                    className="w-full px-3 py-2 text-xs bg-app border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500"
-                  />
-                  <div>
-                    <p className="text-[11px] text-slate-400 mb-1.5">Title colour</p>
-                    <Swatches
-                      value={ov.titleColor || ov.captionColor}
-                      onChange={(hex) => patch({ titleColor: hex })}
-                    />
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-slate-400 mb-1.5">Underline &amp; subtitle colour</p>
-                    <Swatches
-                      value={ov.titleAccentColor || ov.accentColor}
-                      onChange={(hex) => patch({ titleAccentColor: hex })}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs text-slate-300">
-                      <span>How long it stays</span>
-                      <span className="font-mono text-slate-400">
-                        {titleEnd(ov, project.video.duration).toFixed(1)}s
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="How long the title stays">
-                      {(
-                        [
-                          { id: 'seconds', label: 'Seconds' },
-                          { id: 'half', label: 'Half video' },
-                          { id: 'whole', label: 'Whole video' },
-                        ] as const
-                      ).map((opt) => {
-                        const on = (ov.titleLength ?? 'seconds') === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={on}
-                            onClick={() => patch({ titleLength: opt.id })}
-                            className={`py-1 text-[11px] rounded-md border transition-colors ${
-                              on
-                                ? 'border-amber-500 bg-amber-500/20 text-amber-200 font-semibold'
-                                : 'border-slate-700 bg-app text-slate-400 hover:text-slate-200'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {(ov.titleLength ?? 'seconds') === 'seconds' && (
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="range"
-                          min={TITLE_MIN_S}
-                          max={TITLE_MAX_S}
-                          step={0.5}
-                          value={ov.titleSeconds}
-                          onChange={(e) => patch({ titleSeconds: parseFloat(e.target.value) })}
-                          aria-label="Title seconds"
-                          className="flex-1 accent-amber-500 cursor-pointer"
-                        />
-                        <input
-                          type="number"
-                          min={TITLE_MIN_S}
-                          max={TITLE_MAX_S}
-                          step={0.5}
-                          value={ov.titleSeconds}
-                          onChange={(e) => {
-                            const v = parseFloat(e.target.value);
-                            if (Number.isFinite(v)) patch({ titleSeconds: Math.min(TITLE_MAX_S, Math.max(TITLE_MIN_S, v)) });
-                          }}
-                          aria-label="Title seconds (type a number)"
-                          className="w-14 px-1.5 py-0.5 text-xs font-mono text-right bg-app border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                    )}
-                    {titleEnd(ov, project.video.duration) > TITLE_INTRO_S + 1.6 && (
-                      <p className="text-[11px] text-slate-500">
-                        It opens as a big card, then moves to the top of the video and stays there.
-                      </p>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => onSeek(0)}
-                    className="w-full py-1.5 text-xs font-medium text-amber-300 hover:text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg transition-colors flex items-center justify-center gap-1.5"
-                  >
-                    <span>▶</span>
-                    <span>Jump to start to preview</span>
-                  </button>
-                </div>
-              )}
-            </div>
+            <TitleCardControls
+              project={project}
+              onUpdateProject={onUpdateProject}
+              onSeek={onSeek}
+              className="p-3 bg-panel border border-slate-800 rounded-lg space-y-3"
+            />
           </section>
         )}
 
-        {/* H. Captions Text Styling & Animations (Accessible from Effects panel too) */}
+        {/* H. Caption Looks & Animations moved to Templates */}
         {(activeCategory === 'all' || activeCategory === 'textfx') && (
-          <section className="space-y-4 p-4 bg-app/60 border border-slate-800/80 rounded-xl">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-              <Type className="w-3.5 h-3.5 text-amber-400" />
-              <span>Captions Appearance &amp; Animations</span>
-            </h3>
-
-            {/* Caption Looks */}
-            <div className="space-y-2">
-              <p className="text-xs text-slate-400 font-medium">Caption Look</p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {LOOKS.map((l) => (
-                  <button
-                    key={l.id}
-                    type="button"
-                    onClick={() => patch({ captionLook: l.id })}
-                    className={`p-2.5 rounded-xl border text-left transition-colors ${
-                      ov.captionLook === l.id
-                        ? 'border-amber-500 bg-amber-500/15 text-amber-200 font-semibold'
-                        : 'border-slate-800 bg-panel text-slate-300 hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="text-xs font-medium">{l.label}</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">{l.hint}</div>
-                  </button>
-                ))}
-              </div>
-
-              {isBrushLook(ov.captionLook) && (
-                <div className="space-y-2.5 p-3 rounded-xl border border-slate-800 bg-panel">
-                  <label className="flex items-center justify-between gap-3 text-xs text-slate-300">
-                    <span>Emoji row above the banner</span>
-                    <input
-                      type="checkbox"
-                      checked={showsBannerEmojis(style)}
-                      onChange={(e) => onUpdateProject({ ...project, style: { ...style, bannerEmojis: e.target.checked } })}
-                      className="accent-amber-500"
-                    />
-                  </label>
-                  {showsBannerEmojis(style) && (
-                    <div className="space-y-1.5">
-                      <input
-                        type="text"
-                        aria-label="Emojis above the banner"
-                        value={style.emojis ?? ''}
-                        onChange={(e) => onUpdateProject({ ...project, style: { ...style, emojis: e.target.value } })}
-                        placeholder="🥺❤️‍🩹🥀🙏"
-                        className="w-full px-3 py-1.5 text-sm bg-app border border-slate-800 rounded-lg text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500"
-                      />
-                      <div className="flex flex-wrap gap-1.5">
-                        {BANNER_EMOJI_SETS.map((set) => (
-                          <button
-                            key={set.label}
-                            type="button"
-                            onClick={() => onUpdateProject({ ...project, style: { ...style, emojis: set.emojis } })}
-                            className={`px-2 py-1 text-[11px] rounded-lg border transition-colors ${
-                              style.emojis === set.emojis
-                                ? 'border-amber-500 bg-amber-500/15 text-amber-200'
-                                : 'border-slate-800 bg-app text-slate-300 hover:border-slate-700'
-                            }`}
-                          >
-                            {set.label} {set.emojis}
-                          </button>
-                        ))}
-                      </div>
-                      <p className="text-[10px] text-slate-500">The same emojis also blink in the silent gaps.</p>
-                    </div>
-                  )}
-                  <label className="flex items-center justify-between gap-3 text-xs text-slate-300">
-                    <span>Credit line under the banner</span>
-                    <input
-                      type="checkbox"
-                      checked={style.creditUnderBanner !== false}
-                      onChange={(e) => onUpdateProject({ ...project, style: { ...style, creditUnderBanner: e.target.checked } })}
-                      className="accent-amber-500"
-                    />
-                  </label>
-                  {style.creditUnderBanner !== false && !style.credit?.trim() && (
-                    <p className="text-[10px] text-slate-500">Type your handle in Style → Creator Watermark &amp; Handle to show it here.</p>
-                  )}
-                </div>
-              )}
+          <section className="flex flex-wrap items-center justify-between gap-3 p-4 bg-app/60 border border-slate-800/80 rounded-xl">
+            <div className="min-w-0 flex-1 space-y-1">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                <Type className="w-3.5 h-3.5 text-amber-400" />
+                <span>Caption Looks &amp; Animations</span>
+              </h3>
+              <p className="text-xs text-slate-400">
+                Caption looks, colors, banner styles, and animations now live in the <strong className="font-semibold text-slate-200">Templates</strong> tab.
+              </p>
             </div>
-
-            {/* Caption Animations */}
-            <div className="space-y-2 pt-2 border-t border-slate-800/80">
-              <p className="text-xs text-slate-400 font-medium">Entry Animation</p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {ANIMATIONS.map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    onClick={() => patch({ animation: a.id })}
-                    className={`p-2.5 rounded-xl border text-left transition-colors ${
-                      ov.animation === a.id
-                        ? 'border-amber-500 bg-amber-500/15 text-amber-200 font-semibold'
-                        : 'border-slate-800 bg-panel text-slate-300 hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="text-xs font-medium">{a.label}</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">{a.hint}</div>
-                  </button>
-                ))}
-              </div>
-
-              {ov.animation !== 'none' && (
-                <div className="pt-2">
-                  <div className="flex items-center justify-between text-xs text-slate-300 mb-1">
-                    <span>Animation Speed</span>
-                    <span className="font-mono text-amber-300">{ov.animationSpeed.toFixed(1)}×</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={2}
-                    step={0.05}
-                    value={ov.animationSpeed}
-                    onChange={(e) => patch({ animationSpeed: parseFloat(e.target.value) })}
-                    className="w-full accent-amber-500 cursor-pointer"
-                  />
-                </div>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={() => onOpenTemplates?.()}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 text-on-accent hover:bg-amber-400 transition-colors shadow-sm"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Open Templates</span>
+            </button>
           </section>
         )}
       </div>

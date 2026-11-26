@@ -1092,31 +1092,153 @@ export const STYLE_CATEGORIES: StyleCategory[] = [
 ];
 
 /**
- * Applies one of the person's saved presets. Like a pack, it replaces the effects and grading of the
- * current style instead of stacking on them; the credit line and captions are left alone.
+ * Controls which parts of a template (built-in pack or custom preset) are applied.
+ * Leaving all true gives the full one-click look; unchecking a group preserves the user's current tweaks.
  */
+export interface TemplateApplyScope {
+  captionLook: boolean;
+  animation: boolean;
+  effects: boolean;
+  emojis: boolean;
+  layout: boolean;
+}
+
+export const FULL_APPLY_SCOPE: TemplateApplyScope = {
+  captionLook: true,
+  animation: true,
+  effects: true,
+  emojis: true,
+  layout: true,
+};
+
+const CAPTION_LOOK_KEYS = [
+  'captionLook',
+  'captionColor',
+  'accentColor',
+  'wordHighlight',
+  'bannerColor',
+  'bannerOpacity',
+  'bannerPadding',
+  'bannerMinWidth',
+  'bannerPadY',
+  'bannerQuoteGap',
+  'boxRadius',
+] as const;
+
+const ANIMATION_KEYS = ['animation', 'animationSpeed'] as const;
+
+const EFFECT_KEYS = [
+  'filter',
+  'filterAmount',
+  'brightness',
+  'contrast',
+  'saturation',
+  'warmth',
+  'fade',
+  'grain',
+  'lightLeaks',
+  'glow',
+  'vignette',
+  'tint',
+  'tintAmount',
+  'letterbox',
+  'particles',
+  'particleAmount',
+  'frameOverlay',
+  'progressPosition',
+  'progressColor',
+  'progressThickness',
+] as const;
+
+function mergeScopedOverlay(
+  currentRaw: Partial<OverlayConfig> | undefined,
+  nextRaw: Partial<OverlayConfig> | undefined,
+  personal: Partial<OverlayConfig>,
+  scope: TemplateApplyScope
+): Partial<OverlayConfig> {
+  if (scope.captionLook && scope.animation && scope.effects) {
+    return { ...(nextRaw || {}), ...personal };
+  }
+  const cur = currentRaw || {};
+  const nxt = nextRaw || {};
+  const out: Partial<OverlayConfig> = {};
+
+  const copyKeys = <K extends keyof OverlayConfig>(src: Partial<OverlayConfig>, keys: readonly K[]) => {
+    for (const k of keys) {
+      if (src[k] !== undefined) (out as Record<string, unknown>)[k] = src[k];
+    }
+  };
+
+  copyKeys(scope.captionLook ? nxt : cur, CAPTION_LOOK_KEYS);
+  copyKeys(scope.animation ? nxt : cur, ANIMATION_KEYS);
+  copyKeys(scope.effects ? nxt : cur, EFFECT_KEYS);
+
+  return { ...out, ...personal };
+}
+
 /** Caption spot to keep: the person's own when they placed captions by hand, else the style's. */
-function placement(project: CaptionsProject, from: Partial<StyleConfig>): Partial<StyleConfig> {
+function placement(project: CaptionsProject, from: Partial<StyleConfig>, applyLayout = true): Partial<StyleConfig> {
   const s = project.style;
+  if (!applyLayout) {
+    return {
+      position: s.position,
+      positionX: s.positionX ?? 0.5,
+      positionLocked: s.positionLocked,
+    };
+  }
   if (s.positionLocked) return { position: s.position, positionX: s.positionX ?? 0.5, positionLocked: true };
   return { position: from.position ?? s.position, positionX: from.positionX ?? 0.5, positionLocked: false };
 }
 
-export function applyCustomPreset(project: CaptionsProject, preset: StyleConfig): CaptionsProject {
+export function applyCustomPreset(
+  project: CaptionsProject,
+  preset: StyleConfig,
+  scope: TemplateApplyScope = FULL_APPLY_SCOPE
+): CaptionsProject {
+  const s = project.style;
   return {
     ...project,
     style: {
-      ...project.style,
-      ...preset,
-      ...placement(project, preset),
-      credit: project.style.credit,
-      creditX: project.style.creditX,
-      creditY: project.style.creditY,
-      creditUnderBanner: project.style.creditUnderBanner,
-      playLabel: project.style.playLabel || !!preset.playLabel,
-      emojiBlink: preset.emojiBlink ?? project.style.emojiBlink ?? true,
-      grading: preset.grading ?? NO_GRADING,
-      overlay: { ...(preset.overlay || {}), ...personalOverlay(project) },
+      ...s,
+      ...(scope.layout ? { fontFamily: preset.fontFamily, fontScale: preset.fontScale, customFontName: preset.customFontName, customFontUrl: preset.customFontUrl } : {}),
+      ...(scope.emojis
+        ? {
+            emojis: preset.emojis,
+            emojiBlink: preset.emojiBlink ?? s.emojiBlink ?? true,
+            emojiPosition: preset.emojiPosition,
+            emojiPositionX: preset.emojiPositionX,
+            emojiScale: preset.emojiScale,
+            bannerEmojis: preset.bannerEmojis,
+            captionBadge: preset.captionBadge,
+          }
+        : {}),
+      ...(scope.effects
+        ? {
+            retro: preset.retro,
+            roundedFrame: preset.roundedFrame,
+            playLabel: s.playLabel || !!preset.playLabel,
+            grading: preset.grading ?? NO_GRADING,
+          }
+        : {}),
+      ...placement(project, preset, scope.layout),
+      showTranslation: s.captionTracks ? s.showTranslation : (preset.showTranslation ?? s.showTranslation),
+      translationLanguage: s.captionTracks ? s.translationLanguage : (preset.translationLanguage ?? s.translationLanguage),
+      ...(s.captionTracks ? { captionTracks: s.captionTracks } : {}),
+      ...(s.sourceTrack ? { sourceTrack: s.sourceTrack } : {}),
+      ...(s.thirdLineScale !== undefined ? { thirdLineScale: s.thirdLineScale } : {}),
+      ...(s.thirdLineFont ? { thirdLineFont: s.thirdLineFont } : {}),
+      ...(s.thirdLineColor ? { thirdLineColor: s.thirdLineColor } : {}),
+      ...(s.thirdLineOutsideBanner !== undefined ? { thirdLineOutsideBanner: s.thirdLineOutsideBanner } : {}),
+      preset: preset.preset || s.preset,
+      credit: s.credit,
+      creditX: s.creditX,
+      creditY: s.creditY,
+      creditUnderBanner: s.creditUnderBanner,
+      creditScale: s.creditScale,
+      creditColor: s.creditColor,
+      creditFont: s.creditFont,
+      creditGap: s.creditGap,
+      overlay: mergeScopedOverlay(s.overlay, preset.overlay, personalOverlay(project), scope),
     },
   };
 }
@@ -1140,27 +1262,78 @@ function personalOverlay(project: CaptionsProject): Partial<OverlayConfig> {
     ...(ov.titleLength ? { titleLength: ov.titleLength } : {}),
     ...(ov.titleColor ? { titleColor: ov.titleColor } : {}),
     ...(ov.titleAccentColor ? { titleAccentColor: ov.titleAccentColor } : {}),
+    ...(ov.titlePositionY !== undefined ? { titlePositionY: ov.titlePositionY } : {}),
+    ...(ov.titlePositionX !== undefined ? { titlePositionX: ov.titlePositionX } : {}),
+    ...(ov.titleBar !== undefined ? { titleBar: ov.titleBar } : {}),
+    ...(ov.titleBarColor ? { titleBarColor: ov.titleBarColor } : {}),
+    ...(ov.titleBarOpacity !== undefined ? { titleBarOpacity: ov.titleBarOpacity } : {}),
+    ...(ov.titleBarRadius !== undefined ? { titleBarRadius: ov.titleBarRadius } : {}),
+    ...(ov.titleBarPadding !== undefined ? { titleBarPadding: ov.titleBarPadding } : {}),
   };
 }
 
-export function applyStylePack(project: CaptionsProject, pack: StylePack): CaptionsProject {
+export function applyStylePack(
+  project: CaptionsProject,
+  pack: StylePack,
+  scope: TemplateApplyScope = FULL_APPLY_SCOPE
+): CaptionsProject {
+  const s = project.style;
   return {
     ...project,
     style: {
-      ...project.style,
-      ...pack.style,
-      ...placement(project, pack.style),
+      ...s,
+      ...(scope.layout
+        ? {
+            ...(pack.style.fontFamily ? { fontFamily: pack.style.fontFamily } : {}),
+            fontScale: pack.style.fontScale ?? 1,
+          }
+        : {}),
+      ...(scope.emojis
+        ? {
+            emojis: pack.style.emojis ?? s.emojis,
+            emojiBlink: pack.style.emojiBlink ?? s.emojiBlink ?? true,
+            emojiPosition: pack.style.emojiPosition,
+            emojiPositionX: pack.style.emojiPositionX,
+            emojiScale: pack.style.emojiScale,
+            bannerEmojis: pack.style.bannerEmojis,
+            captionBadge: pack.style.captionBadge,
+          }
+        : {}),
+      ...(scope.effects
+        ? {
+            retro: pack.style.retro ?? false,
+            roundedFrame: pack.style.roundedFrame ?? false,
+            playLabel: s.playLabel || !!pack.style.playLabel,
+            grading: pack.style.grading ?? NO_GRADING,
+          }
+        : {}),
+      ...(s.captionTracks
+        ? {
+            captionTracks: s.captionTracks,
+            showTranslation: s.showTranslation,
+            translationLanguage: s.translationLanguage,
+          }
+        : {
+            ...(pack.style.showTranslation !== undefined ? { showTranslation: pack.style.showTranslation } : {}),
+            ...(pack.style.translationLanguage !== undefined ? { translationLanguage: pack.style.translationLanguage } : {}),
+          }),
+      ...(s.sourceTrack ? { sourceTrack: s.sourceTrack } : {}),
+      ...(s.thirdLineScale !== undefined ? { thirdLineScale: s.thirdLineScale } : {}),
+      ...(s.thirdLineFont ? { thirdLineFont: s.thirdLineFont } : {}),
+      ...(s.thirdLineColor ? { thirdLineColor: s.thirdLineColor } : {}),
+      ...(s.thirdLineOutsideBanner !== undefined ? { thirdLineOutsideBanner: s.thirdLineOutsideBanner } : {}),
+      ...placement(project, pack.style, scope.layout),
       // The credit line is the person's own; a style never changes it or where it sits
-      credit: project.style.credit,
-      creditX: project.style.creditX,
-      creditY: project.style.creditY,
-      creditUnderBanner: project.style.creditUnderBanner,
+      credit: s.credit,
+      creditX: s.creditX,
+      creditY: s.creditY,
+      creditUnderBanner: s.creditUnderBanner,
+      creditScale: s.creditScale,
+      creditColor: s.creditColor,
+      creditFont: s.creditFont,
+      creditGap: s.creditGap,
       preset: pack.id,
-      fontScale: pack.style.fontScale ?? 1,
-      playLabel: project.style.playLabel || !!pack.style.playLabel,
-      emojiBlink: pack.style.emojiBlink ?? project.style.emojiBlink ?? true,
-      grading: pack.style.grading ?? NO_GRADING,
-      overlay: { ...pack.overlay, ...personalOverlay(project) },
+      overlay: mergeScopedOverlay(s.overlay, pack.overlay, personalOverlay(project), scope),
     },
   };
 }

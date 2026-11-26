@@ -72,7 +72,22 @@ describe('style packs', () => {
       ...base,
       style: {
         ...base.style,
-        overlay: { ...base.style.overlay, progressBar: false, titleCard: true, titleText: 'میرا عنوان', titleLength: 'whole' as const, titleColor: '#FF0000', titleAccentColor: '#00FF00' },
+        overlay: {
+          ...base.style.overlay,
+          progressBar: false,
+          titleCard: true,
+          titleText: 'میرا عنوان',
+          titleLength: 'whole' as const,
+          titleColor: '#FF0000',
+          titleAccentColor: '#00FF00',
+          titlePositionY: 0.78,
+          titlePositionX: 0.25,
+          titleBar: true,
+          titleBarColor: '#111827',
+          titleBarOpacity: 0.85,
+          titleBarRadius: 12,
+          titleBarPadding: 36,
+        },
       },
     };
     for (const id of ['street-punjabi', 'ghazal-gold', 'retro-nastaliq']) {
@@ -83,6 +98,13 @@ describe('style packs', () => {
       assert.equal(next.style.overlay?.titleLength, 'whole');
       assert.equal(next.style.overlay?.titleColor, '#FF0000');
       assert.equal(next.style.overlay?.titleAccentColor, '#00FF00');
+      assert.equal(next.style.overlay?.titlePositionY, 0.78);
+      assert.equal(next.style.overlay?.titlePositionX, 0.25);
+      assert.equal(next.style.overlay?.titleBar, true);
+      assert.equal(next.style.overlay?.titleBarColor, '#111827');
+      assert.equal(next.style.overlay?.titleBarOpacity, 0.85);
+      assert.equal(next.style.overlay?.titleBarRadius, 12);
+      assert.equal(next.style.overlay?.titleBarPadding, 36);
     }
   });
 

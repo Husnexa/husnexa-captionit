@@ -49,8 +49,12 @@ import {
 import { useMediaEngine, Visual, TransitionFrame } from './useMediaEngine';
 import { drawTransition } from '../utils/transitionDraw';
 import { captionPoseAt, typedPart, typewriterCounts, wordPopScale } from '../utils/captionAnimation';
-import { translationToShow, wrapTranslation } from '../utils/translation';
-import { batchFileName, batchPatch, framingSnapshot } from '../utils/exportPresets';
+import {
+  layoutSubCaptionBlocks,
+  resolveCaptionTrackLines,
+  resolvePrimaryFontFamily,
+} from '../utils/translation';
+import { batchFileName, batchPatch, exportDimensionsFor, framingSnapshot, type ExportFps, type ExportQuality } from '../utils/exportPresets';
 import { clipAt, clipEnd, mediaTimeAt, transitionAt as findTransition } from '../utils/clipTimeline';
 import { EncodedVideoSink, EXPORT_FPS, pickVideoEncoder, renderSoundMix } from '../utils/exportRender';
 import type { VideoClip } from '../types/studio';
@@ -61,12 +65,17 @@ import { titleEnd, titlePoseAt } from '../utils/titleCard';
 import { cssFilterString, filterRecipe, isNeutralRecipe, particleAt, particleCount, recDotOn, recTimecode } from '../utils/overlayFx';
 import type { ParticleKind } from '../utils/overlayFx';
 import {
+  BANNER_PAD_X,
+  BANNER_QUOTE_GAP,
   brushBannerBox,
   creditFollowsBanner,
   drawBrushBanner,
   drawBrushBottomCredit,
   drawBrushTopQuote,
+  hexToRgba,
   isBrushLook,
+  isDarkHex,
+  resolveBannerBadge,
   showsBannerEmojis,
 } from '../utils/brushBanner';
 
@@ -705,8 +714,8 @@ function drawTitleCard(
   const sub = ov.titleSubtext.trim();
 
   ctx.save();
-  // The picture is dimmed only while the title is the big card
-  if (!transparentMode && settle < 1) {
+  // The picture is dimmed only while the title is the big card (unless a custom rectangle bar is used or settling)
+  if (!transparentMode && settle < 1 && !ov.titleBar) {
     ctx.fillStyle = `rgba(0, 0, 0, ${(0.55 * alpha * (1 - settle)).toFixed(3)})`;
     ctx.fillRect(0, 0, W, H);
   }
@@ -716,27 +725,45 @@ function drawTitleCard(
   const titleSize = Math.round(lerp(76, 50) * scale);
   const subSize = Math.round(lerp(34, 26) * scale);
   const font = `"${fontFamily || 'Noto Nastaliq Urdu'}", "Noto Nastaliq Urdu", "Plus Jakarta Sans", serif`;
-  // The header sits below the apps' top bars (TikTok 8%, Reels 14%)
-  const cy = lerp(H * 0.42 + pose.enter * 24 * scale, H * 0.18);
+
   ctx.font = `700 ${titleSize}px ${font}`;
   const textW = Math.min(maxW, ctx.measureText(title).width);
+  let subW = 0;
+  if (sub) {
+    ctx.font = `600 ${subSize}px ${font}`;
+    subW = Math.min(maxW, ctx.measureText(sub).width);
+    ctx.font = `700 ${titleSize}px ${font}`;
+  }
 
-  // As a header, a soft dark band behind it keeps it readable over any picture
-  if (settle > 0) {
-    let subW = 0;
-    if (sub) {
-      ctx.font = `600 ${subSize}px ${font}`;
-      subW = Math.min(maxW, ctx.measureText(sub).width);
-      ctx.font = `700 ${titleSize}px ${font}`;
-    }
-    const padX = 26 * scale;
-    const boxW = Math.min(W * 0.94, Math.max(textW, subW) + padX * 2);
-    const top = cy - titleSize * 0.85;
-    const bottom = cy + titleSize * 0.85 + (sub ? subSize * 1.45 : 0);
-    ctx.globalAlpha = alpha * settle;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+  const padX = (ov.titleBarPadding ?? 28) * scale;
+  const boxW = Math.min(W * 0.94, Math.max(textW, subW) + padX * 2);
+  const edgeMargin = Math.max(12 * scale, W * 0.03);
+  const wantX = W * (ov.titlePositionX ?? 0.5);
+  const cx = clampCenter(wantX, boxW, W, edgeMargin);
+
+  // Vertical position: use custom titlePositionY if set, otherwise default 0.42 intro -> 0.18 header
+  const enterOffset = pose.enter * 24 * scale * (1 - settle);
+  const rawY =
+    ov.titlePositionY !== undefined
+      ? H * ov.titlePositionY + enterOffset
+      : lerp(H * 0.42 + pose.enter * 24 * scale, H * 0.18);
+  const topOffset = titleSize * 0.85;
+  const bottomOffset = titleSize * 0.85 + (sub ? subSize * 1.45 : 0);
+  const boxH = topOffset + bottomOffset;
+  const cy = Math.min(H - edgeMargin - bottomOffset, Math.max(edgeMargin + topOffset, rawY));
+
+  // Rectangle bar behind/underneath the title text (either explicit titleBar or default header band when settled)
+  const showBar = ov.titleBar || settle > 0;
+  if (showBar) {
+    const barAlpha = ov.titleBar ? alpha : alpha * settle;
+    const barColor = ov.titleBar ? ov.titleBarColor || '#000000' : '#000000';
+    const barOpacity = ov.titleBar ? ov.titleBarOpacity ?? 0.72 : 0.45;
+    const barRadius = (ov.titleBar ? ov.titleBarRadius ?? 8 : 18) * scale;
+    const top = cy - topOffset;
+    ctx.globalAlpha = barAlpha;
+    ctx.fillStyle = hexToRgba(barColor, barOpacity);
     ctx.beginPath();
-    ctx.roundRect(W / 2 - boxW / 2, top, boxW, bottom - top, 18 * scale);
+    ctx.roundRect(cx - boxW / 2, top, boxW, boxH, barRadius);
     ctx.fill();
   }
 
@@ -744,20 +771,20 @@ function drawTitleCard(
   ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
   ctx.shadowBlur = 18 * scale;
   ctx.fillStyle = ov.titleColor || ov.captionColor;
-  ctx.fillText(title, W / 2, cy, maxW);
+  ctx.fillText(title, cx, cy, maxW);
 
   ctx.shadowBlur = 0;
   const accent = ov.titleAccentColor || ov.accentColor;
   ctx.fillStyle = accent;
   const lineW = textW * pose.underline;
-  ctx.fillRect(W / 2 - lineW / 2, cy + titleSize * 0.75, lineW, Math.max(3, lerp(5, 4) * scale));
+  ctx.fillRect(cx - lineW / 2, cy + titleSize * 0.75, lineW, Math.max(3, lerp(5, 4) * scale));
 
   if (sub) {
     ctx.font = `600 ${subSize}px ${font}`;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = 10 * scale;
     ctx.fillStyle = accent;
-    ctx.fillText(sub, W / 2, cy + titleSize * 0.75 + subSize * 1.15, maxW);
+    ctx.fillText(sub, cx, cy + titleSize * 0.75 + subSize * 1.15, maxW);
   }
   ctx.restore();
 }
@@ -795,11 +822,11 @@ interface VideoStageCompositorProps {
   onExportBrowserVideo?: (blobUrl: string, mode: 'composite' | 'overlay') => void;
   /** Start an export from outside (e.g. the Export step). A new nonce starts a new export. */
   /** `batch` = aspect ratios to save one after the other (MP4, frame by frame); the project's own shape is put back after. */
-  exportRequest?: { nonce: number; mode: 'composite' | 'overlay'; format: 'mp4' | 'webm'; batch?: string[] };
+  exportRequest?: { nonce: number; mode: 'composite' | 'overlay'; format: 'mp4' | 'webm'; batch?: string[]; quality?: ExportQuality; fps?: ExportFps };
   onExportStateChange?: (state: { recording: boolean; converting: boolean; error?: string; progress?: number; phase?: string }) => void;
   seekRequest?: { time: number; token: number } | null;
   /** Context-aware navigation to studio tabs */
-  onSelectTarget?: (target: 'captions' | 'style' | 'effects' | 'emojis' | 'media') => void;
+  onSelectTarget?: (target: 'captions' | 'templates' | 'style' | 'effects' | 'emojis' | 'media') => void;
   /** Focus view (F): the video takes the whole workspace. */
   focusMode?: boolean;
   /** A new number opens the Blur tool (the timeline's "+ Blur area"). */
@@ -841,6 +868,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   blurToolRequest,
 }) => {
   const exportFormatRef = useRef<'mp4' | 'webm'>('webm');
+  const exportFpsRef = useRef<ExportFps>(EXPORT_FPS);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const lastTickRef = useRef<number>(performance.now());
@@ -887,7 +915,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   /** "Video 2 of 3 (1:1): " while a batch export runs. */
   const batchPhasePrefixRef = useRef<string>('');
   const renderWaitersRef = useRef<(() => void)[]>([]);
-  const frameExportRef = useRef<(fileName?: string) => Promise<boolean>>(async () => false);
+  const frameExportRef = useRef<(fileName?: string, opts?: { quality?: ExportQuality; fps?: ExportFps }) => Promise<boolean>>(async () => false);
   /** Progress of a frame-by-frame save (null when none is running). */
   const [frameExport, setFrameExport] = useState<{ progress: number; phase: string } | null>(null);
   const recordStopTimerRef = useRef<number | null>(null);
@@ -994,22 +1022,41 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     return { srcW: v?.width || nativeW, srcH: v?.height || nativeH, visual: v };
   };
 
+  const duration = video.duration || 42.0;
+
+  /** Gentle slow zoom (1.00x -> 1.08x) across the active clip [clip.start, clipEnd] (or [0, duration]). */
+  const kenBurnsZoomAt = (t: number, clip?: VideoClip | null): number => {
+    if (!ov.kenBurns) return 1;
+    const targetClip = clip ?? clipAt(engine.videoClips, t);
+    const start = targetClip ? targetClip.start : 0;
+    const end = targetClip ? clipEnd(targetClip) : duration;
+    const span = Math.max(0.01, end - start);
+    const p = Math.max(0, Math.min(1, (t - start) / span));
+    return 1 + 0.08 * p;
+  };
+
   /**
    * Where the picture lands on the frame. While cropping, the whole picture is fitted. With an
    * auto-reframe track for the picture's file, its focus at that second of the file is centred and
    * the manual pan is added on top.
    */
-  const currentVideoBox = (srcW: number, srcH: number, at?: Pick<Visual, 'mediaId' | 'mediaTime'> | null): VideoBox => {
+  const currentVideoBox = (
+    srcW: number,
+    srcH: number,
+    at?: Pick<Visual, 'mediaId' | 'mediaTime'> | null,
+    t = currentTime,
+    clip?: VideoClip | null,
+    frameSize: { width: number; height: number } = dims
+  ): VideoBox => {
     if (cropEditing) {
-      return computeVideoBox({ frameW: dims.width, frameH: dims.height, srcW, srcH, crop: FULL_RECT, fitMode: 'contain', zoom: 1, panX: 0, panY: 0 });
+      return computeVideoBox({ frameW: frameSize.width, frameH: frameSize.height, srcW, srcH, crop: FULL_RECT, fitMode: 'contain', zoom: 1, panX: 0, panY: 0 });
     }
-    const base = { frameW: dims.width, frameH: dims.height, srcW, srcH, crop: savedCrop, fitMode, zoom, panX, panY };
+    const kbZoom = zoom * kenBurnsZoomAt(t, clip);
+    const base = { frameW: frameSize.width, frameH: frameSize.height, srcW, srcH, crop: savedCrop, fitMode, zoom: kbZoom, panX, panY };
     const track = reframeTrackFor(video.reframe, at?.mediaId);
     const key = track ? trackAt(track, at?.mediaTime ?? 0) : null;
     return computeVideoBox({ ...base, ...reframedFraming(base, key) });
   };
-
-  const duration = video.duration || 42.0;
 
   // Auto-reframe (follow the face when the frame shape differs from the footage) and "Follow face" blur areas
   const faces = useAutoReframe({
@@ -1140,8 +1187,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const renderFrame = useCallback(
     (ctx: CanvasRenderingContext2D, t: number, transparentMode: boolean, source?: FrameSource) => {
       const pictures: FrameSource = source ?? engine;
-      const W = dims.width;
-      const H = dims.height;
+      const W = ctx.canvas?.width || dims.width;
+      const H = ctx.canvas?.height || dims.height;
       // Scale typography & UI chrome relative to shorter dimension so both 16:9 and 9:16 look balanced
       const refDim = Math.min(W, H);
       const scale = refDim / 1080;
@@ -1155,11 +1202,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         ctx.fillRect(0, 0, W, H);
 
         /** One picture with its framing, blurred bars and blur areas. */
-        const drawPicture = (target: CanvasRenderingContext2D, visual: Visual) => {
+        const drawPicture = (target: CanvasRenderingContext2D, visual: Visual, clipOverride?: VideoClip | null) => {
           const vid = visual.source;
           const srcW = visual.width || W;
           const srcH = visual.height || H;
-          const box = currentVideoBox(srcW, srcH, visual);
+          const box = currentVideoBox(srcW, srcH, visual, t, clipOverride, { width: W, height: H });
           const srcRatio = box.sw / box.sh;
           const dstRatio = W / H;
 
@@ -1213,13 +1260,14 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
         // Between two clips with a transition, both pictures are drawn and blended
         const transition = cropEditing ? null : pictures.transitionAt(t);
+        const activeTr = transition ? findTransition(engine.videoClips, t) : null;
         const visual = transition ? null : pictures.visualAt(t);
         if (transition) {
           const a = transitionLayer(0, W, H);
           const b = transitionLayer(1, W, H);
           if (a && b) {
-            if (transition.from) drawPicture(a, transition.from);
-            if (transition.to) drawPicture(b, transition.to);
+            if (transition.from) drawPicture(a, transition.from, activeTr?.cut.prev ?? null);
+            if (transition.to) drawPicture(b, transition.to, activeTr?.cut.next ?? null);
             if (transition.from || transition.to) {
               drawTransition(ctx, a.canvas, b.canvas, transition.type, transition.progress, W, H, scale);
               rememberPicture(ctx.canvas, W, H);
@@ -1282,11 +1330,13 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         }
       }
 
-      captionBoxRef.current = null;
-      emojiBoxRef.current = null;
-      creditBoxRef.current = null;
+      if (!source) {
+        captionBoxRef.current = null;
+        emojiBoxRef.current = null;
+        creditBoxRef.current = null;
+      }
       if (cropEditing && !transparentMode) {
-        if (captionOutlineRef.current) captionOutlineRef.current.style.display = 'none';
+        if (!source && captionOutlineRef.current) captionOutlineRef.current.style.display = 'none';
         return;
       }
 
@@ -1316,9 +1366,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       let anchorY = clampCenter(wantY, captionFontSize * 1.6, H, edgeMargin);
       const activeEmojiSeg = project.layers?.emojis?.hidden ? undefined : emojiSegments.find((s) => t >= s.start && t <= s.end);
 
+      const resolvedLines = activeCaption ? resolveCaptionTrackLines(activeCaption, style) : [];
+      const primaryLine = resolvedLines[0];
+
       // Where a brush banner ends (frame pixels), for the credit that sits under it
       let bannerBottomY: number | null = null;
-      if (activeCaption) {
+      if (activeCaption && primaryLine) {
         let alpha = 1.0;
         if (activeCaption.fadeOut && activeCaption.end - t <= 0.3 && activeCaption.end - activeCaption.start > 0.35) {
           alpha = Math.max(0, (activeCaption.end - t) / 0.3);
@@ -1326,16 +1379,17 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
         // Entry animation: a pure function of the time passed in, so Save Video matches the preview
         const pose = captionPoseAt(ov.animation, t, activeCaption.start, ov.animationSpeed);
+        const isPrimaryRtl = primaryLine.isRtl;
         ctx.save();
         ctx.globalAlpha = alpha * pose.alpha;
-        ctx.direction = 'rtl';
+        ctx.direction = isPrimaryRtl ? 'rtl' : 'ltr';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = `600 ${captionFontSize}px "${style.fontFamily || 'Noto Nastaliq Urdu'}", "Noto Nastaliq Urdu", serif`;
+        ctx.font = `600 ${captionFontSize}px ${resolvePrimaryFontFamily(style.fontFamily, isPrimaryRtl)}`;
 
-        const cleanUrdu = normalizeUrduText(activeCaption.text);
-        const tokens = cleanUrdu.split(/\s+/).filter(Boolean);
-        const fullW = ctx.measureText(cleanUrdu).width;
+        const cleanPrimary = isPrimaryRtl ? normalizeUrduText(primaryLine.text) : primaryLine.text.trim();
+        const tokens = cleanPrimary.split(/\s+/).filter(Boolean);
+        const fullW = ctx.measureText(cleanPrimary).width;
 
         // If caption text is long and overflows maxTextWidth, break into 2 balanced lines
         // instead of scaling the font down to unreadable sizes on mobile screens
@@ -1371,73 +1425,81 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             { text: l2Text, tokens: l2Tokens, width: ctx.measureText(l2Text).width, startWordIdx: bestSplit },
           ];
         } else {
-          lines = [{ text: cleanUrdu, tokens, width: fullW, startWordIdx: 0 }];
+          lines = [{ text: cleanPrimary, tokens, width: fullW, startWordIdx: 0 }];
         }
 
         const lineHeight = Math.round(captionFontSize * 1.8);
         const totalHeight = lines.length === 1 ? captionFontSize : lineHeight + captionFontSize * 0.4;
         const maxLineWidth = Math.max(...lines.map((l) => l.width));
         const overallFit = Math.min(1, maxTextWidth / Math.max(1, maxLineWidth));
-        // Bilingual captions: the translation is a smaller second line under the main caption. Keep it in
-        // step with drawStylePreview (stylePreview.ts).
-        const transText = translationToShow(activeCaption, style.showTranslation);
-        const transSize = Math.round(captionFontSize * 0.48);
-        const isRtlTrans = /[\u0600-\u06FF\u0750-\u077F]/.test(transText || '');
-        const transLineH = transSize * (isRtlTrans ? 1.55 : 1.3);
-        const transFontFamily = isRtlTrans
-          ? '"Jameel Noori Nastaleeq", "Gulzar", "Amiri", "Noto Nastaliq Urdu", serif'
-          : '"Plus Jakarta Sans", "Segoe UI", "Noto Sans", sans-serif';
-        const transFont = `600 ${transSize}px ${transFontFamily}`;
-        let transLines: string[] = [];
-        let transWidth = 0;
-        if (transText) {
-          ctx.save();
-          ctx.direction = isRtlTrans ? 'rtl' : 'ltr';
-          ctx.font = transFont;
-          transLines = wrapTranslation(transText, (str) => ctx.measureText(str).width, maxTextWidth);
-          transWidth = Math.min(maxTextWidth, Math.max(0, ...transLines.map((l) => ctx.measureText(l).width)));
-          ctx.restore();
-        }
-        // Where the main lines end (below their centre), and where the translation ends
-        const mainBottom = lines.length === 1 ? captionFontSize * 0.6 : lineHeight * 0.55 + captionFontSize * 0.45;
-        const transBottom = transLines.length ? mainBottom + transLines.length * transLineH + transSize * 0.3 : 0;
+        const mainHalfH =
+          lines.length === 1
+            ? Math.max((totalHeight * 1.5) / 2, captionFontSize * 0.95)
+            : Math.max((totalHeight * 1.5) / 2, lineHeight * 0.5 + captionFontSize * 0.85);
+        // Multi-track captions: layout 2nd & 3rd tracks cleanly in lockstep with drawStylePreview
+        const mainBottom = lines.length === 1 ? captionFontSize * 0.65 : lineHeight * 0.55 + captionFontSize * 0.5;
+        const isPlateLook = isBrushLook(ov.captionLook) || ov.captionLook === 'box';
+        const padX = ov.bannerPadding ?? (ov.captionLook === 'box' ? 30 : BANNER_PAD_X);
+        const padY = ov.bannerPadY ?? 8;
+        const minBannerW = Math.min(W * 0.96, Math.max(0, (ov.bannerMinWidth ?? 0) * W));
+        const { blocks: subBlocks, bannerGeom, outsideMaxWidth, outsideMaxBottom } = layoutSubCaptionBlocks({
+          ctx,
+          subTracks: resolvedLines.slice(1, 3),
+          style,
+          captionFontSize,
+          scale,
+          maxWidth: maxTextWidth,
+          mainBottom,
+          mainHalfH,
+          mainWidthFit: maxLineWidth * overallFit,
+          isPlateLook,
+          padX,
+          padY,
+          minBannerW,
+        });
 
-        const hitW = Math.max(maxLineWidth * overallFit, transWidth) + 30 * scale * 2;
-        const hitH0 = totalHeight * 1.5;
-        const hitH = hitH0 + Math.max(0, transBottom - hitH0 / 2) * 2;
+        const hitW = Math.max(bannerGeom.w, outsideMaxWidth + 40 * scale, ...subBlocks.map((b) => b.width + 40 * scale));
+        const hitTop = bannerGeom.top;
+        const hitBottom = Math.max(bannerGeom.bottom, outsideMaxBottom);
+        const hitH = hitBottom - hitTop;
         anchorX = clampCenter(wantX, hitW, W, edgeMargin);
         anchorY = clampCenter(wantY, hitH, H, edgeMargin);
-        captionBoxRef.current = { x: anchorX - hitW / 2, y: anchorY - hitH / 2, w: hitW, h: hitH };
+        if (!source) captionBoxRef.current = { x: anchorX - hitW / 2, y: anchorY + hitTop, w: hitW, h: hitH };
 
-        // "Box" look: a rounded dark plate behind the text
+        // "Box" look: a rounded plate behind the text
         if (ov.captionLook === 'box') {
-          const padX = 30 * scale;
-          const boxW = Math.max(maxLineWidth * overallFit, transWidth) + padX * 2;
-          const boxH = totalHeight * 1.5;
-          const boxBottom = Math.max(boxH / 2, transBottom + 6 * scale);
+          const boxRadius = (ov.boxRadius ?? 18) * scale;
           ctx.save();
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.64)';
+          ctx.translate(anchorX + pose.dx * captionFontSize, anchorY + pose.dy * captionFontSize);
+          ctx.scale(pose.scale, pose.scale);
+          ctx.fillStyle = hexToRgba(ov.bannerColor || '#000000', ov.bannerOpacity ?? 0.64);
           ctx.beginPath();
-          ctx.roundRect(anchorX - boxW / 2, anchorY - boxH / 2, boxW, boxH / 2 + boxBottom, 18 * scale);
+          ctx.roundRect(-bannerGeom.w / 2, bannerGeom.top, bannerGeom.w, bannerGeom.h, boxRadius);
           ctx.fill();
           ctx.restore();
         } else if (isBrushLook(ov.captionLook)) {
           // Brush / paper banner (and the quoted emoji row) move with the caption's animation.
           // Same layout as drawStylePreview (stylePreview.ts).
-          const banner = brushBannerBox(
-            Math.max(maxLineWidth * overallFit, transWidth),
-            (totalHeight * 1.5) / 2,
-            transBottom + 6 * scale,
-            scale
-          );
           ctx.save();
           ctx.translate(anchorX + pose.dx * captionFontSize, anchorY + pose.dy * captionFontSize);
           ctx.scale(pose.scale, pose.scale);
-          drawBrushBanner(ctx, 0, banner.centerY, banner.w, banner.h, scale, ov.captionLook);
-          if (showsBannerEmojis(style)) drawBrushTopQuote(ctx, 0, banner.top, scale, style.emojis);
+          drawBrushBanner(ctx, 0, bannerGeom.centerY, bannerGeom.w, bannerGeom.h, scale, ov.captionLook, {
+            fillColor: ov.bannerColor,
+            opacity: ov.bannerOpacity,
+          });
+          if (showsBannerEmojis(style)) {
+            drawBrushTopQuote(
+              ctx,
+              0,
+              bannerGeom.top,
+              scale,
+              resolveBannerBadge(style),
+              ov.bannerQuoteGap ?? BANNER_QUOTE_GAP
+            );
+          }
           ctx.restore();
-          // The credit (drawn below, at full strength) hangs from the banner's resting place
-          bannerBottomY = anchorY + banner.bottom;
+          // The credit (drawn below, at full strength) hangs from the bottom of the banner or outside sub-lines
+          bannerBottomY = anchorY + Math.max(bannerGeom.bottom, outsideMaxBottom);
         }
 
         // Chromatic aberration for retro look (over the plate / banner)
@@ -1454,11 +1516,20 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
 
         const isBrush = isBrushLook(ov.captionLook);
-        const baseColor = (ov.captionLook === 'brush' || ov.captionLook === 'paper')
+        const bannerIsLight = ov.captionLook !== 'noir-brush' && (!ov.bannerColor || !isDarkHex(ov.bannerColor));
+        const baseColor = (ov.captionLook === 'brush' || ov.captionLook === 'paper') && bannerIsLight
           ? (ov.captionColor === '#FFFFFF' || !ov.captionColor ? '#0f0f12' : ov.captionColor)
           : ov.captionColor;
 
-        const paint = (str: string, x: number, y: number, align: CanvasTextAlign, color: string, size = captionFontSize) => {
+        const paint = (
+          str: string,
+          x: number,
+          y: number,
+          align: CanvasTextAlign,
+          color: string,
+          size = captionFontSize,
+          forceVideoShadow = false
+        ) => {
           ctx.textAlign = align;
           if (ov.captionLook === 'outline') {
             ctx.save();
@@ -1469,27 +1540,35 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             ctx.strokeText(str, x, y);
             ctx.restore();
           }
-          if (isBrush && (ov.captionLook === 'brush' || ov.captionLook === 'paper')) {
+          if (!forceVideoShadow && isBrush && bannerIsLight) {
             ctx.shadowColor = 'rgba(0, 0, 0, 0.12)';
             ctx.shadowBlur = 2 * scale;
             ctx.shadowOffsetY = 1 * scale;
           } else {
             ctx.shadowColor =
-              ov.captionLook === 'neon' ? ov.accentColor : ov.captionLook === 'box' ? 'rgba(0,0,0,0.35)' : 'rgba(0, 0, 0, 0.94)';
-            ctx.shadowBlur = (ov.captionLook === 'neon' ? 26 : ov.captionLook === 'box' ? 6 : 16) * scale;
-            ctx.shadowOffsetY = (ov.captionLook === 'neon' ? 0 : 3) * scale;
+              !forceVideoShadow && ov.captionLook === 'neon'
+                ? ov.accentColor
+                : !forceVideoShadow && ov.captionLook === 'box'
+                  ? 'rgba(0,0,0,0.35)'
+                  : 'rgba(0, 0, 0, 0.94)';
+            ctx.shadowBlur = (!forceVideoShadow && ov.captionLook === 'neon' ? 26 : !forceVideoShadow && ov.captionLook === 'box' ? 6 : 16) * scale;
+            ctx.shadowOffsetY = (!forceVideoShadow && ov.captionLook === 'neon' ? 0 : 3) * scale;
           }
           ctx.fillStyle = color;
           ctx.fillText(str, x, y);
-          if (ov.captionLook === 'neon') ctx.fillText(str, x, y);
+          if (!forceVideoShadow && ov.captionLook === 'neon') ctx.fillText(str, x, y);
         };
 
-        // On a light banner the translation is dark like the caption; elsewhere it stays white
-        const transColor = isBrush && ov.captionLook !== 'noir-brush' ? baseColor : 'rgba(255, 255, 255, 0.95)';
+        const defaultInsideColor = isBrush && bannerIsLight ? baseColor : 'rgba(255, 255, 255, 0.95)';
+        const useWords = primaryLine.isSourcePrimary;
         const wordPop = ov.animation === 'word-pop';
-        const spokenIdx = ov.wordHighlight || wordPop ? activeWordIndex(activeCaption, tokens.length, t) : -1;
+        const spokenIdx = useWords && (ov.wordHighlight || wordPop) ? activeWordIndex(activeCaption, tokens.length, t) : -1;
         // Typewriter: letters appear as the words are spoken; words keep their final places so nothing shifts
-        const typed = ov.animation === 'typewriter' ? typewriterCounts(t, activeCaption, tokens, ov.animationSpeed) : null;
+        const typed = useWords && ov.animation === 'typewriter' ? typewriterCounts(t, activeCaption, tokens, ov.animationSpeed) : null;
+        const hasEmphasis =
+          useWords &&
+          activeCaption.words?.length === tokens.length &&
+          activeCaption.words.some((w) => w.emphasis === true);
 
         lines.forEach((line, lineIdx) => {
           ctx.save();
@@ -1502,29 +1581,31 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           ctx.translate(0, lineY - anchorY);
           ctx.scale(lineFit, lineFit);
 
-          if ((spokenIdx >= 0 || typed) && line.tokens.length > 0) {
-            // Urdu reads right to left: first word sits at the right edge
+          if ((spokenIdx >= 0 || typed || hasEmphasis) && line.tokens.length > 0) {
             line.tokens.forEach((tok, i) => {
               const globalWordIdx = line.startWordIdx + i;
               const shown = typed ? typedPart(tok, typed[globalWordIdx] ?? 0) : tok;
               if (!shown) return;
               const isWordSpoken = globalWordIdx === spokenIdx;
+              const isWordEmphasized =
+                activeCaption.words?.length === tokens.length &&
+                activeCaption.words[globalWordIdx]?.emphasis === true;
               const before = i === 0 ? 0 : ctx.measureText(`${line.tokens.slice(0, i).join(' ')} `).width;
-              const wordRight = line.width / 2 - before;
               const wordStart = activeCaption.words?.length === tokens.length ? activeCaption.words[globalWordIdx].start : activeCaption.start;
               const popScale = wordPop && isWordSpoken ? wordPopScale(t, wordStart, ov.animationSpeed) : 1;
-              const color = isWordSpoken && ov.wordHighlight ? ov.accentColor : baseColor;
+              const color = (isWordSpoken && ov.wordHighlight) || isWordEmphasized ? ov.accentColor : baseColor;
+              const align: CanvasTextAlign = isPrimaryRtl ? 'right' : 'left';
+              const anchorWordX = isPrimaryRtl ? line.width / 2 - before : -line.width / 2 + before;
               if (popScale !== 1) {
-                // Grow around the middle of the word
                 const wordW = ctx.measureText(tok).width;
-                const cx = wordRight - wordW / 2;
+                const cx = isPrimaryRtl ? anchorWordX - wordW / 2 : anchorWordX + wordW / 2;
                 ctx.save();
                 ctx.translate(cx, 0);
                 ctx.scale(popScale, popScale);
-                paint(shown, wordW / 2, 0, 'right', color);
+                paint(shown, isPrimaryRtl ? wordW / 2 : -wordW / 2, 0, align, color);
                 ctx.restore();
               } else {
-                paint(shown, wordRight, 0, 'right', color);
+                paint(shown, anchorWordX, 0, align, color);
               }
             });
           } else {
@@ -1533,18 +1614,19 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           ctx.restore();
         });
 
-        if (transLines.length > 0) {
-          // Moves and fades with the caption (same pose), but is never highlighted word by word
+        subBlocks.forEach((blk) => {
+          // Moves and fades with the caption (same pose), never word-highlighted
           ctx.save();
-          ctx.direction = isRtlTrans ? 'rtl' : 'ltr';
-          ctx.font = transFont;
+          ctx.direction = blk.isRtl ? 'rtl' : 'ltr';
+          ctx.font = blk.font;
           ctx.translate(anchorX + pose.dx * captionFontSize, anchorY + pose.dy * captionFontSize);
           ctx.scale(pose.scale, pose.scale);
-          transLines.forEach((tl, i) => {
-            paint(tl, 0, mainBottom + transSize * (isRtlTrans ? 0.9 : 0.7) + i * transLineH, 'center', transColor, transSize);
+          const color = blk.explicitColor || (blk.outside ? 'rgba(255, 255, 255, 0.95)' : defaultInsideColor);
+          blk.lines.forEach((tl, i) => {
+            paint(tl, 0, blk.startY + i * blk.lineH, 'center', color, blk.fontSize, blk.outside);
           });
           ctx.restore();
-        }
+        });
 
         ctx.restore();
       } else if (activeEmojiSeg) {
@@ -1578,35 +1660,46 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         const emojiBoxH = emojiFontSize * 1.5;
         const ex = clampCenter(wantEmojiX, emojiBoxW, W, edgeMargin);
         const ey = clampCenter(wantEmojiY, emojiBoxH, H, edgeMargin);
-        emojiBoxRef.current = { x: ex - emojiBoxW / 2, y: ey - emojiBoxH / 2, w: emojiBoxW, h: emojiBoxH };
+        if (!source) emojiBoxRef.current = { x: ex - emojiBoxW / 2, y: ey - emojiBoxH / 2, w: emojiBoxW, h: emojiBoxH };
       }
 
       // 3. Credit Handle Line. With a brush/paper look it hangs under the banner (between lines it stays
       // where a one-line banner would end, so it does not jump); otherwise it has its own spot, so moving
       // the captions never moves it.
+      const creditOpts = {
+        scale: style.creditScale,
+        color: style.creditColor,
+        font: style.creditFont,
+        gap: style.creditGap,
+      };
       if (creditFollowsBanner(style, ov.captionLook)) {
-        const bottom = bannerBottomY ?? anchorY + (captionFontSize * 1.5) / 2;
-        creditBoxRef.current = drawBrushBottomCredit(ctx, anchorX, bottom, scale, style.credit);
+        const bottom = bannerBottomY ?? anchorY + Math.max((captionFontSize * 1.5) / 2, captionFontSize * 0.95) + (ov.bannerPadY ?? 8) * scale;
+        const box = drawBrushBottomCredit(ctx, anchorX, bottom, scale, style.credit, creditOpts);
+        if (!source) creditBoxRef.current = box;
       } else if (style.credit) {
+        const freeCreditSize = Math.round(creditFontSize * Math.min(2.2, Math.max(0.6, style.creditScale ?? 1)));
+        const freeCreditFont = style.creditFont?.trim()
+          ? `700 ${freeCreditSize}px "${style.creditFont.trim()}", "Plus Jakarta Sans", "Noto Nastaliq Urdu", sans-serif`
+          : `700 ${freeCreditSize}px "Plus Jakarta Sans", "Segoe UI", sans-serif`;
         ctx.save();
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = `700 ${creditFontSize}px "Plus Jakarta Sans", "Segoe UI", sans-serif`;
+        ctx.font = freeCreditFont;
         ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
         ctx.shadowBlur = 8 * scale;
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.fillStyle = style.creditColor?.trim() || 'rgba(255, 255, 255, 0.92)';
         const creditW = ctx.measureText(style.credit).width;
-        const creditH = creditFontSize * 1.4;
+        const creditH = freeCreditSize * 1.4;
         const spot = creditSpot(style);
         const creditX = clampCenter(W * spot.x, creditW, W, edgeMargin);
         const creditY = clampCenter(H * spot.y, creditH, H, edgeMargin);
         ctx.fillText(style.credit, creditX, creditY);
         ctx.restore();
-        creditBoxRef.current = { x: creditX - creditW / 2, y: creditY - creditH / 2, w: creditW, h: creditH };
+        if (!source) creditBoxRef.current = { x: creditX - creditW / 2, y: creditY - creditH / 2, w: creditW, h: creditH };
       }
 
       // Dashed outline on the stage while the caption or credit line is pointed at or dragged (never part of the video)
-      const outline = captionOutlineRef.current;
+      const outline = !source ? captionOutlineRef.current : null;
       if (outline) {
         const target = captionDragRef.current?.target ?? captionHoverRef.current;
         const box = target === 'credit' ? creditBoxRef.current : target === 'emoji' ? emojiBoxRef.current : target === 'caption' ? captionBoxRef.current : null;
@@ -2119,7 +2212,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     onTimeUpdate(0);
     engine.sync(0, false);
 
-    const canvasStream = canvas.captureStream(30);
+    const canvasStream = canvas.captureStream(exportFpsRef.current);
     // Record the same sound mix you hear: footage, voice-over and music with their volumes and fades
     if (mode === 'composite' && engine.videoClips.length + engine.audioClips.length > 0) {
       try {
@@ -2205,17 +2298,26 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
    * Returns false when this way is not possible here (old browser, no ffmpeg, sample backdrop...),
    * so the caller can fall back to recording in real time.
    */
-  const handleFrameExport = async (fileName = 'urdu_captioned_video.mp4'): Promise<boolean> => {
+  const handleFrameExport = async (
+    fileName = 'urdu_captioned_video.mp4',
+    opts?: { quality?: ExportQuality; fps?: ExportFps }
+  ): Promise<boolean> => {
     exportOutcomeRef.current = 'error';
-    const W = dims.width;
-    const H = dims.height;
+    const quality: ExportQuality = opts?.quality ?? '1080p';
+    const requestedFps: ExportFps = opts?.fps ?? EXPORT_FPS;
+    const { width: W, height: H } = exportDimensionsFor(dims, quality);
     const clips: VideoClip[] = engine.videoClips;
     const mediaById = new Map(engine.media.map((m) => [m.id, m]));
     const footage = clips.filter((c) => mediaById.get(c.mediaId)?.kind === 'video');
     if (!engine.hasPicture || W % 2 || H % 2) return false;
     if (footage.some((c) => !mediaById.get(c.mediaId)!.url.startsWith('/media/'))) return false;
-    const encoderChoice = await pickVideoEncoder(W, H);
-    if (!encoderChoice) return false;
+    let initialFps: number = requestedFps;
+    let initialEncoderChoice = await pickVideoEncoder(W, H, requestedFps);
+    if (!initialEncoderChoice && requestedFps !== EXPORT_FPS) {
+      initialFps = EXPORT_FPS;
+      initialEncoderChoice = await pickVideoEncoder(W, H, EXPORT_FPS);
+    }
+    if (!initialEncoderChoice) return false;
 
     exportCancelRef.current = false;
     setStageTool('move');
@@ -2244,6 +2346,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          fps: requestedFps,
           clips: footage.map((c) => ({
             file: decodeURIComponent(mediaById.get(c.mediaId)!.url.slice('/media/'.length)),
             inPoint: c.inPoint,
@@ -2254,6 +2357,14 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       const startData = await startRes.json().catch(() => ({}));
       if (!startRes.ok || !startData.id) throw new Error(startData.error || 'Could not read the video frames.');
       renderId = startData.id as string;
+      // server.ts currently extracts frames and muxes raw H.264 at fixed RENDER_FPS = 30; honor
+      // startData.fps so frame indexing and mux framerate stay in lockstep until server fps support lands.
+      const serverFps = Number(startData.fps) > 0 ? Number(startData.fps) : EXPORT_FPS;
+      const encodeFps = serverFps === requestedFps && initialFps === requestedFps ? requestedFps : serverFps;
+      const encoderChoice =
+        encodeFps === initialFps
+          ? initialEncoderChoice
+          : ((await pickVideoEncoder(W, H, encodeFps)) ?? initialEncoderChoice);
       const frameCounts: number[] = startData.frames ?? [];
       const clipIndex = new Map(footage.map((c, i) => [c.id, i]));
 
@@ -2261,7 +2372,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       const frameKey = (c: VideoClip, fileTime: number): string | null => {
         const i = clipIndex.get(c.id);
         if (i === undefined || !frameCounts[i]) return null;
-        const n = Math.max(0, Math.min(frameCounts[i] - 1, Math.round((fileTime - c.inPoint) * EXPORT_FPS)));
+        const n = Math.max(0, Math.min(frameCounts[i] - 1, Math.round((fileTime - c.inPoint) * serverFps)));
         return `${i}/${n}`;
       };
       const load = (key: string) => {
@@ -2322,27 +2433,27 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       canvas.height = H;
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('Could not draw the frames.');
-      const sink = new EncodedVideoSink(encoderChoice.codec, W, H);
+      const sink = new EncodedVideoSink(encoderChoice.codec, W, H, encodeFps);
       let encodeError: unknown = null;
       encoder = new VideoEncoder({ output: (chunk) => sink.add(chunk), error: (e) => (encodeError = e) });
       encoder.configure(encoderChoice.config);
-      const total = Math.max(1, Math.ceil(duration * EXPORT_FPS));
+      const total = Math.max(1, Math.ceil(duration * encodeFps));
       const AHEAD = 10;
       started = true;
       for (let i = 0; i < total; i++) {
         if (exportCancelRef.current) throw new ExportCancelled();
         if (encodeError) throw encodeError;
-        const t = i / EXPORT_FPS;
-        for (let j = i; j < Math.min(total, i + AHEAD); j++) for (const key of keysFor(j / EXPORT_FPS)) void load(key);
+        const t = i / encodeFps;
+        for (let j = i; j < Math.min(total, i + AHEAD); j++) for (const key of keysFor(j / encodeFps)) void load(key);
         const needed = keysFor(t);
         for (const key of needed) ready.set(key, await load(key));
         renderFrame(ctx, t, false, source);
-        const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / EXPORT_FPS), duration: Math.round(1e6 / EXPORT_FPS) });
-        encoder.encode(frame, { keyFrame: i % (EXPORT_FPS * 2) === 0 });
+        const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / encodeFps), duration: Math.round(1e6 / encodeFps) });
+        encoder.encode(frame, { keyFrame: i % (encodeFps * 2) === 0 });
         frame.close();
         // Let go of frames that are behind us
         const keep = new Set<string>();
-        for (let j = i; j < Math.min(total, i + AHEAD); j++) for (const key of keysFor(j / EXPORT_FPS)) keep.add(key);
+        for (let j = i; j < Math.min(total, i + AHEAD); j++) for (const key of keysFor(j / encodeFps)) keep.add(key);
         for (const [key, p] of bitmaps) {
           if (keep.has(key)) continue;
           bitmaps.delete(key);
@@ -2376,7 +2487,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       const fin = await fetch(`/api/render/${renderId}/finish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ codec: encoderChoice.codec, cleanVoice: !!project.cleanVoice && !!wav }),
+        body: JSON.stringify({ codec: encoderChoice.codec, cleanVoice: !!project.cleanVoice && !!wav, fps: encodeFps }),
       });
       if (!fin.ok) throw new Error((await fin.json().catch(() => ({}))).error || 'Could not make the MP4.');
       renderId = null; // the server removes it after sending
@@ -2420,7 +2531,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
    * Saves several aspect ratios one after the other with the frame-by-frame saver: each ratio is applied to
    * the project, the stage re-renders, one MP4 is saved, and the project's own shape is restored at the end.
    */
-  const runBatchExport = async (ratios: string[]) => {
+  const runBatchExport = async (ratios: string[], opts?: { quality?: ExportQuality; fps?: ExportFps }) => {
     const targets = ratios.filter((r): r is '9:16' | '1:1' | '4:5' | '16:9' => r in ASPECT_DIMENSIONS && r !== 'original');
     if (targets.length === 0) return;
     const original = framingSnapshot(videoNowRef.current);
@@ -2444,7 +2555,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         updateMetaRef.current?.(patch);
         await waitFor(() => videoNowRef.current.aspect === ratio && videoNowRef.current.width === patch.width && videoNowRef.current.height === patch.height);
         batchPhasePrefixRef.current = `Video ${i + 1} of ${targets.length} (${ratio}): `;
-        const done = await frameExportRef.current(batchFileName(ratio));
+        const done = await frameExportRef.current(batchFileName(ratio), opts);
         const outcome = exportOutcomeRef.current;
         if (outcome === 'ok') {
           saved++;
@@ -2470,11 +2581,14 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     if (!exportRequest || exportRequest.nonce === lastExportNonceRef.current) return;
     lastExportNonceRef.current = exportRequest.nonce;
     exportFormatRef.current = exportRequest.format;
+    const quality: ExportQuality = exportRequest.quality ?? '1080p';
+    const fps: ExportFps = exportRequest.fps ?? EXPORT_FPS;
+    exportFpsRef.current = fps;
     const { mode: wanted, format } = exportRequest;
     if (wanted === 'composite' && format === 'mp4' && exportRequest.batch && exportRequest.batch.length > 0) {
-      void runBatchExport(exportRequest.batch);
+      void runBatchExport(exportRequest.batch, { quality, fps });
     } else if (wanted === 'composite' && format === 'mp4') {
-      void handleFrameExport().then((done) => {
+      void handleFrameExport('urdu_captioned_video.mp4', { quality, fps }).then((done) => {
         if (!done) handleBrowserExport('composite');
       });
     } else {
@@ -3063,7 +3177,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       )}
 
       {/* Video Canvas Area — fills available stage cleanly & supports drag-to-pan */}
-      <div className="relative flex-1 min-h-0 flex items-center justify-center p-2 bg-app-deep overflow-hidden">
+      <div className="relative flex-1 min-h-0 flex items-center justify-center p-2 ucs-stage-matte overflow-hidden">
         {engine.players}
 
         <div
@@ -3130,7 +3244,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                   >
                     {!edge && (
                       <span
-                        className={`text-[9px] font-medium text-rose-100 bg-slate-950/80 px-1.5 py-0.5 rounded whitespace-nowrap ${
+                        className={`text-[9px] font-medium text-white bg-black/80 px-1.5 py-0.5 rounded whitespace-nowrap ${
                           z.id === 'actions' ? '-rotate-90' : ''
                         }`}
                       >
@@ -3149,11 +3263,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                   height: `${safeZoneSpec_.safe.h * 100}%`,
                 }}
               >
-                <span className="absolute top-1 left-1 text-[9px] font-semibold text-emerald-200 bg-slate-950/80 px-1.5 py-0.5 rounded whitespace-nowrap">
+                <span className="absolute top-1 left-1 text-[9px] font-semibold text-white bg-black/80 border border-emerald-400/60 px-1.5 py-0.5 rounded whitespace-nowrap">
                   ✓ Safe on {safeZoneSpec_.name}
                 </span>
                 {(safeHitIds.length > 0 || !safeShapeFits) && (
-                  <span className="absolute bottom-1 inset-x-1 text-center text-[10px] font-medium text-amber-100 bg-slate-950/85 border border-amber-400/60 px-1.5 py-1 rounded">
+                  <span className="absolute bottom-1 inset-x-1 text-center text-[10px] font-medium text-white bg-black/80 border border-amber-400/70 px-1.5 py-1 rounded">
                     {safeHitIds.length > 0
                       ? `Captions run under: ${safeZoneSpec_.covered.filter((z) => safeHitIds.includes(z.id)).map((z) => z.label).join(', ')}`
                       : `${safeZoneSpec_.name} is made for ${safeZoneSpec_.shape === 'vertical' ? '9:16' : '16:9'} video`}
@@ -3435,14 +3549,16 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           </div>
 
           {/* Look Selector Pills */}
-          <div className="flex items-center gap-1 border-r border-slate-700/80 pr-1.5">
+          <div className="flex flex-wrap items-center justify-center gap-0.5 border-r border-slate-700/80 pr-1.5">
             {(
               [
-                { id: 'brush', label: 'Brush', icon: '🖌️' },
-                { id: 'paper', label: 'Paper', icon: '📜' },
-                { id: 'classic', label: 'Classic', icon: '✍️' },
-                { id: 'neon', label: 'Glow', icon: '✨' },
-                { id: 'box', label: 'Box', icon: '🔲' },
+                { id: 'classic', label: 'Classic', short: 'Classic', icon: '✍️' },
+                { id: 'box', label: 'Pill Box', short: 'Box', icon: '📦' },
+                { id: 'brush', label: 'Brush', short: 'Brush', icon: '🖌️' },
+                { id: 'paper', label: 'Paper', short: 'Paper', icon: '📜' },
+                { id: 'noir-brush', label: 'Noir Brush', short: 'Noir', icon: '✒️' },
+                { id: 'outline', label: 'Outline', short: 'Outline', icon: '🔲' },
+                { id: 'neon', label: 'Neon', short: 'Neon', icon: '✨' },
               ] as const
             ).map((item) => {
               const active = ov.captionLook === item.id;
@@ -3458,15 +3574,16 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                       },
                     })
                   }
-                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium flex items-center gap-1 transition-all ${
+                  aria-pressed={active}
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium flex items-center gap-1 whitespace-nowrap transition-all ${
                     active
-                      ? 'bg-amber-500 text-slate-950 font-bold shadow-sm'
+                      ? 'bg-amber-500 text-on-accent font-bold shadow-sm'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-slate-100'
                   }`}
                   title={`Caption look: ${item.label}`}
                 >
                   <span aria-hidden="true">{item.icon}</span>
-                  <span className="sr-only">{item.label}</span>
+                  <span>{item.short}</span>
                 </button>
               );
             })}

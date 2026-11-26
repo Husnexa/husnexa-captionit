@@ -1,13 +1,11 @@
 import React, { useState } from 'react';
 import {
-  Sparkles,
   Plus,
+  Sparkles,
   Trash2,
-  Sliders,
   Type as TypeIcon,
   Wand2,
   Upload,
-  BookmarkPlus,
   AlignLeft,
   AlignCenter,
   AlignRight,
@@ -16,8 +14,6 @@ import {
   Film,
 } from 'lucide-react';
 import {
-  ASPECT_DIMENSIONS,
-  AspectRatioPreset,
   CaptionsProject,
   DEFAULT_RETRO_GRADING,
   EmojiSegment,
@@ -27,16 +23,17 @@ import {
 } from '../types/studio';
 import { detectSilentGapsForEmojis } from '../utils/urduSegmenter';
 import { EmojiPicker } from './EmojiPicker';
-import { StyleGallery } from './StyleGallery';
-import { applyStylePack, applyCustomPreset, STYLE_PACKS } from '../utils/stylePacks';
+import { STYLE_PACKS } from '../utils/stylePacks';
+import { HandleAppearanceControls } from './HandleAppearanceControls';
+import { LanguageTracksBar } from './LanguageTracksBar';
+import { TitleCardControls } from './TitleCardControls';
 
 interface StyleAndEmojiPanelProps {
   jobId: string;
-  mode: 'emojis' | 'style' | 'templates';
+  mode: 'emojis' | 'style';
   project: CaptionsProject;
   onUpdateProject: (next: CaptionsProject) => void;
   onSeek: (timeSec: number) => void;
-  /** Where the playhead is: the previews use the picture from here when the panel opens. */
   currentTime?: number;
 }
 
@@ -88,16 +85,41 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
   const [suggestions, setSuggestions] = useState<EmojiSuggestion[]>([]);
   const [isSuggesting, setIsSuggesting] = useState(false);
   const [suggestError, setSuggestError] = useState<string | null>(null);
-  const [customPresets, setCustomPresets] = useState<Record<string, StyleConfig>>(() => {
-    try {
-      const saved = localStorage.getItem('ucs_custom_presets');
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
-  const [newPresetName, setNewPresetName] = useState('');
   const [pickerOpenId, setPickerOpenId] = useState<string | null>(null);
+  const [savingDefault, setSavingDefault] = useState<'font' | 'credit' | null>(null);
+  const [defaultFeedback, setDefaultFeedback] = useState<{
+    font?: { msg: string; error?: boolean };
+    credit?: { msg: string; error?: boolean };
+  }>({});
+
+  const saveAsDefault = async (
+    target: 'font' | 'credit',
+    payload: { defaultFont?: string; defaultCredit?: string },
+    successMsg: string
+  ) => {
+    setSavingDefault(target);
+    try {
+      const res = await fetch('/api/app-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error('Save failed');
+      setDefaultFeedback((prev) => ({ ...prev, [target]: { msg: successMsg } }));
+      window.setTimeout(() => {
+        setDefaultFeedback((prev) =>
+          prev[target]?.msg === successMsg ? { ...prev, [target]: undefined } : prev
+        );
+      }, 2600);
+    } catch {
+      setDefaultFeedback((prev) => ({
+        ...prev,
+        [target]: { msg: 'Could not save default.', error: true },
+      }));
+    } finally {
+      setSavingDefault((cur) => (cur === target ? null : cur));
+    }
+  };
 
   const updateStyle = (patch: Partial<StyleConfig>) => {
     onUpdateProject({
@@ -118,25 +140,6 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
           ...project.style.grading,
           ...patch,
         },
-      },
-    });
-  };
-
-  const handleAspectChange = (aspect: AspectRatioPreset) => {
-    const dims =
-      aspect === 'original'
-        ? {
-            width: project.video.nativeWidth || 1280,
-            height: project.video.nativeHeight || 720,
-          }
-        : ASPECT_DIMENSIONS[aspect];
-    onUpdateProject({
-      ...project,
-      video: {
-        ...project.video,
-        aspect,
-        width: dims.width,
-        height: dims.height,
       },
     });
   };
@@ -239,29 +242,6 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
     } catch (err) {
       console.error('Failed to load custom TTF font:', err);
     }
-  };
-
-  const handleSaveCustomPreset = () => {
-    const clean = newPresetName.trim();
-    if (!clean) return;
-    const next = {
-      ...customPresets,
-      [clean]: project.style,
-    };
-    setCustomPresets(next);
-    try {
-      localStorage.setItem('ucs_custom_presets', JSON.stringify(next));
-    } catch {}
-    setNewPresetName('');
-  };
-
-  const handleDeleteCustomPreset = (name: string) => {
-    const next = { ...customPresets };
-    delete next[name];
-    setCustomPresets(next);
-    try {
-      localStorage.setItem('ucs_custom_presets', JSON.stringify(next));
-    } catch {}
   };
 
   if (mode === 'emojis') {
@@ -627,74 +607,6 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
     );
   }
 
-  if (mode === 'templates') {
-    return (
-      <div className="p-4 space-y-5 overflow-y-auto h-full">
-        {/* Style Presets & Custom Save */}
-        <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-amber-400" />
-              Templates & Aspect Ratio
-            </h3>
-            <span className="text-[11px] font-semibold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
-              {STYLE_PACKS.length} Presets
-            </span>
-          </div>
-
-          <StyleGallery
-            project={project}
-            currentTime={currentTime ?? 0}
-            onApply={(pack) => onUpdateProject(applyStylePack(project, pack))}
-            customPresets={customPresets}
-            onApplyCustom={(name) => onUpdateProject(applyCustomPreset(project, customPresets[name]))}
-            onDeleteCustom={handleDeleteCustomPreset}
-          />
-
-          {/* Aspect Ratio Selector */}
-          <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80">
-            <span className="text-xs font-medium text-slate-300">Target Aspect Ratio:</span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(Object.keys(ASPECT_DIMENSIONS) as AspectRatioPreset[]).map((ar) => (
-                <button
-                  key={ar}
-                  type="button"
-                  onClick={() => handleAspectChange(ar)}
-                  className={`px-3 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                    project.video.aspect === ar
-                      ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
-                      : 'bg-panel text-slate-300 border-slate-800 hover:border-slate-700'
-                  }`}
-                >
-                  {ASPECT_DIMENSIONS[ar].label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Save / Load Custom User Preset */}
-          <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              value={newPresetName}
-              onChange={(e) => setNewPresetName(e.target.value)}
-              placeholder="Save current style as custom preset..."
-              className="flex-1 min-w-[180px] px-3 py-1.5 text-xs bg-panel border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-amber-500"
-            />
-            <button
-              type="button"
-              onClick={handleSaveCustomPreset}
-              className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <BookmarkPlus className="w-3.5 h-3.5 text-amber-400" />
-              Save Preset
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   // Same rule as resolveVideoRadius: a set corner radius wins, else the old roundedFrame switch (24 px)
   const cornerPx = project.video.cornerRadius ?? (project.style.roundedFrame ? 24 : 0);
   const roundedOn = cornerPx > 0;
@@ -712,19 +624,46 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
     <div className="p-4 space-y-4 overflow-y-auto h-full">
       {/* 1. Urdu Typography & Font Picker */}
       <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3.5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
             <TypeIcon className="w-4 h-4 text-amber-400" />
             Urdu Font &amp; Script
           </h3>
-          <label
-            className="px-2.5 py-1 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg cursor-pointer flex items-center gap-1.5 transition-colors"
-            title="Use your own font file (.ttf, .otf or .woff2)"
-          >
-            <Upload className="w-3.5 h-3.5 text-amber-400" />
-            <span>Upload Font</span>
-            <input type="file" accept=".ttf,.otf,.woff2" onChange={handleCustomFontUpload} className="hidden" />
-          </label>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {defaultFeedback.font && (
+              <span
+                role="status"
+                className={`text-[11px] font-medium ${
+                  defaultFeedback.font.error ? 'text-rose-300' : 'text-emerald-300'
+                }`}
+              >
+                {defaultFeedback.font.msg}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={savingDefault === 'font'}
+              onClick={() =>
+                void saveAsDefault(
+                  'font',
+                  { defaultFont: project.style.fontFamily || 'Noto Nastaliq Urdu' },
+                  'Default font saved.'
+                )
+              }
+              title="Use this font as the default for new projects"
+              className="px-2.5 py-1 text-[11px] font-medium bg-panel hover:bg-slate-800 text-slate-200 border border-slate-700 rounded-lg disabled:opacity-50 transition-colors"
+            >
+              {savingDefault === 'font' ? 'Saving…' : 'Save as default'}
+            </button>
+            <label
+              className="px-2.5 py-1 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg cursor-pointer flex items-center gap-1.5 transition-colors"
+              title="Use your own font file (.ttf, .otf or .woff2)"
+            >
+              <Upload className="w-3.5 h-3.5 text-amber-400" />
+              <span>Upload Font</span>
+              <input type="file" accept=".ttf,.otf,.woff2" onChange={handleCustomFontUpload} className="hidden" />
+            </label>
+          </div>
         </div>
 
         {/* Font Chips */}
@@ -971,18 +910,48 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
         </div>
       </div>
 
-      {/* 3. Creator Branding / Watermark */}
+      {/* 3. Opening Title Card */}
+      <TitleCardControls project={project} onUpdateProject={onUpdateProject} onSeek={onSeek} />
+
+      {/* 4. Creator Branding / Watermark */}
       <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3.5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-amber-400" />
             Creator Watermark &amp; Handle
           </h3>
-          {project.style.credit && (
-            <span className="text-[10px] text-amber-300 font-semibold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
-              Active on stage
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {project.style.credit && (
+              <span className="text-[10px] text-amber-300 font-semibold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                Active on stage
+              </span>
+            )}
+            {defaultFeedback.credit && (
+              <span
+                role="status"
+                className={`text-[11px] font-medium ${
+                  defaultFeedback.credit.error ? 'text-rose-300' : 'text-emerald-300'
+                }`}
+              >
+                {defaultFeedback.credit.msg}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={savingDefault === 'credit'}
+              onClick={() =>
+                void saveAsDefault(
+                  'credit',
+                  { defaultCredit: project.style.credit ?? '' },
+                  'Default handle saved.'
+                )
+              }
+              title="Use this handle as the default for new projects"
+              className="px-2.5 py-1 text-[11px] font-medium bg-panel hover:bg-slate-800 text-slate-200 border border-slate-700 rounded-lg disabled:opacity-50 transition-colors"
+            >
+              {savingDefault === 'credit' ? 'Saving…' : 'Save as default'}
+            </button>
+          </div>
         </div>
 
         <div className="space-y-1.5">
@@ -1010,49 +979,13 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
           </div>
         </div>
 
-        {/* Watermark position presets */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-300 font-medium">Watermark Location</span>
-            {(project.style.creditX !== undefined || project.style.creditY !== undefined) && (
-              <button
-                type="button"
-                onClick={() => updateStyle({ creditX: undefined, creditY: undefined })}
-                className="text-[10px] text-amber-400 hover:underline"
-              >
-                Reset to default
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {[
-              { label: 'Top Left', x: 0.15, y: 0.08 },
-              { label: 'Top Right', x: 0.85, y: 0.08 },
-              { label: 'Bottom Ctr', x: 0.50, y: 0.92 },
-              { label: 'Bottom Right', x: 0.85, y: 0.92 },
-            ].map((loc) => {
-              const active =
-                project.style.creditX !== undefined &&
-                Math.abs(project.style.creditX - loc.x) < 0.08 &&
-                project.style.creditY !== undefined &&
-                Math.abs(project.style.creditY - loc.y) < 0.08;
-              return (
-                <button
-                  key={loc.label}
-                  type="button"
-                  onClick={() => updateStyle({ creditX: loc.x, creditY: loc.y, creditUnderBanner: false })}
-                  className={`py-1.5 text-xs rounded-lg border font-medium transition-colors ${
-                    active
-                      ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
-                      : 'bg-panel border-slate-800 text-slate-300 hover:border-slate-700'
-                  }`}
-                >
-                  {loc.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        {/* Independent Handle Font, Size, Color & Watermark Placement */}
+        <HandleAppearanceControls
+          style={project.style}
+          look={project.style.overlay?.captionLook}
+          onUpdateStyle={updateStyle}
+          compact
+        />
       </div>
 
       {/* 4. Subtitles & Visual Extras */}
@@ -1063,20 +996,15 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
         </h3>
 
         <div className="space-y-2">
-          <label className="flex items-center justify-between p-2.5 bg-panel border border-slate-800 rounded-lg cursor-pointer hover:border-slate-700 transition-colors">
+          <div className="p-2.5 bg-panel border border-slate-800 rounded-lg space-y-2">
             <div>
-              <span className="block text-xs font-semibold text-slate-200">Bilingual Subtitles</span>
+              <span className="block text-xs font-semibold text-slate-200">Caption Languages</span>
               <span className="block text-[11px] text-slate-400">
-                Show translation below the caption lines (if translated)
+                Switch between Arabic, Urdu, and English combinations non-destructively
               </span>
             </div>
-            <input
-              type="checkbox"
-              checked={project.style.showTranslation !== false}
-              onChange={(e) => updateStyle({ showTranslation: e.target.checked })}
-              className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-amber-500"
-            />
-          </label>
+            <LanguageTracksBar project={project} onUpdateStyle={updateStyle} compact />
+          </div>
 
           <label className="flex items-center justify-between p-2.5 bg-panel border border-slate-800 rounded-lg cursor-pointer hover:border-slate-700 transition-colors">
             <div>

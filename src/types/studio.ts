@@ -9,7 +9,13 @@ export interface Word {
   start: number;
   end: number;
   confidence?: number;
+  /** Permanent key-word color emphasis (drawn in the accent color). */
+  emphasis?: boolean;
 }
+
+export type CaptionTrackId = 'ar' | 'ur' | 'en' | 'other';
+
+export type CaptionTranslationsMap = Partial<Record<CaptionTrackId, string>>;
 
 export interface Caption {
   id: string;
@@ -20,6 +26,8 @@ export interface Caption {
   words?: Word[];
   /** The line translated into another language (bilingual captions); drawn smaller under the main line. */
   translation?: string;
+  /** Non-destructive per-language caption layers (Arabic, Urdu, English, etc.). */
+  translations?: CaptionTranslationsMap;
   /** Optional Quran metadata: e.g. "سورة الإخلاص: 1" or Surah/Ayah reference */
   verseRef?: string;
   /** This caption's own spot (0..1 of the frame, its centre), set by dragging it on the stage.
@@ -94,6 +102,15 @@ export interface OverlayConfig {
    *  Left out = the caption colour / highlight colour (as before). */
   titleColor?: string;
   titleAccentColor?: string;
+  /** Opening title card position (0.10 to 0.90). Left out = default (0.42 intro -> 0.18 header, 0.50 X). */
+  titlePositionY?: number;
+  titlePositionX?: number;
+  /** Rectangle bar behind/underneath the opening title text so it reads clearly over any video. */
+  titleBar?: boolean;
+  titleBarColor?: string;
+  titleBarOpacity?: number;
+  titleBarRadius?: number;
+  titleBarPadding?: number;
   /** Colour filter (see FILTERS in utils/overlayFx.ts) and how strong it is, 0 to 1. */
   filter: FilterId;
   filterAmount: number;
@@ -108,6 +125,22 @@ export interface OverlayConfig {
   particleAmount: number;
   /** A frame drawn around the picture: camcorder REC marks or a film strip. */
   frameOverlay: FrameOverlay;
+  /** Custom fill color for brush/paper/noir-brush banners or pill box backing (hex). Left out = look default. */
+  bannerColor?: string;
+  /** Opacity (0.2 to 1) for brush/paper/noir-brush banners or pill box backing. Left out = look default. */
+  bannerOpacity?: number;
+  /** Horizontal padding (16 to 140 px at scale 1) for brush/paper banners or pill box. Left out = look default. */
+  bannerPadding?: number;
+  /** Minimum banner width as a fraction of frame width (0 to 0.95). Left out / 0 = auto-fit text. */
+  bannerMinWidth?: number;
+  /** Extra vertical padding (-6 to 54 px at scale 1) above and below text inside a banner or box. */
+  bannerPadY?: number;
+  /** Gap (6 to 48 px at scale 1) between the top of a brush banner and the quoted emoji row. */
+  bannerQuoteGap?: number;
+  /** Corner radius (0 to 36 px at scale 1) for pill box look. Left out = 18. */
+  boxRadius?: number;
+  /** Gentle slow zoom over each clip (Ken Burns effect). */
+  kenBurns?: boolean;
 }
 
 export const DEFAULT_OVERLAY: OverlayConfig = {
@@ -142,6 +175,7 @@ export const DEFAULT_OVERLAY: OverlayConfig = {
   particles: 'none',
   particleAmount: 0.5,
   frameOverlay: 'none',
+  kenBurns: false,
 };
 
 export function resolveOverlay(style: { overlay?: Partial<OverlayConfig> }): OverlayConfig {
@@ -162,8 +196,18 @@ export interface StyleConfig {
   /** Brush/paper caption looks: the credit sits right under the banner and moves with it (default
    *  true). Dragging the credit or picking a watermark spot sets it false. */
   creditUnderBanner?: boolean;
-  /** Brush/paper caption looks: draw `emojis` in quotes above the banner (default true). */
+  /** Independent size multiplier for the credit / handle line (0.6 to 2.2, default 1.0). */
+  creditScale?: number;
+  /** Independent text color for the credit / handle line (hex). Left out = white. */
+  creditColor?: string;
+  /** Independent font family for the credit / handle line. Left out = Plus Jakarta Sans. */
+  creditFont?: string;
+  /** Vertical gap (4 to 48 px at scale 1) between a banner and the credit line below it. */
+  creditGap?: number;
+  /** Brush/paper caption looks: draw `captionBadge` (or `emojis`) in quotes above the banner (default true). */
   bannerEmojis?: boolean;
+  /** Brush/paper caption looks: independent quoted emoji row above the banner. Left out = uses `emojis`. */
+  captionBadge?: string;
   playLabel: boolean;
   roundedFrame: boolean;
   position: number; // caption height: 0.05 to 0.95 of the frame (styles use 0.15 to 0.80), default 0.58
@@ -173,8 +217,30 @@ export interface StyleConfig {
   positionLocked?: boolean;
   /** Draw each caption's translation under it. Left out = shown whenever a caption has one. */
   showTranslation?: boolean;
+  /** Ordered caption language tracks to display (e.g. ['ar', 'ur', 'en'] or ['ur', 'en']). Left out = legacy auto. */
+  captionTracks?: CaptionTrackId[];
+  /** Language written into `caption.text` during transcription ('ar' for Quran/Dua, 'ur' for Urdu/Punjabi). */
+  sourceTrack?: 'ar' | 'ur' | 'other';
   /** Language the translations were made in (for the editor label). */
   translationLanguage?: string;
+  /** Translation text size relative to the main caption font size (0.35 to 1.0, default 0.5). */
+  translationScale?: number;
+  /** Independent font family for the translation line. Left out = auto Urdu/Latin font. */
+  translationFont?: string;
+  /** Independent text color for the translation line. Left out = automatic contrast color. */
+  translationColor?: string;
+  /** Vertical gap (0 to 48 px at scale 1) between the main caption and translation line. */
+  translationGap?: number;
+  /** When true on a brush/paper/box look, the banner wraps only the main verse and the translation sits below it. */
+  translationOutsideBanner?: boolean;
+  /** Third line (when 3 tracks are shown, e.g. Arabic + Urdu + English) size relative to main caption (0.3 to 0.85, default 0.42). */
+  thirdLineScale?: number;
+  /** Independent font family for the third caption line. Left out = auto sans/Nastaliq font. */
+  thirdLineFont?: string;
+  /** Independent color for the third caption line. Left out = automatic contrast color. */
+  thirdLineColor?: string;
+  /** Place the third caption line cleanly below the banner while keeping lines 1-2 inside. */
+  thirdLineOutsideBanner?: boolean;
   fontScale?: number; // 0.7 to 1.6, default 1.0
   fontFamily: string;
   customFontUrl?: string;
