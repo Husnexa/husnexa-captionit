@@ -1227,28 +1227,34 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             : resolveVideoRadius(video.cornerRadius, style.roundedFrame, scale);
 
           if (effectiveRadius > 1) {
-            const isFloating = box.dw < W - 4 || box.dh < H - 4 || Math.abs(box.dx) > 2 || Math.abs(box.dy) > 2;
-            if (isFloating) {
+            const clipX = Math.max(0, box.dx);
+            const clipY = Math.max(0, box.dy);
+            const clipW = Math.max(0, Math.min(W, box.dx + box.dw) - clipX);
+            const clipH = Math.max(0, Math.min(H, box.dy + box.dh) - clipY);
+            if (clipW > 0 && clipH > 0) {
+              const isFloating = clipW < W - 4 || clipH < H - 4 || clipX > 2 || clipY > 2;
+              if (isFloating) {
+                target.save();
+                target.shadowColor = 'rgba(0, 0, 0, 0.45)';
+                target.shadowBlur = Math.round(20 * scale);
+                target.shadowOffsetY = Math.round(4 * scale);
+                target.fillStyle = '#000000';
+                target.beginPath();
+                drawRoundRectPath(target, clipX, clipY, clipW, clipH, effectiveRadius);
+                target.fill();
+                target.restore();
+              }
+
               target.save();
-              target.shadowColor = 'rgba(0, 0, 0, 0.45)';
-              target.shadowBlur = Math.round(20 * scale);
-              target.shadowOffsetY = Math.round(4 * scale);
-              target.fillStyle = '#000000';
               target.beginPath();
-              drawRoundRectPath(target, box.dx, box.dy, box.dw, box.dh, effectiveRadius);
-              target.fill();
+              drawRoundRectPath(target, clipX, clipY, clipW, clipH, effectiveRadius);
+              target.clip();
+              target.drawImage(vid, box.sx, box.sy, box.sw, box.sh, box.dx, box.dy, box.dw, box.dh);
+              if (blurAll > 0.01 || blurRegions.length > 0) {
+                drawBlurEffects(target, W, H, t, scale, cropEditing ? 0 : blurAll, blurRegions, box, srcW, srcH);
+              }
               target.restore();
             }
-
-            target.save();
-            target.beginPath();
-            drawRoundRectPath(target, box.dx, box.dy, box.dw, box.dh, effectiveRadius);
-            target.clip();
-            target.drawImage(vid, box.sx, box.sy, box.sw, box.sh, box.dx, box.dy, box.dw, box.dh);
-            if (blurAll > 0.01 || blurRegions.length > 0) {
-              drawBlurEffects(target, W, H, t, scale, cropEditing ? 0 : blurAll, blurRegions, box, srcW, srcH);
-            }
-            target.restore();
           } else {
             target.drawImage(vid, box.sx, box.sy, box.sw, box.sh, box.dx, box.dy, box.dw, box.dh);
 

@@ -752,7 +752,14 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                     <input
                       type="checkbox"
                       checked={!!style.roundedFrame}
-                      onChange={(e) => onUpdateProject({ ...project, style: { ...style, roundedFrame: e.target.checked } })}
+                      onChange={(e) => {
+                        const on = e.target.checked;
+                        onUpdateProject({
+                          ...project,
+                          style: { ...style, roundedFrame: on },
+                          video: { ...project.video, cornerRadius: on ? (project.video.cornerRadius || 24) : 0 },
+                        });
+                      }}
                       className="rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0"
                     />
                   </label>
