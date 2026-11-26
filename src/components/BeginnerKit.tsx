@@ -18,7 +18,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import { BATCH_RATIOS, EXPORT_PRESETS, type ExportPreset } from '../utils/exportPresets';
+import { BATCH_RATIOS, type ExportFps, type ExportQuality } from '../utils/exportPresets';
 
 /* ------------------------------------------------------------------ */
 /* Step bar: 1 Upload -> 2 Check captions -> 3 Export                   */
@@ -348,10 +348,15 @@ export const ExportStep: React.FC<{
   progress?: number;
   phase?: string;
   onSave: (mode: 'composite' | 'overlay', format: 'mp4' | 'webm') => void;
-  /** Current shape and framing, to mark the matching preset. */
+  /** Current canvas shape and dimensions shown as a read-only summary. */
   currentAspect?: string;
-  currentFit?: string;
-  onApplyPreset?: (preset: ExportPreset) => void;
+  currentWidth?: number;
+  currentHeight?: number;
+  onBackToEdit?: () => void;
+  quality?: ExportQuality;
+  onQualityChange?: (q: ExportQuality) => void;
+  fps?: ExportFps;
+  onFpsChange?: (f: ExportFps) => void;
   /** Saves one MP4 per aspect ratio, one after the other. */
   onBatchExport?: (ratios: string[]) => void;
   /** True when some captions have a translation (offers the bilingual caption file). */
@@ -360,7 +365,31 @@ export const ExportStep: React.FC<{
   cleanVoice?: boolean;
   onCleanVoiceChange?: (on: boolean) => void;
   onBack: () => void;
-}> = ({ captionCount, srtHref, srtName, recording, converting, error, progress, phase, onSave, currentAspect, currentFit, onApplyPreset, onBatchExport, hasTranslation, onDownloadBilingualSrt, cleanVoice, onCleanVoiceChange, onBack }) => {
+}> = ({
+  captionCount,
+  srtHref,
+  srtName,
+  recording,
+  converting,
+  error,
+  progress,
+  phase,
+  onSave,
+  currentAspect,
+  currentWidth,
+  currentHeight,
+  onBackToEdit,
+  quality = '1080p',
+  onQualityChange,
+  fps = 30,
+  onFpsChange,
+  onBatchExport,
+  hasTranslation,
+  onDownloadBilingualSrt,
+  cleanVoice,
+  onCleanVoiceChange,
+  onBack,
+}) => {
   const busy = recording || converting;
   const [batchRatios, setBatchRatios] = useState<string[]>(['9:16', '16:9']);
   const toggleRatio = (ratio: string) =>
@@ -392,32 +421,89 @@ export const ExportStep: React.FC<{
             : 'Download video (MP4)'}
         </button>
 
-        {onApplyPreset && (
-          <div className="mt-6 text-left">
-            <p className="text-xs font-semibold text-slate-300">Made for</p>
-            <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2" role="group" aria-label="Export presets">
-              {EXPORT_PRESETS.map((preset) => {
-                const selected = currentAspect === preset.aspect && currentFit === preset.fitMode;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    disabled={busy}
-                    aria-pressed={selected}
-                    onClick={() => onApplyPreset(preset)}
-                    title={`Sets the video shape to ${preset.aspect} (${preset.hint})`}
-                    className={`px-2 py-2 text-xs rounded-lg border transition-colors disabled:opacity-50 ${
-                      selected
-                        ? 'border-amber-500/60 bg-amber-500/10 text-amber-200'
-                        : 'border-slate-700 bg-panel hover:bg-slate-800 text-slate-200'
-                    }`}
-                  >
-                    <span className="block font-semibold">{preset.label}</span>
-                    <span className="block text-[10px] text-slate-500 mt-0.5">{preset.hint}</span>
-                  </button>
-                );
-              })}
-            </div>
+        <div className="mt-6 flex items-center justify-between gap-3 rounded-xl border border-slate-700/80 bg-app/70 px-4 py-3 text-left">
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Canvas size</p>
+            <p className="mt-0.5 text-sm font-semibold text-ink tabular-nums">
+              {currentAspect || 'Original'}
+              {currentWidth && currentHeight ? ` · ${currentWidth}×${currentHeight}` : ''}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onBackToEdit ?? onBack}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 text-slate-200 disabled:opacity-50 transition-colors whitespace-nowrap"
+          >
+            Change size
+          </button>
+        </div>
+
+        {(onQualityChange || onFpsChange) && (
+          <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+            {onQualityChange && (
+              <div>
+                <p className="text-xs font-semibold text-slate-300">Quality</p>
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5" role="group" aria-label="Export quality">
+                  {(
+                    [
+                      { id: '1080p', label: '1080p Full HD' },
+                      { id: '720p', label: '720p Fast' },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = quality === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={busy}
+                        aria-pressed={selected}
+                        onClick={() => onQualityChange(opt.id)}
+                        className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors disabled:opacity-50 ${
+                          selected
+                            ? 'border-amber-500/60 bg-amber-500/10 text-amber-200 font-semibold'
+                            : 'border-slate-700 bg-panel hover:bg-slate-800 text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {onFpsChange && (
+              <div>
+                <p className="text-xs font-semibold text-slate-300">Frame Rate</p>
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5" role="group" aria-label="Export frame rate">
+                  {(
+                    [
+                      { id: 30, label: '30 fps' },
+                      { id: 60, label: '60 fps' },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = fps === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={busy}
+                        aria-pressed={selected}
+                        onClick={() => onFpsChange(opt.id)}
+                        className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors disabled:opacity-50 ${
+                          selected
+                            ? 'border-amber-500/60 bg-amber-500/10 text-amber-200 font-semibold'
+                            : 'border-slate-700 bg-panel hover:bg-slate-800 text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -549,7 +635,7 @@ export const ExportStep: React.FC<{
                     <FileText className="w-3.5 h-3.5 text-amber-400" />
                     Two-language file (.srt)
                   </span>
-                  <span className="block text-[10px] text-slate-500 mt-0.5">Urdu line plus its translation</span>
+                  <span className="block text-[10px] text-slate-500 mt-0.5">Active language tracks (Ar / Ur / En)</span>
                 </button>
               )}
             </div>
@@ -568,19 +654,19 @@ export const ExportStep: React.FC<{
 const TOUR_SLIDES: { title: string; text: string }[] = [
   {
     title: 'Welcome! Here is how it works',
-    text: 'You upload a video, we write the Urdu captions for you, you fix anything that is wrong, and then you save the finished video.',
+    text: 'Upload a video, let the studio write Urdu or Punjabi captions, polish any words or pick a 1-click look in Templates, and save the finished MP4.',
   },
   {
     title: '1. Upload your video',
     text: 'Drop a video on the first screen, or press Upload Video at the top, and say what is in it: Urdu, Punjabi, Quran Tilawat or an Arabic dua. Captions are then written automatically. It takes about a minute.',
   },
   {
-    title: '2. Check the captions',
-    text: 'Press Play and read along. Click a line on the right to fix its words. Drag the blocks on the timeline at the bottom to change when a caption appears. Made a mistake? Press Undo.',
+    title: '2. Check captions & pick a template',
+    text: 'Press Play and read along in Captions & Script. Click a line to fix words, drag blocks on the bottom timeline to adjust timing, or open the 1-click Templates tab for looks, banners, animations, and custom presets. Made a mistake? Press Undo.',
   },
   {
     title: '3. Save your video',
-    text: 'Press Next, then Download video. If the captions are early or late, use "Out of sync?" (the clock button above the caption list) to move them all at once.',
+    text: 'Press Next: Save video, choose a platform preset or quality (1080p/720p), and click Download video. If captions are early or late, use "Out of sync?" above the caption list to shift them all at once.',
   },
 ];
 
@@ -786,7 +872,7 @@ export const HelpAndMore: React.FC<{
               <a href="https://tanzil.net" target="_blank" rel="noreferrer" className="text-amber-400 hover:underline">
                 Tanzil Project
               </a>{' '}
-              (CC BY 3.0) · Urdu translation: Fateh Muhammad Jalandhry, via{' '}
+              (CC BY 3.0) · Urdu: Fateh Muhammad Jalandhry · English: Sahih International, via{' '}
               <a href="https://tanzil.net/trans/" target="_blank" rel="noreferrer" className="text-amber-400 hover:underline">
                 tanzil.net
               </a>

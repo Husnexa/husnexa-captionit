@@ -9,19 +9,18 @@ import {
   Check,
   X,
   Sun,
-  Clock,
-  Type,
   Wand2,
 } from 'lucide-react';
 import {
   CaptionsProject,
   DEFAULT_OVERLAY,
+  DEFAULT_RETRO_GRADING,
   OverlayConfig,
   OverlayTint,
+  RetroGrading,
   resolveOverlay,
 } from '../types/studio';
 import { cssFilterString, filterRecipe, FILTERS, FRAMES, PARTICLES } from '../utils/overlayFx';
-import { TitleCardControls } from './TitleCardControls';
 
 interface OverlayPanelProps {
   project: CaptionsProject;
@@ -30,7 +29,7 @@ interface OverlayPanelProps {
   onOpenTemplates?: () => void;
 }
 
-type EffectCategory = 'all' | 'filters' | 'atmosphere' | 'retro' | 'particles' | 'frames' | 'progress' | 'textfx';
+type EffectCategory = 'all' | 'filters' | 'atmosphere' | 'retro' | 'particles' | 'frames';
 
 const TINTS: { id: OverlayTint; label: string; swatch: string }[] = [
   { id: 'none', label: 'None', swatch: 'bg-slate-700' },
@@ -150,6 +149,22 @@ const QUICK_LOOKS: {
   },
 ];
 
+const WORKING_VHS_FIELDS = ['scanlines', 'tapeTracking', 'filmArtifacts', 'chromaticAberration'] as const;
+
+function vhsAmount(g: RetroGrading): number {
+  const ratios = WORKING_VHS_FIELDS.map((k) => (g[k] ?? 0) / (DEFAULT_RETRO_GRADING[k] || 0.25));
+  return Math.min(2, Math.max(0, ratios.reduce((a, b) => a + b, 0) / ratios.length));
+}
+
+function vhsAtAmount(amount: number): Partial<RetroGrading> {
+  return Object.fromEntries(
+    WORKING_VHS_FIELDS.map((k) => [
+      k,
+      Math.min(1, Math.round(DEFAULT_RETRO_GRADING[k] * amount * 100) / 100),
+    ])
+  );
+}
+
 const signed = (v: number) => (Math.abs(v) < 0.005 ? '0' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}`);
 
 const Swatches: React.FC<{ value: string; onChange: (hex: string) => void }> = ({ value, onChange }) => (
@@ -179,25 +194,16 @@ const Swatches: React.FC<{ value: string; onChange: (hex: string) => void }> = (
   </div>
 );
 
-export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdateProject, onSeek, onOpenTemplates }) => {
+export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdateProject }) => {
   const [activeCategory, setActiveCategory] = useState<EffectCategory>('all');
   const [showColorTuning, setShowColorTuning] = useState(false);
 
   const ov = resolveOverlay(project.style);
   const style = project.style;
-  const grading = style.grading ?? {
-    scanlines: 0.4,
-    scanlineCount: 0.17,
-    scanlineSoftness: 1,
-    tapeDamage: 0.35,
-    tapeTracking: 0.4,
-    tapeNoise: 0.25,
-    tapeSpeed: 0.5,
-    chromaBleed: 0.5,
-    chromaticAberration: 0.15,
-    filmArtifacts: 0.3,
-    vignette: 0.25,
-  };
+  const grading = style.grading ?? DEFAULT_RETRO_GRADING;
+
+  const cornerPx = project.video.cornerRadius ?? (style.roundedFrame ? 24 : 0);
+  const roundedOn = cornerPx > 0;
 
   const patch = (next: Partial<OverlayConfig>) =>
     onUpdateProject({
@@ -205,7 +211,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
       style: { ...project.style, overlay: { ...project.style.overlay, ...next } },
     });
 
-  const patchGrading = (next: Partial<typeof grading>) =>
+  const patchGrading = (next: Partial<RetroGrading>) =>
     onUpdateProject({
       ...project,
       style: {
@@ -273,11 +279,32 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
   if (ov.frameOverlay !== 'none') {
     activeBadges.push({ id: 'frame', label: `Frame: ${ov.frameOverlay}`, icon: '📹', onClear: () => patch({ frameOverlay: 'none' }) });
   }
+  if (ov.kenBurns) {
+    activeBadges.push({ id: 'kenBurns', label: 'Slow Zoom', icon: '🔍', onClear: () => patch({ kenBurns: false }) });
+  }
+  if (roundedOn) {
+    activeBadges.push({
+      id: 'rounded',
+      label: `Rounded (${cornerPx}px)`,
+      icon: '📺',
+      onClear: () =>
+        onUpdateProject({
+          ...project,
+          style: { ...project.style, roundedFrame: false },
+          video: { ...project.video, cornerRadius: 0 },
+        }),
+    });
+  }
+  if (style.playLabel) {
+    activeBadges.push({
+      id: 'playLabel',
+      label: 'PLAY ▶',
+      icon: '🔴',
+      onClear: () => onUpdateProject({ ...project, style: { ...project.style, playLabel: false } }),
+    });
+  }
   if (ov.progressBar) {
     activeBadges.push({ id: 'prog', label: 'Progress Bar', icon: '📊', onClear: () => patch({ progressBar: false }) });
-  }
-  if (ov.titleCard) {
-    activeBadges.push({ id: 'title', label: 'Title Card', icon: '🏷️', onClear: () => patch({ titleCard: false }) });
   }
   if (project.style.retro) {
     activeBadges.push({
@@ -285,14 +312,6 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
       label: 'Retro VHS Mode',
       icon: '📼',
       onClear: () => onUpdateProject({ ...project, style: { ...project.style, retro: false } }),
-    });
-  }
-  if (project.style.roundedFrame) {
-    activeBadges.push({
-      id: 'tv',
-      label: 'TV Bezel',
-      icon: '📺',
-      onClear: () => onUpdateProject({ ...project, style: { ...project.style, roundedFrame: false } }),
     });
   }
 
@@ -303,15 +322,24 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
     Math.abs(ov.warmth) > 0.01 ||
     ov.fade > 0.01;
 
+  const atmosphereCount =
+    (ov.letterbox > 0 ? 1 : 0) +
+    (ov.grain > 0 ? 1 : 0) +
+    (ov.lightLeaks > 0 ? 1 : 0) +
+    (ov.glow > 0 ? 1 : 0) +
+    (ov.vignette > 0 ? 1 : 0) +
+    (ov.kenBurns ? 1 : 0) +
+    (roundedOn ? 1 : 0) +
+    (style.playLabel ? 1 : 0) +
+    (ov.progressBar ? 1 : 0);
+
   const categories: { id: EffectCategory; label: string; icon: React.ReactNode; count?: number }[] = [
     { id: 'all', label: 'All Effects', icon: <Wand2 className="w-3.5 h-3.5" /> },
     { id: 'filters', label: 'Color Grading', icon: <Palette className="w-3.5 h-3.5" />, count: ov.filter !== 'none' || hasColorAdjustments ? 1 : undefined },
-    { id: 'atmosphere', label: 'Atmosphere & Optics', icon: <Sun className="w-3.5 h-3.5" />, count: (ov.letterbox > 0 ? 1 : 0) + (ov.grain > 0 ? 1 : 0) + (ov.lightLeaks > 0 ? 1 : 0) + (ov.glow > 0 ? 1 : 0) + (ov.vignette > 0 ? 1 : 0) || undefined },
-    { id: 'retro', label: 'Retro VHS & CRT', icon: <Tv className="w-3.5 h-3.5" />, count: project.style.retro || project.style.roundedFrame ? 1 : undefined },
+    { id: 'atmosphere', label: 'Atmosphere & Frame', icon: <Sun className="w-3.5 h-3.5" />, count: atmosphereCount || undefined },
+    { id: 'retro', label: 'Retro VHS', icon: <Tv className="w-3.5 h-3.5" />, count: project.style.retro ? 1 : undefined },
     { id: 'particles', label: 'Particles', icon: <Sparkles className="w-3.5 h-3.5" />, count: ov.particles !== 'none' ? 1 : undefined },
     { id: 'frames', label: 'Frames', icon: <Film className="w-3.5 h-3.5" />, count: ov.frameOverlay !== 'none' ? 1 : undefined },
-    { id: 'progress', label: 'Progress & Title', icon: <Clock className="w-3.5 h-3.5" />, count: (ov.progressBar ? 1 : 0) + (ov.titleCard ? 1 : 0) || undefined },
-    { id: 'textfx', label: 'Captions', icon: <Type className="w-3.5 h-3.5" /> },
   ];
 
   return (
@@ -335,6 +363,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
               onClick={() =>
                 onUpdateProject({
                   ...project,
+                  video: { ...project.video, cornerRadius: 0 },
                   style: {
                     ...project.style,
                     retro: false,
@@ -594,12 +623,12 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
           </section>
         )}
 
-        {/* C. Atmosphere, Optics & Cinema Bars */}
+        {/* C. Atmosphere & Frame */}
         {(activeCategory === 'all' || activeCategory === 'atmosphere') && (
           <section className="space-y-4 p-4 bg-app/60 border border-slate-800/80 rounded-xl">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
               <Sun className="w-3.5 h-3.5 text-amber-400" />
-              <span>Atmospheric Optics &amp; Cinema Bars</span>
+              <span>Atmosphere &amp; Frame</span>
             </h3>
 
             {/* Cinema Letterbox Bars */}
@@ -718,6 +747,144 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                 />
               )}
             </div>
+
+            {/* Frame, Motion & Progress Bar (un-gated from VHS) */}
+            <div className="space-y-2.5 pt-2 border-t border-slate-800/80">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="p-2.5 bg-panel border border-slate-800 rounded-lg flex items-center justify-between cursor-pointer hover:border-slate-700">
+                  <div>
+                    <span className="block text-xs font-medium text-slate-200">Slow Zoom (Ken Burns)</span>
+                    <span className="block text-[10px] text-slate-400">Gentle motion over clip</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={!!ov.kenBurns}
+                    onChange={(e) => patch({ kenBurns: e.target.checked })}
+                    className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0"
+                  />
+                </label>
+
+                <label className="p-2.5 bg-panel border border-slate-800 rounded-lg flex items-center justify-between cursor-pointer hover:border-slate-700">
+                  <div>
+                    <span className="block text-xs font-medium text-slate-200">“PLAY ▶” Label</span>
+                    <span className="block text-[10px] text-slate-400">Camcorder corner badge</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={!!style.playLabel}
+                    onChange={(e) => onUpdateProject({ ...project, style: { ...style, playLabel: e.target.checked } })}
+                    className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0"
+                  />
+                </label>
+              </div>
+
+              {/* Rounded Video Corners + Corner Radius */}
+              <div className="p-2.5 bg-panel border border-slate-800 rounded-lg space-y-2">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <div>
+                    <span className="block text-xs font-medium text-slate-200">Rounded Video Corners</span>
+                    <span className="block text-[10px] text-slate-400">Smooth rounded corners for the video frame</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={roundedOn}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      onUpdateProject({
+                        ...project,
+                        style: { ...style, roundedFrame: on },
+                        video: { ...project.video, cornerRadius: on ? 28 : 0 },
+                      });
+                    }}
+                    className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0"
+                  />
+                </label>
+                {roundedOn && (
+                  <div className="pt-2 border-t border-slate-800/80">
+                    <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+                      <span>Corner Radius</span>
+                      <span className="font-mono text-slate-300">{cornerPx}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={4}
+                      max={60}
+                      step={2}
+                      value={cornerPx}
+                      onChange={(e) => {
+                        const r = parseInt(e.target.value, 10);
+                        onUpdateProject({
+                          ...project,
+                          style: { ...style, roundedFrame: r > 0 },
+                          video: { ...project.video, cornerRadius: r },
+                        });
+                      }}
+                      aria-label="Corner radius"
+                      className="w-full accent-amber-500 cursor-pointer"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Video Progress Bar */}
+              <div className="p-2.5 bg-panel border border-slate-800 rounded-lg space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="block text-xs font-medium text-slate-200">Progress Bar</span>
+                    <span className="block text-[10px] text-slate-400">Timeline indicator along edge</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={ov.progressBar}
+                    onChange={(e) => patch({ progressBar: e.target.checked })}
+                    aria-label="Show Video Progress Bar"
+                    className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0"
+                  />
+                </div>
+
+                {ov.progressBar && (
+                  <div className="pt-2 space-y-2.5 border-t border-slate-800/80">
+                    <div className="flex gap-2">
+                      {(['bottom', 'top'] as const).map((pos) => (
+                        <button
+                          key={pos}
+                          type="button"
+                          onClick={() => patch({ progressPosition: pos })}
+                          className={`flex-1 py-1 text-xs rounded-md border font-medium transition-colors ${
+                            ov.progressPosition === pos
+                              ? 'border-amber-500 bg-amber-500/15 text-amber-200'
+                              : 'border-slate-800 bg-app text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {pos === 'bottom' ? 'At Bottom' : 'At Top'}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div>
+                      <p className="text-[11px] text-slate-400 mb-1.5">Bar Color</p>
+                      <Swatches value={ov.progressColor} onChange={(hex) => patch({ progressColor: hex })} />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between text-xs text-slate-300 mb-1">
+                        <span>Thickness</span>
+                        <span className="font-mono text-slate-400">{ov.progressThickness}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={2}
+                        max={14}
+                        step={1}
+                        value={ov.progressThickness}
+                        onChange={(e) => patch({ progressThickness: parseInt(e.target.value, 10) })}
+                        className="w-full accent-amber-500 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
           </section>
         )}
 
@@ -729,7 +896,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                 <Tv className="w-4 h-4 text-amber-400" />
                 <div>
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">Retro VHS &amp; CRT Video</h3>
-                  <p className="text-[11px] text-slate-500">1990s camcorder aesthetic, analog tape glitch, and TV curve</p>
+                  <p className="text-[11px] text-slate-500">1990s camcorder aesthetic &amp; analog tape glitch</p>
                 </div>
               </div>
 
@@ -737,7 +904,17 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                 <input
                   type="checkbox"
                   checked={style.retro}
-                  onChange={(e) => onUpdateProject({ ...project, style: { ...style, retro: e.target.checked } })}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    if (on && vhsAmount(grading) < 0.05) {
+                      onUpdateProject({
+                        ...project,
+                        style: { ...style, retro: true, grading: { ...grading, ...vhsAtAmount(1) } },
+                      });
+                    } else {
+                      onUpdateProject({ ...project, style: { ...style, retro: on } });
+                    }
+                  }}
                   className="sr-only peer"
                 />
                 <div className="w-9 h-5 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-500" />
@@ -746,60 +923,56 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
 
             {style.retro && (
               <div className="pt-2 space-y-3 border-t border-slate-800">
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="p-2.5 bg-panel border border-slate-800 rounded-lg flex items-center justify-between cursor-pointer hover:border-slate-700">
-                    <span className="text-xs font-medium text-slate-300">📺 Rounded TV Bezel</span>
-                    <input
-                      type="checkbox"
-                      checked={!!style.roundedFrame}
-                      onChange={(e) => {
-                        const on = e.target.checked;
-                        onUpdateProject({
-                          ...project,
-                          style: { ...style, roundedFrame: on },
-                          video: { ...project.video, cornerRadius: on ? (project.video.cornerRadius || 24) : 0 },
-                        });
-                      }}
-                      className="rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0"
-                    />
-                  </label>
-
-                  <label className="p-2.5 bg-panel border border-slate-800 rounded-lg flex items-center justify-between cursor-pointer hover:border-slate-700">
-                    <span className="text-xs font-medium text-slate-300">🔴 Blinking PLAY Text</span>
-                    <input
-                      type="checkbox"
-                      checked={!!style.playLabel}
-                      onChange={(e) => onUpdateProject({ ...project, style: { ...style, playLabel: e.target.checked } })}
-                      className="rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0"
-                    />
-                  </label>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-200">VHS Intensity</span>
+                    <span className="font-mono tabular-nums text-amber-300 font-semibold">
+                      {Math.round(vhsAmount(grading) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={2}
+                    step={0.05}
+                    value={Math.max(0.1, vhsAmount(grading))}
+                    onChange={(e) => patchGrading(vhsAtAmount(parseFloat(e.target.value)))}
+                    aria-label="VHS Intensity"
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
                 </div>
 
-                <div className="space-y-2 pt-1">
-                  {[
-                    { label: 'Scanline Softness', key: 'scanlines', val: grading.scanlines },
-                    { label: 'Tape Distortion / Tracking', key: 'tapeTracking', val: grading.tapeTracking },
-                    { label: 'Analog Tape Noise', key: 'tapeNoise', val: grading.tapeNoise },
-                    { label: 'Chroma Bleed & Aberration', key: 'chromaBleed', val: grading.chromaBleed },
-                    { label: 'Film Scratches & Specks', key: 'filmArtifacts', val: grading.filmArtifacts },
-                  ].map((g) => (
-                    <div key={g.key}>
-                      <div className="flex items-center justify-between text-xs text-slate-300 mb-0.5">
-                        <span>{g.label}</span>
-                        <span className="font-mono text-slate-400">{Math.round(g.val * 100)}%</span>
+                <details className="p-2.5 bg-panel border border-slate-800 rounded-lg">
+                  <summary className="text-[11px] font-medium text-slate-300 cursor-pointer select-none">
+                    Fine-tune VHS Channels
+                  </summary>
+                  <div className="pt-2.5 mt-2 border-t border-slate-800/80 space-y-2">
+                    {(
+                      [
+                        { label: 'Scanlines', key: 'scanlines', val: grading.scanlines },
+                        { label: 'Tape Distortion / Tracking', key: 'tapeTracking', val: grading.tapeTracking },
+                        { label: 'Film Scratches & Specks', key: 'filmArtifacts', val: grading.filmArtifacts },
+                        { label: 'Chromatic Aberration', key: 'chromaticAberration', val: grading.chromaticAberration },
+                      ] as const
+                    ).map((g) => (
+                      <div key={g.key}>
+                        <div className="flex items-center justify-between text-xs text-slate-300 mb-0.5">
+                          <span>{g.label}</span>
+                          <span className="font-mono text-slate-400">{Math.round(g.val * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          value={g.val}
+                          onChange={(e) => patchGrading({ [g.key]: parseFloat(e.target.value) })}
+                          className="w-full accent-amber-500 cursor-pointer"
+                        />
                       </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.01}
-                        value={g.val}
-                        onChange={(e) => patchGrading({ [g.key]: parseFloat(e.target.value) })}
-                        className="w-full accent-amber-500 cursor-pointer"
-                      />
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                </details>
               </div>
             )}
           </section>
@@ -905,102 +1078,6 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                 );
               })}
             </div>
-          </section>
-        )}
-
-        {/* G. Video Progress Bar & Opening Title Card */}
-        {(activeCategory === 'all' || activeCategory === 'progress') && (
-          <section className="space-y-4 p-4 bg-app/60 border border-slate-800/80 rounded-xl">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-amber-400" />
-              <span>Progress Bar &amp; Title Card</span>
-            </h3>
-
-            {/* Video Progress Bar */}
-            <div className="p-3 bg-panel border border-slate-800 rounded-lg space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-200">Show Video Progress Bar</span>
-                <input
-                  type="checkbox"
-                  checked={ov.progressBar}
-                  onChange={(e) => patch({ progressBar: e.target.checked })}
-                  className="rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0"
-                />
-              </div>
-
-              {ov.progressBar && (
-                <div className="pt-2 space-y-3 border-t border-slate-800/80">
-                  <div className="flex gap-2">
-                    {(['bottom', 'top'] as const).map((pos) => (
-                      <button
-                        key={pos}
-                        type="button"
-                        onClick={() => patch({ progressPosition: pos })}
-                        className={`flex-1 py-1 text-xs rounded-md border font-medium transition-colors ${
-                          ov.progressPosition === pos
-                            ? 'border-amber-500 bg-amber-500/15 text-amber-200'
-                            : 'border-slate-800 bg-app text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {pos === 'bottom' ? 'At Bottom' : 'At Top'}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div>
-                    <p className="text-[11px] text-slate-400 mb-1.5">Bar Color</p>
-                    <Swatches value={ov.progressColor} onChange={(hex) => patch({ progressColor: hex })} />
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between text-xs text-slate-300 mb-1">
-                      <span>Thickness</span>
-                      <span className="font-mono text-slate-400">{ov.progressThickness}px</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={2}
-                      max={14}
-                      step={1}
-                      value={ov.progressThickness}
-                      onChange={(e) => patch({ progressThickness: parseInt(e.target.value, 10) })}
-                      className="w-full accent-amber-500 cursor-pointer"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Intro Title Card */}
-            <TitleCardControls
-              project={project}
-              onUpdateProject={onUpdateProject}
-              onSeek={onSeek}
-              className="p-3 bg-panel border border-slate-800 rounded-lg space-y-3"
-            />
-          </section>
-        )}
-
-        {/* H. Caption Looks & Animations moved to Templates */}
-        {(activeCategory === 'all' || activeCategory === 'textfx') && (
-          <section className="flex flex-wrap items-center justify-between gap-3 p-4 bg-app/60 border border-slate-800/80 rounded-xl">
-            <div className="min-w-0 flex-1 space-y-1">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-                <Type className="w-3.5 h-3.5 text-amber-400" />
-                <span>Caption Looks &amp; Animations</span>
-              </h3>
-              <p className="text-xs text-slate-400">
-                Caption looks, colors, banner styles, and animations now live in the <strong className="font-semibold text-slate-200">Templates</strong> tab.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onOpenTemplates?.()}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 text-on-accent hover:bg-amber-400 transition-colors shadow-sm"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Open Templates</span>
-            </button>
           </section>
         )}
       </div>

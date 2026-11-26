@@ -12,6 +12,7 @@ import {
   SlidersHorizontal,
   Expand,
   Crop,
+  FlipHorizontal2,
   Droplets,
   Trash2,
   Plus,
@@ -21,19 +22,15 @@ import {
   Minimize2,
   RectangleHorizontal,
   Smartphone,
-  AlignLeft,
-  AlignCenter,
-  AlignRight,
   Type,
   Sparkles,
-  Square,
+  MoreHorizontal,
 } from 'lucide-react';
 import {
   ASPECT_DIMENSIONS,
   AspectRatioPreset,
   BlurRegion,
   Caption,
-  CaptionLook,
   CaptionsProject,
   FrameRect,
   OverlayConfig,
@@ -819,7 +816,7 @@ interface VideoStageCompositorProps {
   /** Used when the captions are dragged on the stage. */
   onUpdateStyle?: (patch: Partial<StyleConfig>) => void;
   /** Moves captions: one caption's own spot, or the shared spot for all (one undo step). */
-  onUpdateCaptionPlacement?: (patch: { style?: Partial<StyleConfig>; captions?: Caption[] }) => void;
+  onUpdateCaptionPlacement?: (patch: { style?: Partial<StyleConfig>; captions?: Caption[]; customCaptions?: Caption[] }) => void;
   sampleType?: 'reference-punjabi' | 'clean-ghazal' | 'noisy-street';
   onExportBrowserVideo?: (blobUrl: string, mode: 'composite' | 'overlay') => void;
   /** Start an export from outside (e.g. the Export step). A new nonce starts a new export. */
@@ -877,12 +874,15 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const dragStateRef = useRef<{ startX: number; startY: number; initPanX: number; initPanY: number } | null>(null);
   /** Dragging the captions, emojis, or the credit line (each has its own spot). */
   const captionDragRef = useRef<
-    { target: 'caption' | 'emoji' | 'credit' | 'logo'; captionId?: string | null; startX: number; startY: number; initX: number; initY: number } | null
+    { target: 'caption' | 'custom' | 'emoji' | 'credit' | 'logo'; captionId?: string | null; startX: number; startY: number; initX: number; initY: number } | null
   >(null);
   /** Where the caption was last drawn, in frame pixels, for dragging it. */
   const captionBoxRef = useRef<FrameRect | null>(null);
   /** Which caption the preview is showing (the one a drag moves). */
   const shownCaptionIdRef = useRef<string | null>(null);
+  /** Where the custom caption was last drawn, in frame pixels, for dragging it. */
+  const customBoxRef = useRef<FrameRect | null>(null);
+  const shownCustomIdRef = useRef<string | null>(null);
   /** Where the emoji cluster was last drawn, in frame pixels, for dragging it. */
   const emojiBoxRef = useRef<FrameRect | null>(null);
   /** Where the credit line was last drawn, in frame pixels. */
@@ -891,8 +891,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const logoBoxRef = useRef<FrameRect | null>(null);
   const logoImgRef = useRef<{ url: string; img: HTMLImageElement; ready: boolean } | null>(null);
   const captionOutlineRef = useRef<HTMLDivElement | null>(null);
-  /** What the pointer is over: the captions, emojis, the credit line, the logo, or neither. */
-  const captionHoverRef = useRef<'caption' | 'emoji' | 'credit' | 'logo' | null>(null);
+  /** What the pointer is over: the captions, custom caption, emojis, the credit line, the logo, or neither. */
+  const captionHoverRef = useRef<'caption' | 'custom' | 'emoji' | 'credit' | 'logo' | null>(null);
   /** Moving or resizing a crop or blur box: what was grabbed and where it started. */
   const boxDragRef = useRef<
     | {
@@ -929,11 +929,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const [overlayOnlyPreview, setOverlayOnlyPreview] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [framingOpen, setFramingOpen] = useState<boolean>(false);
+  const [stageMenuOpen, setStageMenuOpen] = useState<boolean>(false);
   const [stageTool, setStageTool] = useState<StageTool>('move');
   const [cropDraft, setCropDraft] = useState<FrameRect>(FULL_RECT);
   const [cropRatioId, setCropRatioId] = useState<string>('free');
   const [selectedBlurId, setSelectedBlurId] = useState<string | null>(null);
-  const [captionHover, setCaptionHover] = useState<'caption' | 'emoji' | 'credit' | 'logo' | null>(null);
+  const [captionHover, setCaptionHover] = useState<'caption' | 'custom' | 'emoji' | 'credit' | 'logo' | null>(null);
   const [captionGuides, setCaptionGuides] = useState<{ v: boolean; h: boolean } | null>(null);
   // Bumped when the hidden video has a new picture ready, so a paused stage redraws after a seek.
   const [frameTick, setFrameTick] = useState<number>(0);
@@ -1236,6 +1237,18 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           const srcRatio = box.sw / box.sh;
           const dstRatio = W / H;
 
+          const drawVid = (dx: number, dy: number, dw: number, dh: number) => {
+            if (video.mirror) {
+              target.save();
+              target.translate(dx + dw / 2, dy + dh / 2);
+              target.scale(-1, 1);
+              target.drawImage(vid, box.sx, box.sy, box.sw, box.sh, -dw / 2, -dh / 2, dw, dh);
+              target.restore();
+            } else {
+              target.drawImage(vid, box.sx, box.sy, box.sw, box.sh, dx, dy, dw, dh);
+            }
+          };
+
           // Optional blurred background fill when fitting a video with letterbox/pillarbox bars
           if (!cropEditing && fitMode === 'contain' && blurPadding && Math.abs(srcRatio - dstRatio) > 0.03) {
             target.save();
@@ -1243,7 +1256,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             const coverScale = Math.max(W / box.sw, H / box.sh) * 1.08;
             const bgW = box.sw * coverScale;
             const bgH = box.sh * coverScale;
-            target.drawImage(vid, box.sx, box.sy, box.sw, box.sh, (W - bgW) / 2, (H - bgH) / 2, bgW, bgH);
+            drawVid((W - bgW) / 2, (H - bgH) / 2, bgW, bgH);
             target.restore();
           }
 
@@ -1275,14 +1288,14 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               target.beginPath();
               drawRoundRectPath(target, clipX, clipY, clipW, clipH, effectiveRadius);
               target.clip();
-              target.drawImage(vid, box.sx, box.sy, box.sw, box.sh, box.dx, box.dy, box.dw, box.dh);
+              drawVid(box.dx, box.dy, box.dw, box.dh);
               if (blurAll > 0.01 || blurRegions.length > 0) {
                 drawBlurEffects(target, W, H, t, scale, cropEditing ? 0 : blurAll, blurRegions, box, srcW, srcH);
               }
               target.restore();
             }
           } else {
-            target.drawImage(vid, box.sx, box.sy, box.sw, box.sh, box.dx, box.dy, box.dw, box.dh);
+            drawVid(box.dx, box.dy, box.dw, box.dh);
 
             if (blurAll > 0.01 || blurRegions.length > 0) {
               drawBlurEffects(target, W, H, t, scale, cropEditing ? 0 : blurAll, blurRegions, box, srcW, srcH);
@@ -1364,6 +1377,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
       if (!source) {
         captionBoxRef.current = null;
+        customBoxRef.current = null;
+        shownCustomIdRef.current = null;
         emojiBoxRef.current = null;
         creditBoxRef.current = null;
         logoBoxRef.current = null;
@@ -1699,6 +1714,41 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         if (!source) emojiBoxRef.current = { x: ex - emojiBoxW / 2, y: ey - emojiBoxH / 2, w: emojiBoxW, h: emojiBoxH };
       }
 
+      // 2b. Custom Caption Layer (independent of main auto-generated captions)
+      const activeCustom = !project.layers?.customCaptions?.hidden
+        ? (project.customCaptions ?? []).find((c) => t >= c.start && t <= c.end)
+        : undefined;
+      if (activeCustom && activeCustom.text.trim()) {
+        const isCustomRtl = /[\u0600-\u06FF\u0750-\u077F]/.test(activeCustom.text);
+        const customText = isCustomRtl ? normalizeUrduText(activeCustom.text) : activeCustom.text.trim();
+        const customSize = captionFontSize;
+        ctx.save();
+        ctx.direction = isCustomRtl ? 'rtl' : 'ltr';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `600 ${customSize}px ${resolvePrimaryFontFamily(style.fontFamily, isCustomRtl)}`;
+        const cw = Math.min(maxTextWidth, ctx.measureText(customText).width);
+        const padX = 22 * scale;
+        const padY = 10 * scale;
+        const boxW = cw + padX * 2;
+        const boxH = customSize * 1.45 + padY * 2;
+        const cx = clampCenter(W * (activeCustom.posX ?? 0.5), boxW, W, edgeMargin);
+        const cy = clampCenter(H * (activeCustom.posY ?? 0.25), boxH, H, edgeMargin);
+        ctx.fillStyle = hexToRgba(ov.bannerColor || '#000000', ov.bannerOpacity ?? 0.65);
+        ctx.beginPath();
+        ctx.roundRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH, (ov.boxRadius ?? 14) * scale);
+        ctx.fill();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+        ctx.shadowBlur = 10 * scale;
+        ctx.fillStyle = ov.captionColor || '#FFFFFF';
+        ctx.fillText(customText, cx, cy, maxTextWidth);
+        ctx.restore();
+        if (!source) {
+          customBoxRef.current = { x: cx - boxW / 2, y: cy - boxH / 2, w: boxW, h: boxH };
+          shownCustomIdRef.current = activeCustom.id;
+        }
+      }
+
       // 3. Credit Handle Line. With a brush/paper look it hangs under the banner (between lines it stays
       // where a one-line banner would end, so it does not jump); otherwise it has its own spot, so moving
       // the captions never moves it.
@@ -1822,9 +1872,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               ? creditBoxRef.current
               : target === 'emoji'
                 ? emojiBoxRef.current
-                : target === 'caption'
-                  ? captionBoxRef.current
-                  : null;
+                : target === 'custom'
+                  ? customBoxRef.current
+                  : target === 'caption'
+                    ? captionBoxRef.current
+                    : null;
         if (box && !transparentMode) {
           outline.style.display = 'block';
           outline.style.left = `${(box.x / W) * 100}%`;
@@ -1991,17 +2043,23 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     return !!box && pointInRect(x, y, box, (8 * dims.width) / Math.max(1, rectWidth));
   };
 
+  const isOverCustom = (x: number, y: number, rectWidth: number) => {
+    const box = customBoxRef.current;
+    return !!box && pointInRect(x, y, box, (8 * dims.width) / Math.max(1, rectWidth));
+  };
+
   /** Which draggable element is under the pointer; captions win where elements overlap. */
-  const textUnder = (x: number, y: number, rectWidth: number): 'caption' | 'emoji' | 'credit' | 'logo' | null => {
+  const textUnder = (x: number, y: number, rectWidth: number): 'caption' | 'custom' | 'emoji' | 'credit' | 'logo' | null => {
     if (!onUpdateStyle) return null;
     if (isOverCaption(x, y, rectWidth)) return 'caption';
+    if (isOverCustom(x, y, rectWidth)) return 'custom';
     if (isOverEmoji(x, y, rectWidth)) return 'emoji';
     if (isOverLogo(x, y, rectWidth)) return 'logo';
     if (isOverCredit(x, y, rectWidth)) return 'credit';
     return null;
   };
 
-  const setHover = (over: 'caption' | 'emoji' | 'credit' | 'logo' | null) => {
+  const setHover = (over: 'caption' | 'custom' | 'emoji' | 'credit' | 'logo' | null) => {
     if (captionHoverRef.current === over) return;
     captionHoverRef.current = over;
     setCaptionHover(over);
@@ -2027,13 +2085,15 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           ? creditBoxRef.current
           : target === 'emoji'
             ? emojiBoxRef.current
-            : target === 'caption'
-              ? captionBoxRef.current
-              : null;
+            : target === 'custom'
+              ? customBoxRef.current
+              : target === 'caption'
+                ? captionBoxRef.current
+                : null;
     if (target && box) {
       captionDragRef.current = {
         target,
-        captionId: target === 'caption' ? shownCaptionIdRef.current : null,
+        captionId: target === 'caption' ? shownCaptionIdRef.current : target === 'custom' ? shownCustomIdRef.current : null,
         startX: e.clientX,
         startY: e.clientY,
         // Start from where it is drawn (it may have been nudged in from an edge)
@@ -2065,6 +2125,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       if (!captionGuides || captionGuides.v !== v || captionGuides.h !== h) setCaptionGuides({ v, h });
       if (capDrag.target === 'logo') {
         onUpdateStyle?.({ logoX: Math.round(nx * 1000) / 1000, logoY: Math.round(ny * 1000) / 1000 });
+      } else if (capDrag.target === 'custom' && capDrag.captionId && onUpdateCaptionPlacement) {
+        onUpdateCaptionPlacement({
+          customCaptions: placeOneCaption(project.customCaptions ?? [], capDrag.captionId, nx, ny),
+        });
       } else if (capDrag.target === 'credit') {
         // Dragging the credit off a brush banner gives it its own spot from then on
         onUpdateStyle?.({ creditX: Math.round(nx * 1000) / 1000, creditY: Math.round(ny * 1000) / 1000, creditUnderBanner: false });
@@ -2780,43 +2844,20 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         <div className="flex min-w-0 items-center gap-1">
           <button
             type="button"
-            onClick={() => setFramingOpen((open) => !open)}
+            onClick={() => {
+              setStageMenuOpen(false);
+              setFramingOpen((open) => !open);
+            }}
             aria-expanded={framingOpen}
             className={`px-2 py-1 text-xs font-medium rounded-md border flex items-center gap-1 whitespace-nowrap transition-colors ${
-              framingOpen || zoom !== 1 || panX !== 0 || panY !== 0 || fitMode !== 'contain' || (video.cornerRadius ?? 0) > 0
+              framingOpen || zoom !== 1 || panX !== 0 || panY !== 0 || fitMode !== 'contain' || !!video.mirror || reframeOn || faces.job?.kind === 'reframe'
                 ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
                 : 'border-slate-700 text-slate-300 hover:bg-slate-800'
             }`}
-            title="How the video sits inside the frame: fit, zoom and position"
+            title="How the video sits inside the frame: fit, zoom, mirror and auto-reframe"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span className="hidden @2xl:inline">Framing</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => (faces.job ? faces.cancel() : void faces.runReframe())}
-            disabled={!engine.hasPicture || isRecordingBrowser || (!!faces.job && faces.job.kind !== 'reframe')}
-            aria-pressed={reframeOn}
-            className={`px-2 py-1 text-xs font-medium rounded-md border flex items-center gap-1 whitespace-nowrap transition-colors disabled:opacity-40 ${
-              reframeOn || faces.job?.kind === 'reframe'
-                ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                : 'border-slate-700 text-slate-300 hover:bg-slate-800'
-            }`}
-            title={
-              faces.job?.kind === 'reframe'
-                ? 'Stop finding faces'
-                : hasReframe
-                  ? 'Find the faces again (after adding or changing footage)'
-                  : "Keep the speaker's face in the frame: finds faces in the footage and moves the frame with them (turns a landscape clip into a 9:16 one)"
-            }
-          >
-            {faces.job?.kind === 'reframe' ? <X className="w-3.5 h-3.5" /> : <ScanFace className="w-3.5 h-3.5" />}
-            {faces.job?.kind === 'reframe' ? (
-              `${Math.round(faces.job.progress * 100)}%`
-            ) : (
-              <span className="hidden @2xl:inline">Auto-reframe</span>
-            )}
           </button>
 
           <button
@@ -2888,38 +2929,84 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             </select>
           )}
 
-          <button
-            type="button"
-            onClick={() => setOverlayOnlyPreview((v) => !v)}
-            aria-pressed={overlayOnlyPreview}
-            className={`p-1.5 rounded-md transition-colors border ${
-              overlayOnlyPreview
-                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                : 'text-slate-400 hover:text-slate-200 border-slate-800'
-            }`}
-            title={overlayOnlyPreview ? 'Showing captions only (transparent). Click for the full video.' : 'Show captions only, without the video'}
-          >
-            <Eye className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleSnapshot}
-            className="p-1.5 text-slate-300 hover:text-ink bg-slate-800/80 hover:bg-slate-800 border border-slate-700 rounded-md transition-colors"
-            title="Save this frame as a PNG picture"
-          >
-            <Camera className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            aria-pressed={isFullscreen}
-            className="p-1.5 text-slate-300 hover:text-ink bg-slate-800/80 hover:bg-slate-800 border border-slate-700 rounded-md transition-colors"
-            title={isFullscreen ? 'Leave full screen (Esc)' : 'Watch full screen'}
-          >
-            <Expand className="w-3.5 h-3.5" />
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setFramingOpen(false);
+                setStageMenuOpen((open) => !open);
+              }}
+              aria-expanded={stageMenuOpen}
+              aria-haspopup="menu"
+              className={`p-1.5 rounded-md border transition-colors ${
+                stageMenuOpen || overlayOnlyPreview || isFullscreen
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                  : 'text-slate-300 hover:text-ink bg-slate-800/80 hover:bg-slate-800 border-slate-700'
+              }`}
+              title="Stage view options: captions-only preview, snapshot, fullscreen"
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" />
+            </button>
+            {stageMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onMouseDown={() => setStageMenuOpen(false)} aria-hidden="true" />
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-slate-700 bg-panel p-1 shadow-2xl"
+                >
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={overlayOnlyPreview}
+                    onClick={() => {
+                      setOverlayOnlyPreview((v) => !v);
+                      setStageMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors ${
+                      overlayOnlyPreview
+                        ? 'bg-emerald-500/15 text-emerald-300 font-medium'
+                        : 'text-slate-200 hover:bg-slate-800'
+                    }`}
+                    title={overlayOnlyPreview ? 'Showing captions only (transparent). Click for the full video.' : 'Show captions only, without the video'}
+                  >
+                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                    <span>Overlay-only</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      handleSnapshot();
+                      setStageMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-slate-800 text-left transition-colors"
+                    title="Save this frame as a PNG picture"
+                  >
+                    <Camera className="w-3.5 h-3.5 shrink-0" />
+                    <span>Snapshot</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={isFullscreen}
+                    onClick={() => {
+                      toggleFullscreen();
+                      setStageMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors ${
+                      isFullscreen
+                        ? 'bg-amber-500/15 text-amber-200 font-medium'
+                        : 'text-slate-200 hover:bg-slate-800'
+                    }`}
+                    title={isFullscreen ? 'Leave full screen (Esc)' : 'Watch full screen'}
+                  >
+                    <Expand className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
 
           {onToggleFocus && (
             <button
@@ -2967,53 +3054,6 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                 </label>
               )}
 
-              <div className="mt-3 border-t border-slate-800/80 pt-2.5">
-                <label className="block text-[11px] font-medium text-slate-300">
-                  <span className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <Square className="w-3 h-3 text-amber-400" /> Rounded video corners
-                    </span>
-                    <span className="font-mono tabular-nums text-slate-400">
-                      {(video.cornerRadius ?? 0) === 0 ? 'Sharp' : `${video.cornerRadius}px`}
-                    </span>
-                  </span>
-                  <input
-                    type="range"
-                    min="0"
-                    max="60"
-                    step="2"
-                    value={video.cornerRadius ?? 0}
-                    onChange={(e) => onUpdateVideoMeta?.({ cornerRadius: parseInt(e.target.value, 10) })}
-                    className="mt-1 w-full accent-amber-500"
-                  />
-                </label>
-
-                <div className="mt-1.5 grid grid-cols-4 gap-1">
-                  {[
-                    { label: 'Sharp', val: 0 },
-                    { label: 'Subtle', val: 16 },
-                    { label: 'Medium', val: 28 },
-                    { label: 'Curved', val: 44 },
-                  ].map((p) => {
-                    const active = (video.cornerRadius ?? 0) === p.val;
-                    return (
-                      <button
-                        key={p.val}
-                        type="button"
-                        onClick={() => onUpdateVideoMeta?.({ cornerRadius: p.val })}
-                        className={`px-1.5 py-0.5 text-[10px] rounded border transition-colors ${
-                          active
-                            ? 'border-amber-500 bg-amber-500/20 text-amber-200 font-semibold'
-                            : 'border-slate-700 bg-app text-slate-400 hover:text-slate-200 hover:border-slate-600'
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
               <label className="mt-3 block text-[11px] font-medium text-slate-300">
                 <span className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5"><Maximize2 className="w-3 h-3 text-amber-400" /> Zoom</span>
@@ -3036,6 +3076,45 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               <p className="mt-1 text-[11px] text-slate-500">
                 Drag a caption to move all captions there. Hold Shift to skip the centre snap.
               </p>
+
+              <div className="mt-3 border-t border-slate-800/80 pt-2.5 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onUpdateVideoMeta?.({ mirror: !video.mirror })}
+                  aria-pressed={!!video.mirror}
+                  disabled={!engine.hasPicture || isRecordingBrowser}
+                  className={`flex-1 px-2 py-1.5 text-[11px] font-medium rounded-md border flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 ${
+                    video.mirror
+                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                      : 'border-slate-700 bg-app text-slate-300 hover:bg-slate-800'
+                  }`}
+                  title="Mirror (flip) the video horizontally"
+                >
+                  <FlipHorizontal2 className="w-3.5 h-3.5" />
+                  Mirror
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (faces.job ? faces.cancel() : void faces.runReframe())}
+                  disabled={!engine.hasPicture || isRecordingBrowser || (!!faces.job && faces.job.kind !== 'reframe')}
+                  aria-pressed={reframeOn}
+                  className={`flex-1 px-2 py-1.5 text-[11px] font-medium rounded-md border flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 ${
+                    reframeOn || faces.job?.kind === 'reframe'
+                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                      : 'border-slate-700 bg-app text-slate-300 hover:bg-slate-800'
+                  }`}
+                  title={
+                    faces.job?.kind === 'reframe'
+                      ? 'Stop finding faces'
+                      : hasReframe
+                        ? 'Find the faces again (after adding or changing footage)'
+                        : "Keep the speaker's face in the frame: finds faces in the footage and moves the frame with them (turns a landscape clip into a 9:16 one)"
+                  }
+                >
+                  {faces.job?.kind === 'reframe' ? <X className="w-3.5 h-3.5" /> : <ScanFace className="w-3.5 h-3.5" />}
+                  {faces.job?.kind === 'reframe' ? `${Math.round(faces.job.progress * 100)}%` : 'Auto-reframe'}
+                </button>
+              </div>
 
               {hasReframe && (
                 <div className="mt-3 rounded-lg border border-slate-700 bg-app p-2 text-[11px] text-slate-300">
@@ -3687,55 +3766,14 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             </button>
           </div>
 
-          {/* Look Selector Pills */}
-          <div className="flex flex-wrap items-center justify-center gap-0.5 border-r border-slate-700/80 pr-1.5">
-            {(
-              [
-                { id: 'classic', label: 'Classic', short: 'Classic', icon: '✍️' },
-                { id: 'box', label: 'Pill Box', short: 'Box', icon: '📦' },
-                { id: 'brush', label: 'Brush', short: 'Brush', icon: '🖌️' },
-                { id: 'paper', label: 'Paper', short: 'Paper', icon: '📜' },
-                { id: 'noir-brush', label: 'Noir Brush', short: 'Noir', icon: '✒️' },
-                { id: 'outline', label: 'Outline', short: 'Outline', icon: '🔲' },
-                { id: 'neon', label: 'Neon', short: 'Neon', icon: '✨' },
-              ] as const
-            ).map((item) => {
-              const active = ov.captionLook === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() =>
-                    onUpdateStyle?.({
-                      overlay: {
-                        ...ov,
-                        captionLook: item.id,
-                      },
-                    })
-                  }
-                  aria-pressed={active}
-                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium flex items-center gap-1 whitespace-nowrap transition-all ${
-                    active
-                      ? 'bg-amber-500 text-on-accent font-bold shadow-sm'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-slate-100'
-                  }`}
-                  title={`Caption look: ${item.label}`}
-                >
-                  <span aria-hidden="true">{item.icon}</span>
-                  <span>{item.short}</span>
-                </button>
-              );
-            })}
-          </div>
-
           {/* Position Snap Buttons (Top / Mid / Bot) */}
           <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">
             <button
               type="button"
-              onClick={() => placeAllCaptions({ position: 0.22 })}
+              onClick={() => placeAllCaptions({ position: 0.20 })}
               title="Put every caption at the top"
               className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
-                Math.abs((style.position ?? 0.58) - 0.22) < 0.05
+                Math.abs((style.position ?? 0.58) - 0.20) < 0.05
                   ? 'bg-amber-500/30 text-amber-300'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
@@ -3756,49 +3794,15 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => placeAllCaptions({ position: 0.72 })}
+              onClick={() => placeAllCaptions({ position: 0.75 })}
               title="Put every caption at the bottom"
               className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
-                Math.abs((style.position ?? 0.58) - 0.72) < 0.05
+                Math.abs((style.position ?? 0.58) - 0.75) < 0.05
                   ? 'bg-amber-500/30 text-amber-300'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               Bot
-            </button>
-          </div>
-
-          {/* Horizontal Alignment */}
-          <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">
-            <button
-              type="button"
-              onClick={() => placeAllCaptions({ positionX: 0.28 })}
-              title="Align left"
-              className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
-                Math.abs((style.positionX ?? 0.50) - 0.28) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
-              }`}
-            >
-              <AlignLeft className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => placeAllCaptions({ positionX: 0.50 })}
-              title="Align center"
-              className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
-                Math.abs((style.positionX ?? 0.50) - 0.50) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
-              }`}
-            >
-              <AlignCenter className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => placeAllCaptions({ positionX: 0.72 })}
-              title="Align right"
-              className={`p-1 rounded text-slate-400 hover:text-slate-100 transition-colors ${
-                Math.abs((style.positionX ?? 0.50) - 0.72) < 0.05 ? 'bg-amber-500/30 text-amber-300' : ''
-              }`}
-            >
-              <AlignRight className="w-3 h-3" />
             </button>
           </div>
 
@@ -3836,16 +3840,15 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             </div>
           )}
 
-          {/* Edit Script Button */}
+          {/* More styles */}
           {onSelectTarget && (
             <button
               type="button"
-              onClick={() => onSelectTarget('captions')}
+              onClick={() => onSelectTarget('style')}
               className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 flex items-center gap-1 transition-all"
-              title="Open Urdu caption text editor"
+              title="Open full caption style controls"
             >
-              <span>✏️</span>
-              <span className="hidden @2xl:inline">Edit Text</span>
+              <span>More styles →</span>
             </button>
           )}
 

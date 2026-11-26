@@ -12,29 +12,42 @@ import {
   Sparkles,
   Loader2,
   ChevronUp,
+  ChevronDown,
+  WrapText,
   BookMarked,
   Languages,
-  Eye,
-  EyeOff,
+  Wrench,
 } from 'lucide-react';
 import { MyWordsPanel } from './MyWordsPanel';
 import { TightenClipPanel } from './TightenClipPanel';
+import { LanguageTracksBar } from './LanguageTracksBar';
 import { addMyWord } from '../utils/myWords';
 import {
+  CAPTION_TRACK_LABELS,
+  CAPTION_TRACK_ORDER,
   DEFAULT_TRANSLATION_LANGUAGE,
   TRANSLATION_LANGUAGES,
-  countTranslated,
-  mergeTranslations,
-  setTranslation,
+  activeTracksFromStyle,
+  getCaptionTrackText,
+  inferSourceTrack,
+  isRtlScript,
+  mergeTrackTranslations,
+  normalizeTrackList,
+  setTrackTranslation,
+  stylePatchForTracks,
+  targetTrackForLanguage,
   type TranslationItem,
 } from '../utils/translation';
-import { Caption, CaptionsProject, Word } from '../types/studio';
+import { Caption, CaptionTrackId, CaptionsProject, Word } from '../types/studio';
 import {
   clampNonOverlappingCaptions,
   mergeCaptionWithNext,
   localRomanToUrdu,
   normalizeUrduText,
+  rewrapCaptions,
 } from '../utils/urduSegmenter';
+
+type EditorTool = 'keyboard' | 'find' | 'words' | 'tighten' | null;
 
 /** A line needs a human check when any of its word times were only roughly estimated. */
 export function captionNeedsCheck(c: Caption): boolean {
@@ -138,10 +151,18 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const [focusedCapId, setFocusedCapId] = useState<string | null>(null);
-  const [showTypingHelper, setShowTypingHelper] = useState<boolean>(false);
-  const [showFindReplace, setShowFindReplace] = useState<boolean>(false);
-  const [showMyWords, setShowMyWords] = useState<boolean>(false);
-  const [showTighten, setShowTighten] = useState<boolean>(false);
+  const [openTool, setOpenTool] = useState<EditorTool>(null);
+  const [showRewrapMenu, setShowRewrapMenu] = useState<boolean>(false);
+  const [showToolsMenu, setShowToolsMenu] = useState<boolean>(false);
+  const [rewrapNote, setRewrapNote] = useState<string | null>(null);
+  const rewrapRef = useRef<HTMLDivElement | null>(null);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const rewrapTimerRef = useRef<number | null>(null);
+  const toggleTool = (tool: Exclude<EditorTool, null>) => {
+    setShowRewrapMenu(false);
+    setShowToolsMenu(false);
+    setOpenTool((cur) => (cur === tool ? null : tool));
+  };
   const [padGroup, setPadGroup] = useState<string>('letters');
   /** Feedback for the word chip's "My words" button: the word last added, or a problem. */
   const [myWordNote, setMyWordNote] = useState<string>('');
@@ -158,25 +179,28 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
     onSeek(next.start);
   };
 
-  // Bilingual captions: translate every line, show/hide the second line, edit each translation
+  // Multi-language caption layers: translate into English/Urdu/other without overwriting existing layers
   const [translateLanguage, setTranslateLanguage] = useState<string>(project?.style.translationLanguage || DEFAULT_TRANSLATION_LANGUAGE);
   const [isTranslating, setIsTranslating] = useState<boolean>(false);
+  const [translatingLabel, setTranslatingLabel] = useState<string | null>(null);
   const [translateNote, setTranslateNote] = useState<{ text: string; error: boolean } | null>(null);
   const projectRef = useRef(project);
   projectRef.current = project;
-  const translatedCount = countTranslated(captions);
-  const translationShown = project?.style.showTranslation !== false;
 
-  const handleTranslate = async () => {
+  const runTranslateInto = async (targetLanguage: string, desiredTracksAfter?: CaptionTrackId[]) => {
     if (!jobId || !onApplyProject || isTranslating) return;
     setIsTranslating(true);
+    setTranslatingLabel(targetLanguage);
     setTranslateNote(null);
     try {
+      const currentStyle = projectRef.current?.style;
+      const src = inferSourceTrack(currentStyle, captions);
       const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/translate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          language: translateLanguage,
+          language: targetLanguage,
+          sourceLanguage: src,
           lines: captions.map((c) => ({ id: c.id, text: c.text })),
         }),
       });
@@ -186,25 +210,37 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
       // Merge into the newest project: the person may have kept editing while this ran
       const latest = projectRef.current;
       if (!latest) return;
+      const nextCaptions = mergeTrackTranslations(latest.captions, items, targetLanguage, latest.style);
+      const targetTrack = targetTrackForLanguage(targetLanguage);
+      const nextTracks =
+        desiredTracksAfter ??
+        normalizeTrackList([...activeTracksFromStyle(latest.style, nextCaptions), targetTrack]) ??
+        [inferSourceTrack(latest.style, nextCaptions), targetTrack];
+      const nextStyle = {
+        ...latest.style,
+        ...stylePatchForTracks(latest.style, nextTracks, nextCaptions),
+        ...(targetTrack === 'other' ? { translationLanguage: targetLanguage } : {}),
+      };
       onApplyProject({
         ...latest,
-        captions: mergeTranslations(latest.captions, items),
-        style: { ...latest.style, showTranslation: true, translationLanguage: translateLanguage },
+        captions: nextCaptions,
+        style: nextStyle,
       });
+      setTranslateLanguage(targetLanguage);
       setTranslateNote({
-        text: data.missing > 0 ? `Translated ${items.length} lines; ${data.missing} could not be translated.` : `Translated ${items.length} lines into ${translateLanguage}.`,
+        text: data.missing > 0 ? `Translated ${items.length} lines (${targetLanguage}); ${data.missing} could not be translated.` : `Added ${targetLanguage} (${items.length} lines).`,
         error: false,
       });
     } catch (err) {
       setTranslateNote({ text: err instanceof Error ? err.message : String(err), error: true });
     } finally {
       setIsTranslating(false);
+      setTranslatingLabel(null);
     }
   };
 
-  const handleToggleTranslation = () => {
-    if (!project || !onApplyProject) return;
-    onApplyProject({ ...project, style: { ...project.style, showTranslation: !translationShown } });
+  const handleTranslate = () => {
+    void runTranslateInto(translateLanguage);
   };
 
   // Roman-to-Urdu helper state
@@ -241,6 +277,36 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
     const el = rowRefs.current[focusedCapId];
     if (el) window.requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
   }, [focusedCapId]);
+
+  useEffect(() => {
+    if (!showRewrapMenu && !showToolsMenu) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (showRewrapMenu && rewrapRef.current && !rewrapRef.current.contains(e.target as Node)) {
+        setShowRewrapMenu(false);
+      }
+      if (showToolsMenu && toolsMenuRef.current && !toolsMenuRef.current.contains(e.target as Node)) {
+        setShowToolsMenu(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowRewrapMenu(false);
+        setShowToolsMenu(false);
+      }
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showRewrapMenu, showToolsMenu]);
+
+  useEffect(() => {
+    return () => {
+      if (rewrapTimerRef.current !== null) window.clearTimeout(rewrapTimerRef.current);
+    };
+  }, []);
 
   const handleTextChange = (id: string, newText: string) => {
     const next = captions.map((c) => {
@@ -401,6 +467,60 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
     setEditingWordChip(null);
   };
 
+  /** Toggle permanent accent-color emphasis on a single word chip (initializing word timings if needed). */
+  const handleToggleWordEmphasis = (capIdx: number, wordIdx: number) => {
+    const next = captions.map((c, idx) => {
+      if (idx !== capIdx) return c;
+      const tokens = normalizeUrduText(c.text).split(/\s+/).filter(Boolean);
+      if (wordIdx < 0 || wordIdx >= tokens.length) return c;
+
+      let baseWords: Word[];
+      if (c.words && c.words.length === tokens.length) {
+        baseWords = c.words;
+      } else {
+        const span = Math.max(0.1, c.end - c.start);
+        const step = span / tokens.length;
+        const fallbackConf = c.words?.[0]?.confidence;
+        baseWords = tokens.map((text, wI) => ({
+          text,
+          start: Number((c.start + wI * step).toFixed(2)),
+          end: Number((c.start + (wI + 1) * step).toFixed(2)),
+          ...(fallbackConf !== undefined ? { confidence: fallbackConf } : {}),
+        }));
+      }
+
+      const wasEmphasized = c.words?.[wordIdx]?.emphasis === true;
+      const nextWords = baseWords.map((w, wI) => {
+        if (wI !== wordIdx) return w;
+        if (wasEmphasized) {
+          const { emphasis: _removed, ...rest } = w;
+          return rest;
+        }
+        return { ...w, emphasis: true };
+      });
+
+      return { ...c, words: nextWords };
+    });
+    onUpdateCaptions(next);
+  };
+
+  /** Re-wrap all captions into punchy (2-4 words) or classic (6-8 words) lines in one undo step. */
+  const handleRewrap = (mode: 'punchy' | 'classic') => {
+    setShowRewrapMenu(false);
+    if (captions.length === 0) return;
+    const next = rewrapCaptions(captions, mode);
+    if (next.length === 0) return;
+
+    onUpdateCaptions(next);
+    setFocusedCapId(null);
+    setEditingWordChip(null);
+
+    if (rewrapTimerRef.current !== null) window.clearTimeout(rewrapTimerRef.current);
+    const label = mode === 'punchy' ? 'Punchy (2–4 words)' : 'Classic (6–8 words)';
+    setRewrapNote(`Re-wrapped into ${next.length} ${label} line${next.length === 1 ? '' : 's'}.`);
+    rewrapTimerRef.current = window.setTimeout(() => setRewrapNote(null), 3500);
+  };
+
   // Batch Find & Replace across all Urdu captions
   const handleFindReplaceAll = () => {
     const target = findWord.trim();
@@ -557,147 +677,288 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
     onUpdateCaptions(reindexed);
   };
 
-  const handleAddCaption = () => {
-    const lastEnd = captions.length > 0 ? captions[captions.length - 1].end : 0.5;
-    const newStart = Math.min(videoDuration - 1.0, Number((lastEnd + 0.2).toFixed(2)));
-    const newEnd = Math.min(videoDuration, Number((newStart + 2.0).toFixed(2)));
-
+  const handleAddFirstUrduLine = () => {
+    const start = Math.max(0, Math.min(Math.max(0, videoDuration - 0.5), Number(currentTime.toFixed(2))));
+    const end = Math.min(videoDuration, Number((start + 2.5).toFixed(2)));
     const added: Caption = {
       id: `c${captions.length + 1}`,
-      start: Math.max(0, newStart),
-      end: Math.max(0.5, newEnd),
-      text: 'نیا اردو مصرعہ یہاں لکھیں۔',
-      fadeOut: true,
+      start,
+      end: Math.max(start + 0.5, end),
+      text: 'نیا کیپشن یہاں لکھیں',
+      fadeOut: false,
     };
-
     onUpdateCaptions(clampNonOverlappingCaptions([...captions, added], videoDuration));
+    setFocusedCapId(added.id);
     onSeek(added.start);
   };
+
+  const handleAddCaption = () => {
+    const existingCustom = project?.customCaptions ?? [];
+    const start = Math.max(0, Math.min(Math.max(0, videoDuration - 0.5), Number(currentTime.toFixed(2))));
+    const end = Math.min(videoDuration, Number((start + 2.5).toFixed(2)));
+
+    const added: Caption = {
+      id: `custom-${Date.now().toString(36).slice(-4)}`,
+      start,
+      end: Math.max(start + 0.5, end),
+      text: 'نیا کیپشن یہاں لکھیں',
+      fadeOut: false,
+      posX: 0.5,
+      posY: 0.25,
+    };
+
+    if (project && onApplyProject) {
+      onApplyProject({
+        ...project,
+        customCaptions: [...existingCustom, added].sort((a, b) => a.start - b.start),
+      });
+    } else {
+      onUpdateCaptions(clampNonOverlappingCaptions([...captions, added], videoDuration));
+    }
+    onSeek(added.start);
+  };
+
+  const toolBtnClass = (active: boolean) =>
+    `px-2 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1 whitespace-nowrap ${
+      active
+        ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+        : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-ink'
+    }`;
 
   return (
     <div className="flex flex-col h-full min-h-0">
       {/* Keep adding a caption simple; less common editing aids stay tucked away. */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-slate-800 bg-app/60">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="shrink-0 flex flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-slate-800 bg-app/60">
+        <button
+          type="button"
+          aria-expanded={openTool === 'keyboard'}
+          onClick={() => toggleTool('keyboard')}
+          className={toolBtnClass(openTool === 'keyboard')}
+          title="Type Roman Urdu/Punjabi in English letters or click Urdu characters"
+        >
+          <Keyboard className="w-3.5 h-3.5" />
+          Urdu keyboard
+        </button>
+
+        <button
+          type="button"
+          aria-expanded={openTool === 'find'}
+          onClick={() => toggleTool('find')}
+          className={toolBtnClass(openTool === 'find')}
+          title="Find and replace a word across all lines"
+        >
+          <Replace className="w-3.5 h-3.5" />
+          Find &amp; replace
+        </button>
+
+        <div className="relative" ref={rewrapRef}>
           <button
             type="button"
-            onClick={() => setShowTypingHelper((v) => !v)}
-            className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 ${
-              showTypingHelper
-                ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-ink'
-            }`}
-            title="Type Roman Urdu/Punjabi in English letters or click Urdu characters"
+            disabled={captions.length === 0}
+            aria-expanded={showRewrapMenu}
+            aria-haspopup="menu"
+            onClick={() => {
+              setShowToolsMenu(false);
+              setShowRewrapMenu((v) => !v);
+            }}
+            className={`${toolBtnClass(showRewrapMenu)} disabled:opacity-50`}
+            title="Re-wrap caption lines into Punchy (2–4 words) or Classic (6–8 words)"
           >
-            <Keyboard className="w-3.5 h-3.5" />
-            Urdu keyboard
+            <WrapText className="w-3.5 h-3.5" />
+            Re-wrap
+            <ChevronDown className="w-3 h-3 opacity-70" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowFindReplace((v) => !v)}
-            className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 ${
-              showFindReplace
-                ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-ink'
-            }`}
-            title="Find and replace a word across all lines"
-          >
-            <Replace className="w-3.5 h-3.5" />
-            Find &amp; replace
-          </button>
-
-          {project && onApplyProject && (
-            <button
-              type="button"
-              onClick={() => setShowTighten((v) => !v)}
-              className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 ${
-                showTighten
-                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                  : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-ink'
-              }`}
-              title="Cut silent gaps and filler words out of the video"
+          {showRewrapMenu && captions.length > 0 && (
+            <div
+              role="menu"
+              aria-label="Re-wrap caption lines"
+              className="absolute left-0 top-full mt-1.5 z-40 w-56 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-700 bg-panel p-1.5 shadow-2xl space-y-1"
             >
-              <Scissors className="w-3.5 h-3.5" />
-              Tighten clip
-            </button>
-          )}
-
-          {project && onApplyProject && jobId && (
-            <div className="flex items-center gap-1">
-              <select
-                value={translateLanguage}
-                onChange={(e) => setTranslateLanguage(e.target.value)}
-                aria-label="Translate into"
-                disabled={isTranslating}
-                className="px-1.5 py-1 text-xs rounded-lg border border-slate-700 bg-slate-800/70 text-slate-300 focus:outline-none focus:border-amber-500"
-              >
-                {TRANSLATION_LANGUAGES.map((l) => (
-                  <option key={l} value={l}>
-                    {l}
-                  </option>
-                ))}
-              </select>
               <button
                 type="button"
-                onClick={handleTranslate}
-                disabled={isTranslating || captions.length === 0}
-                className="px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 bg-slate-800/70 text-slate-300 border-slate-700 hover:text-ink disabled:opacity-50"
-                title="Translate every line and show it as a smaller second line under the caption"
+                role="menuitem"
+                onClick={() => handleRewrap('punchy')}
+                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-amber-500/15 transition-colors flex flex-col gap-0.5"
               >
-                {isTranslating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Languages className="w-3.5 h-3.5" />}
-                {isTranslating ? 'Translating…' : translatedCount > 0 ? 'Translate again' : 'Translate'}
+                <span className="text-xs font-semibold text-amber-200">Punchy (2–4 words)</span>
+                <span className="text-[11px] text-slate-400">Fast, snappy Shorts &amp; Reels lines</span>
               </button>
-              {translatedCount > 0 && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => handleRewrap('classic')}
+                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-800 transition-colors flex flex-col gap-0.5"
+              >
+                <span className="text-xs font-semibold text-slate-100">Classic (6–8 words)</span>
+                <span className="text-[11px] text-slate-400">Full phrases &amp; poetry couplets</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="relative" ref={toolsMenuRef}>
+          <button
+            type="button"
+            aria-expanded={showToolsMenu}
+            aria-haspopup="menu"
+            onClick={() => {
+              setShowRewrapMenu(false);
+              setShowToolsMenu((v) => !v);
+            }}
+            className={toolBtnClass(showToolsMenu || openTool === 'tighten' || openTool === 'words')}
+            title="More caption tools: Tighten clip, My words, Sync & Translate"
+          >
+            <Wrench className="w-3.5 h-3.5" />
+            Tools
+            <ChevronDown className="w-3 h-3 opacity-70" />
+          </button>
+
+          {showToolsMenu && (
+            <div
+              role="menu"
+              aria-label="More caption tools"
+              className="absolute left-0 top-full mt-1.5 z-40 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-700 bg-panel p-2 shadow-2xl space-y-2"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                {project && onApplyProject && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-expanded={openTool === 'tighten'}
+                    onClick={() => toggleTool('tighten')}
+                    className={toolBtnClass(openTool === 'tighten')}
+                    title="Cut silent gaps and filler words out of the video"
+                  >
+                    <Scissors className="w-3.5 h-3.5" />
+                    Tighten clip
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={handleToggleTranslation}
-                  aria-pressed={translationShown}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 ${
-                    translationShown
-                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                      : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-ink'
-                  }`}
-                  title={translationShown ? 'Hide the translation in the video' : 'Show the translation in the video'}
+                  role="menuitem"
+                  aria-expanded={openTool === 'words'}
+                  onClick={() => toggleTool('words')}
+                  className={toolBtnClass(openTool === 'words')}
+                  title="Names and words the transcription should always spell your way"
                 >
-                  {translationShown ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                  {translationShown ? 'Shown' : 'Hidden'}
+                  <BookMarked className="w-3.5 h-3.5" />
+                  My words
                 </button>
+
+                {extraTools}
+              </div>
+
+              {project && onApplyProject && jobId && (
+                <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                  <LanguageTracksBar
+                    project={project}
+                    onUpdateStyle={(patch) => onApplyProject({ ...project, style: { ...project.style, ...patch } })}
+                    onRequestTranslate={(lang, nextTracks) => void runTranslateInto(lang, nextTracks)}
+                    isTranslating={isTranslating}
+                    translatingLabel={translatingLabel ? `Adding ${translatingLabel}…` : null}
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={translateLanguage}
+                      onChange={(e) => setTranslateLanguage(e.target.value)}
+                      aria-label="Translate into"
+                      disabled={isTranslating}
+                      className="flex-1 min-w-0 px-1.5 py-1 text-[11px] rounded-md border border-slate-700 bg-app text-slate-300 focus:outline-none focus:border-amber-500"
+                    >
+                      {TRANSLATION_LANGUAGES.map((l) => (
+                        <option key={l} value={l}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleTranslate}
+                      disabled={isTranslating || captions.length === 0}
+                      className="px-2 py-1 text-[11px] font-medium rounded-md border transition-colors flex items-center gap-1 whitespace-nowrap bg-app text-slate-200 border-slate-700 hover:border-amber-500/60 disabled:opacity-50"
+                      title="Translate lines into the selected language without replacing other language layers"
+                    >
+                      {isTranslating ? <Loader2 className="w-3 h-3 animate-spin" /> : <Languages className="w-3 h-3" />}
+                      Translate
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           )}
-
-          <button
-            type="button"
-            onClick={() => setShowMyWords((v) => !v)}
-            className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 ${
-              showMyWords
-                ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                : 'bg-slate-800/70 text-slate-300 border-slate-700 hover:text-ink'
-            }`}
-            title="Names and words the transcription should always spell your way"
-          >
-            <BookMarked className="w-3.5 h-3.5" />
-            My words
-          </button>
-
-          {extraTools}
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleAddCaption}
-            className="px-3 py-1 text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded-lg transition-colors flex items-center gap-1 whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Add caption
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handleAddCaption}
+          className="ml-auto px-2.5 py-1 text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded-lg transition-colors flex items-center gap-1 whitespace-nowrap shrink-0"
+          title="Add a custom floating caption overlay"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          Add caption
+        </button>
       </div>
 
+      {/* Custom Captions Layer (separate from auto-generated captions) */}
+      {project && onApplyProject && (project.customCaptions?.length ?? 0) > 0 && (
+        <div className="shrink-0 px-3 sm:px-4 py-2.5 bg-violet-500/5 border-b border-violet-500/20 space-y-2 max-h-48 overflow-y-auto">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-semibold text-violet-300 flex items-center gap-1.5">
+              💬 Custom Captions Layer ({project.customCaptions!.length})
+            </span>
+            <span className="text-[10px] text-slate-400">Drag on stage or timeline</span>
+          </div>
+          <div className="space-y-1.5">
+            {project.customCaptions!.map((cc) => {
+              const isRtl = isRtlScript(cc.text);
+              return (
+                <div key={cc.id} className="flex items-center gap-2 bg-panel border border-slate-800 rounded-lg px-2 py-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onSeek(cc.start)}
+                    className="text-[10px] font-mono text-violet-300 hover:underline shrink-0"
+                    title="Jump to custom caption"
+                  >
+                    {cc.start.toFixed(1)}s–{cc.end.toFixed(1)}s
+                  </button>
+                  <input
+                    type="text"
+                    dir={isRtl ? 'rtl' : 'ltr'}
+                    value={cc.text}
+                    onChange={(e) =>
+                      onApplyProject({
+                        ...project,
+                        customCaptions: project.customCaptions!.map((x) =>
+                          x.id === cc.id ? { ...x, text: e.target.value } : x
+                        ),
+                      })
+                    }
+                    className="flex-1 min-w-0 bg-app border border-slate-700 rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-violet-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onApplyProject({
+                        ...project,
+                        customCaptions: project.customCaptions!.filter((x) => x.id !== cc.id),
+                      })
+                    }
+                    className="p-1 text-slate-400 hover:text-rose-400 transition-colors shrink-0"
+                    title="Delete custom caption"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Collapsible Bar 1: Roman-to-Urdu/Punjabi Phonetic Converter + Special Urdu Character Pad */}
-      {showTypingHelper && (
+      {openTool === 'keyboard' && (
         <div className="shrink-0 px-3 sm:px-4 py-2.5 bg-panel-2 border-b border-slate-800 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-medium text-amber-300 flex items-center gap-1 shrink-0">
@@ -790,20 +1051,26 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
         </div>
       )}
 
+      {rewrapNote && (
+        <p className="shrink-0 px-3 sm:px-4 py-1.5 text-xs border-b border-slate-800 text-emerald-300 bg-emerald-500/[0.05]">
+          {rewrapNote}
+        </p>
+      )}
+
       {translateNote && (
         <p className={`shrink-0 px-3 sm:px-4 py-1.5 text-xs border-b border-slate-800 ${translateNote.error ? 'text-amber-300' : 'text-slate-400'}`}>
           {translateNote.text}
         </p>
       )}
 
-      {showMyWords && <MyWordsPanel />}
+      {openTool === 'words' && <MyWordsPanel />}
 
-      {showTighten && project && onApplyProject && (
+      {openTool === 'tighten' && project && onApplyProject && (
         <TightenClipPanel project={project} onSeek={onSeek} onApplyProject={onApplyProject} />
       )}
 
       {/* Collapsible Bar 2: Batch Find & Replace Word Across All Captions */}
-      {showFindReplace && (
+      {openTool === 'find' && (
         <div className="shrink-0 px-3 sm:px-4 py-2 bg-panel-2 border-b border-slate-800 flex flex-wrap items-center gap-2">
           <span className="text-xs text-slate-300 font-medium">Find Word:</span>
           <input
@@ -875,7 +1142,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
             </p>
             <button
               type="button"
-              onClick={handleAddCaption}
+              onClick={handleAddFirstUrduLine}
               className="px-4 py-2 text-xs font-semibold bg-amber-500 text-on-accent rounded-lg hover:bg-amber-400 transition-colors"
             >
               Add First Urdu Line
@@ -1058,6 +1325,15 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                   >
                     <button
                       type="button"
+                      onClick={() => handleCleanUrdu(cap.id)}
+                      className="px-2 py-1 text-[11px] font-medium bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded transition-colors"
+                      title="Remove tatweel (ـ) and normalize Urdu punctuation"
+                    >
+                      Clean Urdu ✨
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => handleToggleFadeOut(cap.id)}
                       className={`px-2 py-1 text-[11px] font-medium rounded transition-colors ${
                         cap.fadeOut
@@ -1155,63 +1431,61 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                   />
                 </div>
 
-                {/* Quick Contextual Inline Urdu Marks & Ligatures Tray */}
-                {(focusedCapId === cap.id || activeCaption?.id === cap.id) && (
-                  <div
-                    className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-xs bg-slate-900/60 p-1.5 rounded-md border border-slate-800/80"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <div className="flex flex-wrap items-center gap-1" dir="rtl">
-                      {[
-                        { ch: 'ؔ', name: 'تخلص (Takhallus)' },
-                        { ch: 'ؐ', name: 'صلّی اللہ علیہ والہ وسلّم' },
-                        { ch: 'ؑ', name: 'علیہ السلام' },
-                        { ch: 'ؓ', name: 'رضی اللہ عنہ' },
-                        { ch: 'ء', name: 'ہمزہ (Hamza)' },
-                        { ch: 'ۂ', name: 'ۂ (He Hamza)' },
-                        { ch: 'ں', name: 'نون غنہ' },
-                        { ch: '\u0651', name: 'تشدید' },
-                        { ch: '\u064E', name: 'زبر' },
-                        { ch: '\u0650', name: 'زیر' },
-                        { ch: '\u064F', name: 'پیش' },
-                      ].map(({ ch, name }) => (
-                        <button
-                          key={name}
-                          type="button"
-                          onClick={() => handleInsertChar(ch)}
-                          className="min-w-6 h-6 px-1.5 flex items-center justify-center text-xs font-urdu bg-app hover:bg-amber-500/20 text-slate-300 hover:text-amber-200 border border-slate-800 rounded transition-colors"
-                          title={`Insert ${name}`}
-                        >
-                          {ch === '\u0651' ? 'ـّـ' : ch === '\u064E' ? 'ـَـ' : ch === '\u0650' ? 'ـِـ' : ch === '\u064F' ? 'ـُـ' : ch}
-                        </button>
-                      ))}
+                {/* Non-destructive secondary language tracks (Urdu / English / Arabic / Other) */}
+                {(() => {
+                  const src = inferSourceTrack(project?.style, captions);
+                  const activeTracks = activeTracksFromStyle(project?.style, captions);
+                  const editableTracks = CAPTION_TRACK_ORDER.filter((t) => {
+                    if (t === src) return false;
+                    return (
+                      activeTracks.includes(t) ||
+                      Boolean(getCaptionTrackText(cap, t, project?.style, src))
+                    );
+                  });
+                  if (editableTracks.length === 0) return null;
+                  return (
+                    <div className="mt-2 space-y-1.5" onClick={(e) => e.stopPropagation()}>
+                      {editableTracks.map((track) => {
+                        const val = getCaptionTrackText(cap, track, project?.style, src);
+                        const rtl = track === 'ar' || track === 'ur' || (Boolean(val) && isRtlScript(val));
+                        const label =
+                          track === 'other' && project?.style.translationLanguage
+                            ? project.style.translationLanguage
+                            : CAPTION_TRACK_LABELS[track].label;
+                        const shortTag = CAPTION_TRACK_LABELS[track].short;
+                        return (
+                          <div key={track} className="flex items-center gap-1.5">
+                            <span
+                              className={`shrink-0 px-1.5 py-0.5 text-[10px] font-semibold rounded border ${
+                                activeTracks.includes(track)
+                                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                                  : 'border-slate-700 bg-panel text-slate-400'
+                              }`}
+                              title={`${label} track`}
+                            >
+                              {shortTag}
+                            </span>
+                            <input
+                              type="text"
+                              dir={rtl ? 'rtl' : 'ltr'}
+                              value={val}
+                              onChange={(e) =>
+                                onUpdateCaptions(
+                                  setTrackTranslation(captions, cap.id, track, e.target.value, project?.style)
+                                )
+                              }
+                              aria-label={`${label} track for line ${idx + 1}`}
+                              placeholder={`${label} line…`}
+                              className={`w-full px-3 py-1 bg-app border border-slate-800 focus:border-amber-500/70 rounded-lg text-sm text-ink placeholder-slate-600 focus:outline-none transition-colors ${
+                                rtl ? 'font-urdu text-base' : ''
+                              }`}
+                            />
+                          </div>
+                        );
+                      })}
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleCleanUrdu(cap.id)}
-                      className="px-2 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-medium transition-colors"
-                      title="Remove tatweel (ـ) and normalize Urdu punctuation"
-                    >
-                      Clean Urdu ✨
-                    </button>
-                  </div>
-                )}
-
-                {/* Translation (second line in the video); shown for every line once any line has one */}
-                {(translatedCount > 0 || !!cap.translation) && (
-                  <div className="mt-2" onClick={(e) => e.stopPropagation()}>
-                    <input
-                      type="text"
-                      dir="auto"
-                      value={cap.translation ?? ''}
-                      onChange={(e) => onUpdateCaptions(setTranslation(captions, cap.id, e.target.value))}
-                      aria-label={`Translation (${project?.style.translationLanguage || translateLanguage})`}
-                      placeholder={`Translation (${project?.style.translationLanguage || translateLanguage})`}
-                      className="w-full px-3 py-1.5 bg-app border border-slate-800 focus:border-amber-500/70 rounded-lg text-sm text-ink placeholder-slate-600 focus:outline-none transition-colors"
-                    />
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Row 3: Interactive Word Chips — Click ANY word to correct it or replace across all lines */}
                 {tokens.length > 0 && (
@@ -1224,6 +1498,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                     {tokens.map((wordText, wIdx) => {
                       const wordMeta = cap.words?.[wIdx];
                       const isLowConf = (wordMeta?.confidence ?? 0.95) < 0.85;
+                      const isEmphasized = wordMeta?.emphasis === true;
                       const isEditingThisChip =
                         editingWordChip?.capIdx === idx &&
                         editingWordChip?.wordIdx === wIdx;
@@ -1233,7 +1508,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                           {isEditingThisChip ? (
                             <div
                               dir="ltr"
-                              className="inline-flex items-center gap-1 bg-slate-900 border border-amber-500 rounded-md px-1.5 py-0.5"
+                              className="inline-flex flex-wrap items-center gap-1 bg-slate-900 border border-amber-500 rounded-md px-1.5 py-0.5"
                             >
                               <input
                                 type="text"
@@ -1276,6 +1551,24 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                               </button>
                               <button
                                 type="button"
+                                aria-pressed={isEmphasized}
+                                onClick={() => handleToggleWordEmphasis(idx, wIdx)}
+                                className={`px-1.5 py-0.5 text-[10px] font-medium rounded border transition-colors flex items-center gap-0.5 ${
+                                  isEmphasized
+                                    ? 'bg-amber-500/25 text-amber-200 border-amber-400/60'
+                                    : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-amber-500/40 hover:text-amber-200'
+                                }`}
+                                title={
+                                  isEmphasized
+                                    ? 'Remove permanent color highlight from this word'
+                                    : 'Highlight this word permanently in the accent color'
+                                }
+                              >
+                                <span aria-hidden="true">★</span>
+                                Highlight
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => {
                                   const word = editingWordChip.value.trim();
                                   if (!word) return;
@@ -1310,32 +1603,27 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                                 });
                               }}
                               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs transition-colors ${
-                                isLowConf
+                                isEmphasized
+                                  ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 border border-amber-400/55 border-b-2 border-b-amber-400'
+                                  : isLowConf
                                   ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/35'
                                   : 'bg-slate-800/60 hover:bg-slate-700/80 text-slate-300 border border-transparent hover:border-slate-600'
                               }`}
-                              title="Click to edit this word (or replace across all lines)"
+                              title={
+                                isEmphasized
+                                  ? 'Highlighted word (permanent accent color) — click to edit'
+                                  : 'Click to edit this word (or replace across all lines)'
+                              }
                             >
-                              <span className="font-urdu text-sm">{wordText}</span>
-                              {wordMeta?.end !== undefined && wordMeta?.start !== undefined && (
-                                <span className="text-[9px] text-slate-400 font-mono tracking-tighter px-0.5 rounded bg-black/30" dir="ltr">
-                                  {(wordMeta.end - wordMeta.start).toFixed(1)}s
+                              {isEmphasized && (
+                                <span className="text-[10px] leading-none text-amber-300 shrink-0" aria-hidden="true">
+                                  ★
                                 </span>
                               )}
+                              <span className="font-urdu text-sm">{wordText}</span>
                               {isLowConf && (
                                 <AlertTriangle className="w-2.5 h-2.5 text-amber-400 shrink-0" />
                               )}
-                            </button>
-                          )}
-
-                          {wIdx < tokens.length - 1 && (
-                            <button
-                              type="button"
-                              onClick={() => handleSplitAtWordIndex(idx, wIdx)}
-                              className="px-1 py-0.5 text-[11px] text-slate-500 hover:text-amber-400 hover:bg-amber-500/10 rounded transition-colors"
-                              title="Split line here"
-                            >
-                              ✂
                             </button>
                           )}
                         </React.Fragment>

@@ -236,4 +236,38 @@ describe('multi-track non-destructive language layers', () => {
     assert.equal(trackFontScale({ trackScales: { ar: 0.1, en: 5 } }, 'ar'), 0.5);
     assert.equal(trackFontScale({ trackScales: { ar: 0.1, en: 5 } }, 'en'), 2);
   });
+
+  it('supports English as sourceTrack with Urdu translation or Urdu-only output', () => {
+    const enStyle: StyleConfig = {
+      preset: 'midnight-poetry',
+      retro: false,
+      emojiBlink: true,
+      emojis: '✨',
+      credit: '',
+      playLabel: false,
+      roundedFrame: false,
+      position: 0.65,
+      fontFamily: 'Plus Jakarta Sans',
+      sourceTrack: 'en',
+      grading: { scanlines: 0, scanlineCount: 0, scanlineSoftness: 0, tapeDamage: 0, tapeTracking: 0, tapeSpeed: 0, tapeNoise: 0, chromaBleed: 0, chromaticAberration: 0, filmArtifacts: 0, vignette: 0 },
+    };
+    const enCaps: Caption[] = [{ id: 'e1', start: 0, end: 2, text: 'Hello everyone', fadeOut: false }];
+    const withUr = mergeTrackTranslations(enCaps, [{ id: 'e1', translation: 'سب کو سلام' }], 'Urdu', enStyle);
+
+    assert.deepEqual(
+      resolveCaptionTrackLines(withUr[0], { ...enStyle, captionTracks: ['en'] }).map((l) => [l.track, l.text]),
+      [['en', 'Hello everyone']]
+    );
+    assert.deepEqual(
+      resolveCaptionTrackLines(withUr[0], { ...enStyle, captionTracks: ['ur', 'en'] }).map((l) => [l.track, l.text]),
+      [
+        ['ur', 'سب کو سلام'],
+        ['en', 'Hello everyone'],
+      ]
+    );
+    assert.deepEqual(
+      resolveCaptionTrackLines(withUr[0], { ...enStyle, captionTracks: ['ur'] }).map((l) => [l.track, l.text]),
+      [['ur', 'سب کو سلام']]
+    );
+  });
 });

@@ -143,188 +143,203 @@ export const TitleCardControls: React.FC<TitleCardControlsProps> = ({
             </div>
           </div>
 
-          {/* Rectangle Bar Underneath */}
-          <div className="p-3 bg-panel border border-slate-800 rounded-lg space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-200 flex items-center gap-1.5">
-                <Square className="w-3.5 h-3.5 text-amber-400" />
-                Rectangle Bar Behind Text
+          {/* Bar & Position (folded into <details> so card is compact by default) */}
+          <details className="p-3 bg-panel border border-slate-800 rounded-lg">
+            <summary className="text-xs font-medium text-slate-200 cursor-pointer select-none flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5">
+                <Move className="w-3.5 h-3.5 text-amber-400" />
+                <span>Bar &amp; Position</span>
               </span>
-              <input
-                type="checkbox"
-                checked={barOn}
-                onChange={(e) => patch({ titleBar: e.target.checked })}
-                aria-label="Rectangle Bar Behind Text"
-                className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0 cursor-pointer"
-              />
-            </div>
+              <span className="text-[10px] text-slate-400 font-normal">
+                {barOn ? 'Bar On' : 'Bar Off'} · {Math.round(posX * 100)}%, {Math.round(posY * 100)}%
+              </span>
+            </summary>
 
-            {barOn && (
-              <div className="pt-2 space-y-2.5 border-t border-slate-800/80">
-                <div>
-                  <p className="text-[11px] text-slate-400 mb-1.5">Bar colour</p>
-                  <Swatches
-                    colors={BAR_COLORS}
-                    value={barColor}
-                    onChange={(hex) => patch({ titleBarColor: hex })}
-                    ariaLabel="Custom rectangle bar color"
+            <div className="pt-3 mt-2.5 border-t border-slate-800/80 space-y-3">
+              {/* Rectangle Bar Underneath */}
+              <div className="p-2.5 bg-app border border-slate-800 rounded-lg space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-200 flex items-center gap-1.5">
+                    <Square className="w-3.5 h-3.5 text-amber-400" />
+                    Rectangle Bar Behind Text
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={barOn}
+                    onChange={(e) => patch({ titleBar: e.target.checked })}
+                    aria-label="Rectangle Bar Behind Text"
+                    className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0 cursor-pointer"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex justify-between text-[11px] mb-1">
-                      <span className="text-slate-400">Bar opacity</span>
-                      <span className="font-mono text-slate-300">{Math.round(barOpacity * 100)}%</span>
+                {barOn && (
+                  <div className="pt-2 space-y-2.5 border-t border-slate-800/80">
+                    <div>
+                      <p className="text-[11px] text-slate-400 mb-1.5">Bar colour</p>
+                      <Swatches
+                        colors={BAR_COLORS}
+                        value={barColor}
+                        onChange={(hex) => patch({ titleBarColor: hex })}
+                        ariaLabel="Custom rectangle bar color"
+                      />
                     </div>
-                    <input
-                      type="range"
-                      min={0.2}
-                      max={1}
-                      step={0.05}
-                      value={barOpacity}
-                      onChange={(e) => patch({ titleBarOpacity: parseFloat(e.target.value) })}
-                      aria-label="Title bar opacity"
-                      className="w-full accent-amber-500 cursor-pointer"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] mb-1">
-                      <span className="text-slate-400">Corner radius</span>
-                      <span className="font-mono text-slate-300">{barRadius}px</span>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <div className="flex justify-between text-[11px] mb-1">
+                          <span className="text-slate-400">Bar opacity</span>
+                          <span className="font-mono text-slate-300">{Math.round(barOpacity * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={1}
+                          step={0.05}
+                          value={barOpacity}
+                          onChange={(e) => patch({ titleBarOpacity: parseFloat(e.target.value) })}
+                          aria-label="Title bar opacity"
+                          className="w-full accent-amber-500 cursor-pointer"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[11px] mb-1">
+                          <span className="text-slate-400">Corner radius</span>
+                          <span className="font-mono text-slate-300">{barRadius}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={36}
+                          step={2}
+                          value={barRadius}
+                          onChange={(e) => patch({ titleBarRadius: parseInt(e.target.value, 10) })}
+                          aria-label="Title bar corner radius"
+                          className="w-full accent-amber-500 cursor-pointer"
+                        />
+                      </div>
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={36}
-                      step={2}
-                      value={barRadius}
-                      onChange={(e) => patch({ titleBarRadius: parseInt(e.target.value, 10) })}
-                      aria-label="Title bar corner radius"
-                      className="w-full accent-amber-500 cursor-pointer"
-                    />
+
+                    <div>
+                      <div className="flex justify-between text-[11px] mb-1">
+                        <span className="text-slate-400">Bar padding</span>
+                        <span className="font-mono text-slate-300">{barPadding}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={12}
+                        max={80}
+                        step={2}
+                        value={barPadding}
+                        onChange={(e) => patch({ titleBarPadding: parseInt(e.target.value, 10) })}
+                        aria-label="Title bar horizontal padding"
+                        className="w-full accent-amber-500 cursor-pointer"
+                      />
+                    </div>
                   </div>
+                )}
+              </div>
+
+              {/* Position Controls */}
+              <div className="p-2.5 bg-app border border-slate-800 rounded-lg space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-200 flex items-center gap-1.5">
+                    <Move className="w-3.5 h-3.5 text-amber-400" />
+                    Title Position
+                  </span>
+                  {(ov.titlePositionY !== undefined || ov.titlePositionX !== undefined) && (
+                    <button
+                      type="button"
+                      onClick={() => patch({ titlePositionY: undefined, titlePositionX: undefined })}
+                      className="text-[11px] text-amber-400 hover:underline"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { label: 'Top (18%)', pos: 0.18 },
+                    { label: 'Center (50%)', pos: 0.5 },
+                    { label: 'Bottom (78%)', pos: 0.78 },
+                  ].map((p) => {
+                    const active = ov.titlePositionY !== undefined && Math.abs(ov.titlePositionY - p.pos) < 0.04;
+                    return (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => patch({ titlePositionY: p.pos })}
+                        className={`py-1 text-[11px] rounded-md border font-medium transition-colors ${
+                          active
+                            ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
+                            : 'bg-panel border-slate-800 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div>
                   <div className="flex justify-between text-[11px] mb-1">
-                    <span className="text-slate-400">Bar padding</span>
-                    <span className="font-mono text-slate-300">{barPadding}px</span>
+                    <span className="text-slate-400">Vertical height (Y)</span>
+                    <span className="font-mono text-slate-300">{Math.round(posY * 100)}%</span>
                   </div>
                   <input
                     type="range"
-                    min={12}
-                    max={80}
-                    step={2}
-                    value={barPadding}
-                    onChange={(e) => patch({ titleBarPadding: parseInt(e.target.value, 10) })}
-                    aria-label="Title bar horizontal padding"
+                    min={0.1}
+                    max={0.9}
+                    step={0.01}
+                    value={posY}
+                    onChange={(e) => patch({ titlePositionY: parseFloat(e.target.value) })}
+                    aria-label="Title vertical position"
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] mb-1">
+                    <span className="text-slate-400">Horizontal position (X)</span>
+                    <span className="font-mono text-slate-300">{Math.round(posX * 100)}%</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 mb-1.5">
+                    {[
+                      { label: 'Left', pos: 0.25, icon: <AlignLeft className="w-3 h-3" /> },
+                      { label: 'Center', pos: 0.5, icon: <AlignCenter className="w-3 h-3" /> },
+                      { label: 'Right', pos: 0.75, icon: <AlignRight className="w-3 h-3" /> },
+                    ].map((h) => {
+                      const active = Math.abs(posX - h.pos) < 0.04;
+                      return (
+                        <button
+                          key={h.label}
+                          type="button"
+                          onClick={() => patch({ titlePositionX: h.pos })}
+                          className={`flex-1 py-1 text-[11px] rounded border transition-colors flex items-center justify-center gap-1 ${
+                            active
+                              ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
+                              : 'bg-panel border-slate-800 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          {h.icon} {h.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={0.9}
+                    step={0.01}
+                    value={posX}
+                    onChange={(e) => patch({ titlePositionX: parseFloat(e.target.value) })}
+                    aria-label="Title horizontal position"
                     className="w-full accent-amber-500 cursor-pointer"
                   />
                 </div>
               </div>
-            )}
-          </div>
-
-          {/* Position Controls */}
-          <div className="p-3 bg-panel border border-slate-800 rounded-lg space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-200 flex items-center gap-1.5">
-                <Move className="w-3.5 h-3.5 text-amber-400" />
-                Title Position
-              </span>
-              {(ov.titlePositionY !== undefined || ov.titlePositionX !== undefined) && (
-                <button
-                  type="button"
-                  onClick={() => patch({ titlePositionY: undefined, titlePositionX: undefined })}
-                  className="text-[11px] text-amber-400 hover:underline"
-                >
-                  Reset
-                </button>
-              )}
             </div>
-
-            <div className="grid grid-cols-3 gap-1.5">
-              {[
-                { label: 'Top (18%)', pos: 0.18 },
-                { label: 'Center (50%)', pos: 0.5 },
-                { label: 'Bottom (78%)', pos: 0.78 },
-              ].map((p) => {
-                const active = ov.titlePositionY !== undefined && Math.abs(ov.titlePositionY - p.pos) < 0.04;
-                return (
-                  <button
-                    key={p.label}
-                    type="button"
-                    onClick={() => patch({ titlePositionY: p.pos })}
-                    className={`py-1 text-[11px] rounded-md border font-medium transition-colors ${
-                      active
-                        ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
-                        : 'bg-app border-slate-800 text-slate-300 hover:border-slate-700'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div>
-              <div className="flex justify-between text-[11px] mb-1">
-                <span className="text-slate-400">Vertical height (Y)</span>
-                <span className="font-mono text-slate-300">{Math.round(posY * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                min={0.1}
-                max={0.9}
-                step={0.01}
-                value={posY}
-                onChange={(e) => patch({ titlePositionY: parseFloat(e.target.value) })}
-                aria-label="Title vertical position"
-                className="w-full accent-amber-500 cursor-pointer"
-              />
-            </div>
-
-            <div>
-              <div className="flex justify-between text-[11px] mb-1">
-                <span className="text-slate-400">Horizontal position (X)</span>
-                <span className="font-mono text-slate-300">{Math.round(posX * 100)}%</span>
-              </div>
-              <div className="flex items-center gap-1.5 mb-1.5">
-                {[
-                  { label: 'Left', pos: 0.25, icon: <AlignLeft className="w-3 h-3" /> },
-                  { label: 'Center', pos: 0.5, icon: <AlignCenter className="w-3 h-3" /> },
-                  { label: 'Right', pos: 0.75, icon: <AlignRight className="w-3 h-3" /> },
-                ].map((h) => {
-                  const active = Math.abs(posX - h.pos) < 0.04;
-                  return (
-                    <button
-                      key={h.label}
-                      type="button"
-                      onClick={() => patch({ titlePositionX: h.pos })}
-                      className={`flex-1 py-1 text-[11px] rounded border transition-colors flex items-center justify-center gap-1 ${
-                        active
-                          ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
-                          : 'bg-app border-slate-800 text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      {h.icon} {h.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <input
-                type="range"
-                min={0.1}
-                max={0.9}
-                step={0.01}
-                value={posX}
-                onChange={(e) => patch({ titlePositionX: parseFloat(e.target.value) })}
-                aria-label="Title horizontal position"
-                className="w-full accent-amber-500 cursor-pointer"
-              />
-            </div>
-          </div>
+          </details>
 
           {/* Duration */}
           <div className="space-y-1.5">

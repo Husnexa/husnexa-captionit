@@ -101,12 +101,17 @@ export function languageNameForTrack(track: CaptionTrackId, fallbackOther = 'Eng
   return fallbackOther;
 }
 
-/** Infers whether `caption.text` holds Arabic recitation, Urdu/Punjabi, or another language. */
+/** Infers whether `caption.text` holds Arabic recitation, Urdu/Punjabi, English, or another language. */
 export function inferSourceTrack(
   style?: Pick<StyleConfig, 'sourceTrack' | 'translationLanguage'>,
   captions: Pick<Caption, 'text' | 'verseRef' | 'translations'>[] = []
-): 'ar' | 'ur' | 'other' {
-  if (style?.sourceTrack === 'ar' || style?.sourceTrack === 'ur' || style?.sourceTrack === 'other') {
+): 'ar' | 'ur' | 'en' | 'other' {
+  if (
+    style?.sourceTrack === 'ar' ||
+    style?.sourceTrack === 'ur' ||
+    style?.sourceTrack === 'en' ||
+    style?.sourceTrack === 'other'
+  ) {
     return style.sourceTrack;
   }
   const sample = captions.slice(0, 8);
@@ -118,9 +123,9 @@ export function inferSourceTrack(
   return 'ur';
 }
 
-function legacyTranslationTrack(source: 'ar' | 'ur' | 'other', translationLanguage?: string): CaptionTrackId {
+function legacyTranslationTrack(source: 'ar' | 'ur' | 'en' | 'other', translationLanguage?: string): CaptionTrackId {
   if (translationLanguage?.trim()) return targetTrackForLanguage(translationLanguage);
-  return source === 'ar' ? 'ur' : 'en';
+  return source === 'ar' || source === 'en' ? 'ur' : 'en';
 }
 
 /** Reads the text for a specific language track from a caption (non-destructively). */
@@ -128,7 +133,7 @@ export function getCaptionTrackText(
   caption: Pick<Caption, 'text' | 'translation' | 'translations' | 'verseRef'>,
   track: CaptionTrackId,
   style?: Pick<StyleConfig, 'sourceTrack' | 'translationLanguage'>,
-  sourceHint?: 'ar' | 'ur' | 'other'
+  sourceHint?: 'ar' | 'ur' | 'en' | 'other'
 ): string {
   const fromMap = caption.translations?.[track]?.trim();
   if (fromMap) return fromMap;
@@ -143,7 +148,7 @@ export function hasTrackText(
   captions: Pick<Caption, 'text' | 'translation' | 'translations' | 'verseRef'>[],
   track: CaptionTrackId,
   style?: Pick<StyleConfig, 'sourceTrack' | 'translationLanguage'>,
-  sourceHint?: 'ar' | 'ur' | 'other'
+  sourceHint?: 'ar' | 'ur' | 'en' | 'other'
 ): boolean {
   const src = sourceHint ?? inferSourceTrack(style, captions);
   return captions.some((c) => Boolean(getCaptionTrackText(c, track, style, src)));
@@ -168,7 +173,7 @@ export function activeTracksFromStyle(
 export function resolveCaptionTrackLines(
   caption: Pick<Caption, 'text' | 'translation' | 'translations' | 'verseRef'>,
   style?: Pick<StyleConfig, 'captionTracks' | 'showTranslation' | 'translationLanguage' | 'sourceTrack'>,
-  sourceHint?: 'ar' | 'ur' | 'other'
+  sourceHint?: 'ar' | 'ur' | 'en' | 'other'
 ): ResolvedCaptionLine[] {
   const src = sourceHint ?? inferSourceTrack(style, [caption]);
   const explicit = normalizeTrackList(style?.captionTracks);

@@ -13,8 +13,8 @@ export interface TimedItem {
   maxEnd?: number;
 }
 
-/** Captions, emojis, blur, title, footage/pictures, voice-over and music. */
-export type TrackId = 'cap' | 'emo' | 'blur' | 'title' | 'vid' | 'voc' | 'mus';
+/** Captions, custom captions, emojis, blur, title, footage/pictures, voice-over and music. */
+export type TrackId = 'cap' | 'custom' | 'emo' | 'blur' | 'title' | 'vid' | 'voc' | 'mus';
 export type DragMode = 'move' | 'left' | 'right';
 
 /** Identifies a block on a track, e.g. "cap:abc". */
@@ -169,7 +169,7 @@ export function duplicateAfter(
   const groupStart = Math.min(...chosen.map((c) => c.item.start));
   const groupEnd = Math.max(...chosen.map((c) => c.item.end));
   const shift = groupEnd - groupStart;
-  const out: Record<TrackId, { from: string; start: number; end: number; id: string }[]> = { cap: [], emo: [], blur: [], title: [], vid: [], voc: [], mus: [] };
+  const out: Record<TrackId, { from: string; start: number; end: number; id: string }[]> = { cap: [], custom: [], emo: [], blur: [], title: [], vid: [], voc: [], mus: [] };
   for (const { track, item } of chosen) {
     const start = round2(item.start + shift);
     const end = round2(item.end + shift);
@@ -330,6 +330,8 @@ function isTrackLocked(layers: LayerSettings | undefined, track: TrackId): boole
   switch (track) {
     case 'cap':
       return !!layers?.captions?.locked;
+    case 'custom':
+      return !!layers?.customCaptions?.locked;
     case 'emo':
       return !!layers?.emojis?.locked;
     case 'title':

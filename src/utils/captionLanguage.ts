@@ -4,10 +4,11 @@
  * so the app asks for it on every upload instead of guessing.
  */
 
-export type CaptionLanguage = 'ur' | 'pa-Arab' | 'pa-Guru' | 'quran' | 'ar-dua' | 'hi' | 'auto' | 'pa';
+export type CaptionLanguage = 'ur' | 'en' | 'pa-Arab' | 'pa-Guru' | 'quran' | 'ar-dua' | 'hi' | 'auto' | 'pa';
 
 export const CAPTION_LANGUAGES: { id: CaptionLanguage; label: string; native: string; hint: string }[] = [
   { id: 'ur', label: 'Urdu', native: 'اردو', hint: 'Urdu speech, written in Urdu script' },
+  { id: 'en', label: 'English', native: 'EN', hint: 'English speech, written in English' },
   { id: 'pa-Arab', label: 'Punjabi (Shahmukhi)', native: 'پنجابی', hint: 'Punjabi speech in Urdu-style script' },
   { id: 'pa-Guru', label: 'Punjabi (Gurmukhi)', native: 'ਪੰਜਾਬੀ', hint: 'Punjabi speech in Gurmukhi script' },
   { id: 'quran', label: 'Quran Tilawat', native: 'تلاوتِ قرآن', hint: 'Verified Quran text, Urdu translation, ayah numbers' },

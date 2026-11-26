@@ -25,8 +25,10 @@ describe('caption language', () => {
 
   it('knows the saved language ids and names them', () => {
     assert.ok(isCaptionLanguage('quran'));
+    assert.ok(isCaptionLanguage('en'));
     assert.ok(isCaptionLanguage('pa'), 'old projects may say pa');
-    assert.ok(!isCaptionLanguage('en'));
+    assert.ok(!isCaptionLanguage('xx'));
+    assert.equal(languageLabel('en'), 'English');
     assert.equal(languageLabel('ar-dua'), 'Arabic Dua / Naat');
     assert.equal(languageLabel(undefined), null);
   });

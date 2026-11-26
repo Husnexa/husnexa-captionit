@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Upload,
   Search,
@@ -12,6 +12,9 @@ import {
   ExternalLink,
   KeyRound,
   Wand2,
+  Play,
+  Eye,
+  X,
 } from 'lucide-react';
 import type { CaptionsProject, MediaItem } from '../types/studio';
 import {
@@ -159,6 +162,25 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
   const [searching, setSearching] = useState(false);
   const [importing, setImporting] = useState<string | null>(null);
   const [stockError, setStockError] = useState('');
+  const [previewStock, setPreviewStock] = useState<StockResult | null>(null);
+  const previewDialogRef = useRef<HTMLDialogElement | null>(null);
+  const pressedOutsideRef = useRef(false);
+  const previewTitleId = useId();
+
+  useEffect(() => {
+    const dialog = previewDialogRef.current;
+    if (!dialog) return;
+    if (previewStock) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [previewStock]);
+
+  const isOutsideDialog = (e: React.PointerEvent<HTMLDialogElement>, dialog: HTMLDialogElement) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
 
   const saveKey = async () => {
     setKeyBusy(true);
@@ -186,12 +208,13 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
     onPexelsKeyChange(Boolean(data.pexelsApiKeyConfigured));
   };
 
-  const search = async (nextPage = 1) => {
-    if (!query.trim()) return;
+  const search = async (nextPage = 1, overrideQuery?: string) => {
+    const q = (overrideQuery ?? query).trim();
+    if (!q) return;
     setSearching(true);
     setStockError('');
     try {
-      const params = new URLSearchParams({ q: query.trim(), type: stockType, page: String(nextPage), ...(orientation ? { orientation } : {}) });
+      const params = new URLSearchParams({ q, type: stockType, page: String(nextPage), ...(orientation ? { orientation } : {}) });
       const res = await fetch(`/api/stock/pexels?${params}`);
       const data = await res.json();
       if (!res.ok) {
@@ -208,7 +231,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
     }
   };
 
-  const importStock = async (r: StockResult) => {
+  const importStock = async (r: StockResult): Promise<boolean> => {
     setImporting(r.id);
     try {
       const res = await fetch(`/api/jobs/${jobId}/stock-import`, {
@@ -227,8 +250,10 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
       if (!res.ok || !data.media) throw new Error(data.error || 'Could not download it');
       const item = data.media as MediaItem;
       addToTimeline(item, 'video', addToLibrary(project, item));
+      return true;
     } catch (err: any) {
       showMessage(err?.message || 'Could not add it', 'error');
+      return false;
     } finally {
       setImporting(null);
     }
@@ -242,8 +267,8 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
     if (m.kind === 'image') return <img src={m.url} alt="" className="h-full w-full object-cover" loading="lazy" />;
     if (m.kind === 'video') return <video src={`${m.url}#t=0.5`} muted preload="metadata" className="h-full w-full object-cover" />;
     return (
-      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-fuchsia-900/50 to-rose-900/40">
-        <Music className="h-6 w-6 text-fuchsia-300" />
+      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-fuchsia-500/20 to-rose-500/20">
+        <Music className="h-6 w-6 text-fuchsia-500" />
       </div>
     );
   };
@@ -297,12 +322,6 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
           >
             <Upload className="h-5 w-5 text-amber-400" />
             <p className="text-xs text-slate-300">Drop videos, pictures, a voice-over or music here</p>
-            <div className="flex flex-wrap justify-center items-center gap-1.5 my-0.5">
-              <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">🎬 Video</span>
-              <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">🎵 Music</span>
-              <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">🎙️ Voiceover</span>
-              <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">🖼️ Image</span>
-            </div>
             <button type="button" onClick={() => fileInputRef.current?.click()} className={btn}>
               <Plus className="h-3.5 w-3.5" /> Choose files
             </button>
@@ -457,19 +476,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                     type="button"
                     onClick={() => {
                       setQuery(tag);
-                      const params = new URLSearchParams({ q: tag, type: stockType, page: '1', ...(orientation ? { orientation } : {}) });
-                      setSearching(true);
-                      fetch(`/api/stock/pexels?${params}`)
-                        .then((res) => res.json())
-                        .then((data) => {
-                          if (data.results) {
-                            setResults(data.results);
-                            setPage(1);
-                            setHasMore(Boolean(data.hasMore));
-                          }
-                        })
-                        .catch(() => {})
-                        .finally(() => setSearching(false));
+                      void search(1, tag);
                     }}
                     className="text-[10px] px-2 py-0.5 rounded bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700/60 transition-colors"
                   >
@@ -483,8 +490,18 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                 {results.map((r) => (
                   <li key={r.id} className="group relative overflow-hidden rounded-lg border border-slate-800 bg-black">
                     <img src={r.thumb} alt="" loading="lazy" className="aspect-video h-full w-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setPreviewStock(r)}
+                      aria-label={`Preview ${r.kind === 'video' ? 'video' : 'photo'} by ${r.credit.replace(/ on Pexels$/, '')}`}
+                      title={r.kind === 'video' ? 'Preview video' : 'Preview photo'}
+                      className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white transition-colors hover:bg-black/90 focus-visible:outline-2 focus-visible:outline-amber-400"
+                    >
+                      {r.kind === 'video' ? <Play className="h-2.5 w-2.5 fill-current" /> : <Eye className="h-2.5 w-2.5" />}
+                      <span>Preview</span>
+                    </button>
                     <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-1 bg-gradient-to-t from-black/85 to-transparent p-1.5">
-                      <span className="truncate text-[10px] text-slate-300">
+                      <span className="truncate text-[10px] text-white/90">
                         {r.kind === 'video' ? `${formatDuration(r.duration)} · ` : ''}
                         {r.credit.replace(/ on Pexels$/, '')}
                       </span>
@@ -518,6 +535,108 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
           )}
         </div>
       )}
+
+      <dialog
+        ref={previewDialogRef}
+        aria-labelledby={previewTitleId}
+        onClose={() => setPreviewStock(null)}
+        onPointerDown={(e) => {
+          if (!('closedBy' in HTMLDialogElement.prototype)) {
+            pressedOutsideRef.current = isOutsideDialog(e, e.currentTarget);
+          }
+        }}
+        onPointerUp={(e) => {
+          if (!('closedBy' in HTMLDialogElement.prototype) && pressedOutsideRef.current && isOutsideDialog(e, e.currentTarget)) {
+            e.currentTarget.close();
+          }
+          pressedOutsideRef.current = false;
+        }}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        className="m-auto w-[min(92vw,42rem)] max-w-2xl border-0 bg-transparent p-0 text-ink shadow-2xl"
+      >
+        {previewStock && (
+          <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-700 bg-panel">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-800 bg-app/80 px-4 py-3">
+              <div className="min-w-0">
+                <h1 id={previewTitleId} className="truncate text-sm font-semibold text-ink">
+                  {previewStock.credit}
+                </h1>
+                <p className="text-[11px] text-slate-400">
+                  {previewStock.kind === 'video' ? 'Stock Video' : 'Stock Photo'}
+                  {previewStock.kind === 'video' && previewStock.duration > 0 ? ` · ${formatDuration(previewStock.duration)}` : ''}
+                  {previewStock.width > 0 && previewStock.height > 0 ? ` · ${previewStock.width}×${previewStock.height}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setPreviewStock(null)}
+                aria-label="Close preview"
+                className="shrink-0 rounded-lg border border-slate-700 bg-app p-1.5 text-slate-300 transition-colors hover:bg-slate-800 hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-center bg-black p-2">
+              {previewStock.kind === 'video' ? (
+                <video
+                  key={previewStock.id}
+                  controls
+                  autoPlay
+                  muted
+                  playsInline
+                  poster={previewStock.thumb || undefined}
+                  src={previewStock.downloadUrl}
+                  className="max-h-[58vh] w-full rounded-lg object-contain"
+                />
+              ) : (
+                <img
+                  src={previewStock.downloadUrl || previewStock.thumb}
+                  alt={previewStock.credit}
+                  className="max-h-[58vh] w-full rounded-lg object-contain"
+                />
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-app/80 px-4 py-3">
+              <a
+                href={previewStock.pageUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
+              >
+                <span>View on Pexels</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={importing !== null}
+                  onClick={() => {
+                    void importStock(previewStock).then((ok) => {
+                      if (ok) setPreviewStock(null);
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-on-accent hover:bg-amber-400 disabled:opacity-50"
+                >
+                  {importing === previewStock.id ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Adding…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Film className="h-3.5 w-3.5" />
+                      <span>Add to video</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </dialog>
     </div>
   );
 };

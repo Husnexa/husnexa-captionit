@@ -9,6 +9,8 @@ import { promisify } from 'util';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
+  ASPECT_DIMENSIONS,
+  AspectRatioPreset,
   AsrProviderId,
   CaptionsProject,
   DEFAULT_RETRO_GRADING,
@@ -33,7 +35,15 @@ import {
 import { createInitialSampleJobs, REFERENCE_PUNJABI_WORDS } from './src/utils/samplePresets';
 import { GeminiTimeoutError, geminiCallTimeoutMs, geminiQuotaResetsAt, isGeminiDailyLimitError, quotaDateKey, SlowModels, withGeminiTimeout } from './src/utils/geminiQuota';
 import { myWordsTag, sanitizeMyWords } from './src/utils/myWords';
-import { batchLines, normalizeTargetLanguage, parseTranslationReply, TranslationItem } from './src/utils/translation';
+import {
+  batchLines,
+  mergeTrackTranslations,
+  normalizeTargetLanguage,
+  normalizeTrackList,
+  parseTranslationReply,
+  stylePatchForTracks,
+  TranslationItem,
+} from './src/utils/translation';
 import {
   clampTime,
   parsePipePhrases,
@@ -66,7 +76,7 @@ const WAVEFORM_CACHE_ROOT = path.resolve(STORAGE_BASE, 'data', 'waveforms');
 const UPLOAD_ROOT = path.resolve(STORAGE_BASE, 'data', 'uploads');
 const FONT_ROOT = path.resolve(STORAGE_BASE, 'data', 'fonts');
 const BUNDLED_FONT_ROOT = path.resolve(process.env.UCS_APP_ROOT || process.cwd(), 'public', 'fonts');
-/** Tanzil Quran text + Urdu translation (public/quran, kept exactly as downloaded). */
+/** Tanzil Quran text + Urdu & English translations (public/quran, kept exactly as downloaded). */
 const QURAN_ROOT = path.resolve(process.env.UCS_APP_ROOT || process.cwd(), 'public', 'quran');
 let quranCorpus: QuranCorpus | null | undefined;
 function loadQuranCorpus(): QuranCorpus | null {
@@ -74,10 +84,14 @@ function loadQuranCorpus(): QuranCorpus | null {
   try {
     const text = fs.readFileSync(path.join(QURAN_ROOT, 'quran-uthmani.txt'), 'utf8');
     let translation = '';
+    let translationEn = '';
     try {
       translation = fs.readFileSync(path.join(QURAN_ROOT, 'ur.jalandhry.txt'), 'utf8');
     } catch {}
-    quranCorpus = buildQuranCorpus(text, translation);
+    try {
+      translationEn = fs.readFileSync(path.join(QURAN_ROOT, 'en.sahih.txt'), 'utf8');
+    } catch {}
+    quranCorpus = buildQuranCorpus(text, translation, translationEn);
     console.log(`Quran text loaded: ${quranCorpus.ayaStart.size} ayahs (Tanzil Project)`);
   } catch (err) {
     console.warn('Quran text (public/quran/quran-uthmani.txt) could not be read:', err);
@@ -103,7 +117,36 @@ try {
   }
 } catch {}
 
-type AppSettings = { tourSeen: boolean; lastJobId?: string; geminiApiKeyEncrypted?: string; pexelsApiKeyEncrypted?: string; whisperPythonPath?: string; whisperModel?: string; clearOnExit?: boolean; hideSamples?: boolean; customWords?: string[]; geminiUsage?: { date: string; calls: number; limitHitModels?: string[] } };
+type AppSettings = {
+  tourSeen: boolean;
+  lastJobId?: string;
+  geminiApiKeyEncrypted?: string;
+  pexelsApiKeyEncrypted?: string;
+  whisperPythonPath?: string;
+  whisperModel?: string;
+  clearOnExit?: boolean;
+  hideSamples?: boolean;
+  customWords?: string[];
+  geminiUsage?: { date: string; calls: number; limitHitModels?: string[] };
+  defaultCredit?: string;
+  defaultFont?: string;
+  defaultAspect?: AspectRatioPreset;
+  theme?: 'light' | 'dark';
+};
+
+const VALID_ASPECTS: ReadonlySet<AspectRatioPreset> = new Set(['original', '9:16', '1:1', '4:5', '16:9']);
+
+function isValidAspect(value: unknown): value is AspectRatioPreset {
+  return typeof value === 'string' && VALID_ASPECTS.has(value as AspectRatioPreset);
+}
+
+function isValidTheme(value: unknown): value is 'light' | 'dark' {
+  return value === 'light' || value === 'dark';
+}
+
+function sanitizeSettingString(value: unknown, maxLen: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, maxLen).trim() : '';
+}
 const defaultAppSettings: AppSettings = { tourSeen: process.env.UCS_TOUR_DEFAULT_SEEN === '1' };
 let appSettings: AppSettings = { ...defaultAppSettings };
 try {
@@ -609,6 +652,10 @@ function publicAppSettings() {
     customWords: myWords(),
     geminiCallsToday: geminiCallsToday(),
     geminiUsage: geminiUsageSummary(),
+    defaultCredit: sanitizeSettingString(appSettings.defaultCredit, 80),
+    defaultFont: sanitizeSettingString(appSettings.defaultFont, 80),
+    defaultAspect: isValidAspect(appSettings.defaultAspect) ? appSettings.defaultAspect : 'original',
+    theme: isValidTheme(appSettings.theme) ? appSettings.theme : 'light',
   };
 }
 
@@ -821,7 +868,7 @@ function persistJobFiles(job: JobRecord): void {
   writeFileAtomic(path.join(jobDir, 'job.meta.json'), JSON.stringify(job, null, 2));
   writeFileAtomic(path.join(jobDir, 'captions.json'), JSON.stringify(job.project, null, 2));
   fs.writeFileSync(path.join(jobDir, 'transcript.json'), JSON.stringify(job.project.words, null, 2), 'utf-8');
-  fs.writeFileSync(path.join(jobDir, 'captions.srt'), generateSrtContent(job.project.captions), 'utf-8');
+  fs.writeFileSync(path.join(jobDir, 'captions.srt'), generateSrtContent(job.project.captions, { style: job.project.style }), 'utf-8');
 }
 
 /** Temporary lossless audio written for one transcription run (see POST /api/jobs/:id/transcribe). */
@@ -1209,6 +1256,14 @@ function scriptRulesFor(language: string): {
       },
     };
   }
+  if (language === 'en') {
+    return {
+      spoken: 'spoken or sung English',
+      script: 'Write strictly in standard English (Latin script) with natural punctuation.',
+      example: '0.6|2.1|How are you doing today?\n2.4|4.2|I am doing great, thanks!',
+      urduScript: false,
+    };
+  }
   if (language === 'hi') {
     return {
       spoken: 'spoken or sung Hindi',
@@ -1348,7 +1403,7 @@ interface AsrProvider {
   transcribe(
     audioOrVideoPath: string | undefined,
     opts: {
-      language: 'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran' | 'ar-dua';
+      language: 'auto' | 'ur' | 'en' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran' | 'ar-dua';
       durationSec: number;
       promptHint?: string;
       originalVideoPath?: string;
@@ -1770,7 +1825,11 @@ const localWhisperAsrProvider: AsrProvider = {
     const cacheKey = hash ? transcriptCacheKey(hash, { provider: 'local-whisper', language: opts.language, timing: expectedTiming, extra: [modelName, myWordsTag(myWords())].filter(Boolean).join('-') }) : null;
     if (cacheKey && !opts.force) {
       const cached = transcriptHashCache.get(cacheKey);
-      if (cached?.length) return cached;
+      const cachedPhrases = opts.language === 'quran' ? transcriptPhraseCache.get(cacheKey) : undefined;
+      if (cached?.length && (opts.language !== 'quran' || cachedPhrases?.length)) {
+        if (cachedPhrases?.length) opts.onPhrases?.(cachedPhrases.map((p) => ({ ...p })));
+        return cached;
+      }
     }
     const language = whisperLanguage(opts.language);
     const rawWords = await runWhisperWords(opts.timingAudioPath || audioPath, language, opts.onStatus, python);
@@ -1820,6 +1879,31 @@ const localWhisperAsrProvider: AsrProvider = {
         console.log('MMS timing (offline Whisper): failed, used Whisper times');
       }
     }
+    if (opts.language === 'quran' && words.length > 0) {
+      const corpus = loadQuranCorpus();
+      if (!corpus) {
+        opts.warnings?.push('The Quran text file is missing, so these verses are as Whisper heard them.');
+      } else {
+        const grouped = wordsToPhrases(words, 12, 0.7).map((g) => ({
+          start: g.start,
+          end: g.end,
+          text: g.text,
+        }));
+        const matched = matchQuranLines(corpus, grouped);
+        const missed = matched.filter((m) => !m.matched).length;
+        const resolvedPhrases: RawPhrase[] = matched.map(({ matched: _m, ...p }) => p);
+        opts.onPhrases?.(resolvedPhrases.map((p) => ({ ...p })));
+        if (cacheKey && actualTiming === expectedTiming) {
+          transcriptPhraseCache.set(cacheKey, resolvedPhrases.map((p) => ({ ...p })));
+        }
+        console.log(`Quran text (offline Whisper): ${matched.length - missed} of ${matched.length} lines found in the Tanzil text.`);
+        if (missed > 0) {
+          opts.warnings?.push(
+            `${missed} of ${matched.length} lines were not found in the Quran text; they are shown as Whisper heard them.`
+          );
+        }
+      }
+    }
     if (cacheKey && actualTiming === expectedTiming) transcriptHashCache.set(cacheKey, words);
     return words;
   },
@@ -1843,6 +1927,10 @@ app.put('/api/app-settings', (req, res) => {
   if (typeof req.body?.hideSamples === 'boolean') appSettings.hideSamples = req.body.hideSamples;
   if (Array.isArray(req.body?.customWords)) appSettings.customWords = sanitizeMyWords(req.body.customWords);
   if (typeof req.body?.lastJobId === 'string' && jobsMap.has(req.body.lastJobId)) appSettings.lastJobId = req.body.lastJobId;
+  if (typeof req.body?.defaultCredit === 'string') appSettings.defaultCredit = sanitizeSettingString(req.body.defaultCredit, 80);
+  if (typeof req.body?.defaultFont === 'string') appSettings.defaultFont = sanitizeSettingString(req.body.defaultFont, 80);
+  if (isValidAspect(req.body?.defaultAspect)) appSettings.defaultAspect = req.body.defaultAspect;
+  if (isValidTheme(req.body?.theme)) appSettings.theme = req.body.theme;
   try {
     persistAppSettings();
     res.json(publicAppSettings());
@@ -2731,6 +2819,33 @@ app.get('/api/jobs/:id', (req, res) => {
   res.json(job);
 });
 
+app.patch('/api/jobs/:id', (req, res) => {
+  const job = jobsMap.get(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: 'Job not found' });
+    return;
+  }
+
+  const title = sanitizeSettingString(req.body?.title, 120);
+  if (!title) {
+    res.status(400).json({ error: 'Title must be a non-empty string' });
+    return;
+  }
+
+  const prevTitle = job.title;
+  const prevUpdatedAt = job.updatedAt;
+  job.title = title;
+  job.updatedAt = new Date().toISOString();
+  try {
+    persistJobFiles(job);
+    res.status(200).json({ job });
+  } catch (err: any) {
+    job.title = prevTitle;
+    job.updatedAt = prevUpdatedAt;
+    res.status(500).json({ error: cleanErrorMessage(err) });
+  }
+});
+
 app.delete('/api/jobs/:id', (req, res) => {
   const jobId = req.params.id;
   const job = jobsMap.get(jobId);
@@ -2794,13 +2909,17 @@ app.delete('/api/jobs/:id', (req, res) => {
  * ------------------------------------------------------------------------------------------------ */
 const RENDER_FPS = 30;
 const RENDER_ROOT = path.join(STORAGE_BASE, 'data', 'tmp', 'render');
-const renderSessions = new Map<string, { dir: string; created: number }>();
+const renderSessions = new Map<string, { dir: string; created: number; fps: number }>();
 try {
   fs.rmSync(RENDER_ROOT, { recursive: true, force: true });
 } catch {}
 
 function renderSessionDir(id: string): string | null {
   return /^[a-z0-9-]{6,40}$/.test(id) ? (renderSessions.get(id)?.dir ?? null) : null;
+}
+
+function renderSession(id: string): { dir: string; created: number; fps: number } | null {
+  return /^[a-z0-9-]{6,40}$/.test(id) ? (renderSessions.get(id) ?? null) : null;
 }
 
 function removeRenderSession(id: string) {
@@ -2832,10 +2951,11 @@ app.post('/api/render/start', express.json({ limit: '1mb' }), async (req, res) =
     }
     parsed.push({ file, inPoint, outPoint });
   }
+  const requestedFps = Number(req.body?.fps) === 60 ? 60 : RENDER_FPS;
   const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const dir = path.join(RENDER_ROOT, id);
   fs.mkdirSync(dir, { recursive: true });
-  renderSessions.set(id, { dir, created: Date.now() });
+  renderSessions.set(id, { dir, created: Date.now(), fps: requestedFps });
   try {
     const frames: number[] = [];
     for (let i = 0; i < parsed.length; i++) {
@@ -2848,8 +2968,8 @@ app.post('/api/render/start', express.json({ limit: '1mb' }), async (req, res) =
           '-v', 'error', '-y',
           '-ss', c.inPoint.toFixed(3),
           '-i', path.join(UPLOAD_ROOT, c.file),
-          '-t', (c.outPoint - c.inPoint + 1 / RENDER_FPS).toFixed(3),
-          '-an', '-vf', `fps=${RENDER_FPS},${scale}`,
+          '-t', (c.outPoint - c.inPoint + 1 / requestedFps).toFixed(3),
+          '-an', '-vf', `fps=${requestedFps},${scale}`,
           '-q:v', '3', '-start_number', '0',
           path.join(dir, `c${i}_%06d.jpg`),
         ],
@@ -2857,7 +2977,7 @@ app.post('/api/render/start', express.json({ limit: '1mb' }), async (req, res) =
       );
       frames.push(fs.readdirSync(dir).filter((n) => n.startsWith(`c${i}_`)).length);
     }
-    res.json({ id, fps: RENDER_FPS, frames });
+    res.json({ id, fps: requestedFps, frames });
   } catch (err: any) {
     removeRenderSession(id);
     res.status(500).json({ error: `Could not read the video frames (${cleanErrorMessage(err)}). Is ffmpeg installed?` });
@@ -2898,7 +3018,8 @@ app.post('/api/render/:id/upload/:kind', (req, res) => {
 
 app.post('/api/render/:id/finish', express.json(), async (req, res) => {
   const id = req.params.id;
-  const dir = renderSessionDir(id);
+  const session = renderSession(id);
+  const dir = session?.dir ?? null;
   const codec = String(req.body?.codec || '');
   if (!dir || !['h264', 'vp8', 'vp9'].includes(codec) || !fs.existsSync(path.join(dir, 'video.bin'))) {
     res.status(400).json({ error: 'Nothing to finish' });
@@ -2909,11 +3030,12 @@ app.post('/api/render/:id/finish', express.json(), async (req, res) => {
   // phones and social video). loudnorm resamples to 192 kHz, so go back to 48 kHz after it.
   const cleanFilter = hasAudio && req.body?.cleanVoice === true ? ['-af', 'afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000'] : [];
   const outPath = path.join(dir, 'out.mp4');
+  const fps = req.body?.fps === 60 && session?.fps === 60 ? 60 : (session?.fps || RENDER_FPS);
   // Re-encode with libx264 to guarantee standard monotonic timestamps, clean keyframe indices,
   // and universal player compatibility across devices (preventing video freeze at GOP boundaries).
   const videoIn =
     codec === 'h264'
-      ? ['-fflags', '+genpts', '-framerate', String(RENDER_FPS), '-f', 'h264', '-i', path.join(dir, 'video.bin')]
+      ? ['-fflags', '+genpts', '-framerate', String(fps), '-f', 'h264', '-i', path.join(dir, 'video.bin')]
       : ['-f', 'ivf', '-i', path.join(dir, 'video.bin')];
   const videoOut = [
     '-c:v', 'libx264',
@@ -3091,7 +3213,44 @@ app.post('/api/transliterate', async (req, res) => {
   res.status(503).json({ error: 'AI transliteration temporarily busy, using local phonetic converter.' });
 });
 
-// Translate every caption line (text only) into another language; the app merges the result by caption id.
+/** Translates caption lines using Gemini in batches; shared by /translate and multi-track /transcribe. */
+async function translateLinesWithGemini(
+  source: { id: string; text: string }[],
+  language: string,
+  sourceKind: 'ar' | 'ur' | 'en' | 'other' = 'ur'
+): Promise<TranslationItem[]> {
+  const sourceDesc =
+    sourceKind === 'ar'
+      ? 'Arabic Quranic / dua recitation lines (keep any Quranic or devotional wording accurate, reverent, and concise)'
+      : sourceKind === 'en'
+        ? 'English video caption lines'
+        : 'Urdu / Punjabi / Hindi video caption lines';
+  const translations: TranslationItem[] = [];
+  for (const batch of batchLines(source)) {
+    const raw = await generateWithFallback(DEFAULT_GEMINI_MODELS, (modelName) => ({
+      model: modelName,
+      contents: `Translate each of these ${sourceDesc} into natural, short ${language} suitable for video subtitles. Keep the meaning, tone and any names. Translate every line on its own and return one item per line with the same id.\n\n${JSON.stringify(batch)}`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              id: { type: Type.STRING, description: 'The id of the line, unchanged' },
+              translation: { type: Type.STRING, description: `The line in ${language}` },
+            },
+            required: ['id', 'translation'],
+          },
+        },
+      },
+    }));
+    translations.push(...parseTranslationReply(raw, batch.map((b) => b.id)));
+  }
+  return translations;
+}
+
+// Translate every caption line into another language; the app merges the result by track cleanly.
 app.post('/api/jobs/:id/translate', async (req, res) => {
   const job = jobsMap.get(req.params.id);
   if (!job) {
@@ -3114,29 +3273,18 @@ app.post('/api/jobs/:id/translate', async (req, res) => {
     return;
   }
 
+  const reqSrc = req.body?.sourceLanguage;
+  const sourceKind: 'ar' | 'ur' | 'en' | 'other' =
+    reqSrc === 'ar' || isArabicVerseMode(job.asrLanguage ?? '') || job.project.style.sourceTrack === 'ar'
+      ? 'ar'
+      : reqSrc === 'en' || job.asrLanguage === 'en' || job.project.style.sourceTrack === 'en'
+        ? 'en'
+        : reqSrc === 'ur' || job.project.style.sourceTrack === 'ur'
+          ? 'ur'
+          : 'other';
+
   try {
-    const translations: TranslationItem[] = [];
-    for (const batch of batchLines(source)) {
-      const raw = await generateWithFallback(DEFAULT_GEMINI_MODELS, (modelName) => ({
-        model: modelName,
-        contents: `Translate each of these Urdu / Punjabi video caption lines into natural, short ${language} suitable for subtitles. Keep the meaning, tone and any names. Translate every line on its own and return one item per line with the same id.\n\n${JSON.stringify(batch)}`,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                id: { type: Type.STRING, description: 'The id of the line, unchanged' },
-                translation: { type: Type.STRING, description: `The line in ${language}` },
-              },
-              required: ['id', 'translation'],
-            },
-          },
-        },
-      }));
-      translations.push(...parseTranslationReply(raw, batch.map((b) => b.id)));
-    }
+    const translations = await translateLinesWithGemini(source, language, sourceKind);
     if (translations.length === 0) {
       res.status(502).json({ error: 'The translation came back empty. Please try again.' });
       return;
@@ -3149,7 +3297,7 @@ app.post('/api/jobs/:id/translate', async (req, res) => {
 
 app.post('/api/jobs', upload.single('video'), async (req, res) => {
   try {
-    const duration = Number(req.body.duration || 42.0);
+    const duration = Number(req.body?.duration || 42.0);
     if (duration > 180) {
       res.status(400).json({
         error: 'Clip duration exceeds the v1 maximum of 3 minutes (180 seconds). Please trim the clip to 15–180s.',
@@ -3159,11 +3307,27 @@ app.post('/api/jobs', upload.single('video'), async (req, res) => {
 
     const jobId = `job-${Date.now().toString(36)}`;
     const uploadedFile = req.file;
-    const title = req.body.title || (uploadedFile ? uploadedFile.originalname : `Urdu Clip ${jobId}`);
-    const asrProvider: AsrProviderId = req.body.asrProvider === 'gemini-free' ? 'gemini-free' : 'local-whisper';
-    const aspect = (req.body.aspect as any) || 'original';
-    const nativeWidth = Number(req.body.nativeWidth) || 1280;
-    const nativeHeight = Number(req.body.nativeHeight) || 720;
+    const title = req.body?.title || (uploadedFile ? uploadedFile.originalname : `Urdu Clip ${jobId}`);
+    const asrProvider: AsrProviderId = req.body?.asrProvider === 'gemini-free' ? 'gemini-free' : 'local-whisper';
+    const requestedAspect = typeof req.body?.aspect === 'string' ? req.body.aspect.trim() : '';
+    const defaultAspect = isValidAspect(appSettings.defaultAspect) ? appSettings.defaultAspect : 'original';
+    const aspect: AspectRatioPreset =
+      isValidAspect(requestedAspect) && requestedAspect !== 'original'
+        ? requestedAspect
+        : defaultAspect !== 'original'
+        ? defaultAspect
+        : 'original';
+    const nativeWidth = Number(req.body?.nativeWidth) || 1280;
+    const nativeHeight = Number(req.body?.nativeHeight) || 720;
+    const dimensions =
+      aspect === 'original'
+        ? { width: nativeWidth, height: nativeHeight }
+        : ASPECT_DIMENSIONS[aspect];
+    const requestedCredit = typeof req.body?.credit === 'string' ? req.body.credit.trim() : '';
+    const defaultCredit = sanitizeSettingString(appSettings.defaultCredit, 80);
+    const credit = requestedCredit || defaultCredit || '✨TIKTOK •@URDUSTUDIO✨';
+    const defaultFont = sanitizeSettingString(appSettings.defaultFont, 80);
+    const fontFamily = defaultFont || 'Noto Nastaliq Urdu';
 
     const videoUrl = uploadedFile ? `/media/${uploadedFile.filename}` : undefined;
     const fileName = uploadedFile ? uploadedFile.filename : 'input.mp4';
@@ -3171,20 +3335,8 @@ app.post('/api/jobs', upload.single('video'), async (req, res) => {
     const newProject: CaptionsProject = {
       video: {
         file: fileName,
-        width:
-          aspect === 'original'
-            ? nativeWidth
-            : aspect === '16:9'
-            ? 1920
-            : 1080,
-        height:
-          aspect === 'original'
-            ? nativeHeight
-            : aspect === '9:16'
-            ? 1920
-            : aspect === '4:5'
-            ? 1350
-            : 1080,
+        width: dimensions.width,
+        height: dimensions.height,
         nativeWidth,
         nativeHeight,
         fps: 30,
@@ -3202,11 +3354,11 @@ app.post('/api/jobs', upload.single('video'), async (req, res) => {
         retro: true,
         emojiBlink: true,
         emojis: '😭💔🥀',
-        credit: req.body.credit || '✨TIKTOK •@URDUSTUDIO✨',
+        credit,
         playLabel: true,
         roundedFrame: true,
         position: 0.58,
-        fontFamily: 'Noto Nastaliq Urdu',
+        fontFamily,
         grading: { ...DEFAULT_RETRO_GRADING },
       },
       captions: [],
@@ -3245,8 +3397,8 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
 
   const providerId: AsrProviderId = req.body?.asrProvider === 'gemini-free' ? 'gemini-free' : 'local-whisper';
   const requestedLanguage = String(req.body?.language || 'ur');
-  const language = ['auto', 'ur', 'hi', 'pa', 'pa-Arab', 'pa-Guru', 'quran', 'ar-dua'].includes(requestedLanguage)
-    ? requestedLanguage as 'auto' | 'ur' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran' | 'ar-dua'
+  const language = ['auto', 'ur', 'en', 'hi', 'pa', 'pa-Arab', 'pa-Guru', 'quran', 'ar-dua'].includes(requestedLanguage)
+    ? requestedLanguage as 'auto' | 'ur' | 'en' | 'hi' | 'pa' | 'pa-Arab' | 'pa-Guru' | 'quran' | 'ar-dua'
     : 'ur';
   const promptHint: string | undefined = req.body?.promptHint;
   // Which engine wrote the current captions; put back if this run fails so the app's notes stay right.
@@ -3404,17 +3556,45 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
         });
         byVerse[best].push(w);
       }
+      const requestedTracks = normalizeTrackList(req.body?.captionTracks);
+      const sourceTrack: 'ar' | 'ur' | 'other' = isArabicVerseMode(language)
+        ? 'ar'
+        : language === 'ur' || language === 'pa' || language === 'pa-Arab'
+          ? 'ur'
+          : 'other';
+
       captions = verses.map((p, idx) => {
         const own = byVerse[idx];
-        const verseWords = own.length > 0 ? own : spreadPhraseWords(p, job.project.video.duration);
+        const mainText = p.display ?? p.text;
+        const displayTokens = normalizeUrduText(mainText).split(/\s+/).filter(Boolean);
+        const verseWords =
+          own.length > 0 && own.length === displayTokens.length
+            ? own
+            : spreadPhraseWords(
+                {
+                  ...p,
+                  text: mainText,
+                  start: own.length > 0 ? Math.min(...own.map((w) => w.start)) : p.start,
+                  end: own.length > 0 ? Math.max(...own.map((w) => w.end)) : p.end,
+                },
+                job.project.video.duration
+              );
         const start = own.length > 0 ? Math.min(...own.map((w) => w.start)) : p.start;
         const end = own.length > 0 ? Math.max(...own.map((w) => w.end)) : p.end;
+        const urText = p.translation?.trim();
+        const enText = p.translationEn?.trim();
+        const preferEnLegacy = requestedTracks?.includes('en') && !requestedTracks.includes('ur');
         return {
           id: `c${idx + 1}`,
           start,
           end,
-          text: p.display ?? p.text,
-          translation: p.translation,
+          text: mainText,
+          translation: (preferEnLegacy ? enText : urText) || urText || enText,
+          translations: {
+            ar: mainText,
+            ...(urText ? { ur: urText } : {}),
+            ...(enText ? { en: enText } : {}),
+          },
           // A dua has no Surah/Ayah; in Quran mode an empty reference stays empty
           ...(language === 'quran' && p.verseRef ? { verseRef: p.verseRef } : {}),
           fadeOut: false,
@@ -3427,8 +3607,9 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
         const pack = STYLE_PACKS.find((p) => p.id === 'quran-gold');
         if (pack) job.project = applyStylePack(job.project, pack);
       }
-      job.project.style.showTranslation = true;
-      job.project.style.translationLanguage = 'Urdu';
+      job.project.style.sourceTrack = sourceTrack;
+      const defaultArabicTracks = requestedTracks ?? ['ar', 'ur'];
+      Object.assign(job.project.style, stylePatchForTracks(job.project.style, defaultArabicTracks, captions));
       if (language === 'ar-dua') {
         warnings.push('The Arabic and the translation were written by AI: check them against a trusted book before you publish.');
       }
@@ -3436,7 +3617,75 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       if (isArabicVerseMode(language)) {
         warnings.push('Arabic with Urdu translation needs the free Gemini engine; these lines have no translation or اعراب.');
       }
+      const sourceTrack: 'ar' | 'ur' | 'en' | 'other' =
+        isArabicVerseMode(language)
+          ? 'ar'
+          : language === 'en'
+            ? 'en'
+            : language === 'ur' || language === 'pa' || language === 'pa-Arab'
+              ? 'ur'
+              : 'other';
       captions = segmentWordsToCaptions(words, job.project.video.duration);
+      job.project.style.sourceTrack = sourceTrack;
+      const requestedTracks = normalizeTrackList(req.body?.captionTracks);
+      if (requestedTracks) {
+        Object.assign(job.project.style, stylePatchForTracks(job.project.style, requestedTracks, captions));
+      } else {
+        job.project.style.captionTracks = [sourceTrack];
+        job.project.style.showTranslation = false;
+      }
+    }
+
+    const wantedTracks = normalizeTrackList(req.body?.captionTracks) ?? job.project.style.captionTracks ?? [];
+    const activeSrc = job.project.style.sourceTrack ?? 'ur';
+    const missingEn = activeSrc === 'en' ? [] : captions.filter((c) => !c.translations?.en?.trim());
+    if (missingEn.length > 0 && wantedTracks.includes('en')) {
+      if (process.env.GEMINI_API_KEY) {
+        try {
+          job.statusMessage = 'Translating captions into English...';
+          broadcastJobEvent({
+            jobId: job.id,
+            stage: 'segmenting',
+            progress: 92,
+            message: job.statusMessage,
+          });
+          const enItems = await translateLinesWithGemini(
+            missingEn.map((c) => ({ id: c.id, text: c.text })),
+            'English',
+            activeSrc
+          );
+          captions = mergeTrackTranslations(captions, enItems, 'English', job.project.style);
+        } catch (err: any) {
+          warnings.push(`English translation could not be finished (${cleanErrorMessage(err)}). You can retry in the Captions tab.`);
+        }
+      } else {
+        warnings.push('English translation skipped: add a Gemini key in System Setup to auto-translate.');
+      }
+    }
+
+    const missingUr = activeSrc === 'ur' ? [] : captions.filter((c) => !c.translations?.ur?.trim());
+    if (missingUr.length > 0 && wantedTracks.includes('ur')) {
+      if (process.env.GEMINI_API_KEY) {
+        try {
+          job.statusMessage = 'Translating captions into Urdu...';
+          broadcastJobEvent({
+            jobId: job.id,
+            stage: 'segmenting',
+            progress: 95,
+            message: job.statusMessage,
+          });
+          const urItems = await translateLinesWithGemini(
+            missingUr.map((c) => ({ id: c.id, text: c.text })),
+            'Urdu',
+            activeSrc
+          );
+          captions = mergeTrackTranslations(captions, urItems, 'Urdu', job.project.style);
+        } catch (err: any) {
+          warnings.push(`Urdu translation could not be finished (${cleanErrorMessage(err)}). You can retry in the Captions tab.`);
+        }
+      } else {
+        warnings.push('Urdu translation skipped: add a Gemini key in System Setup to auto-translate.');
+      }
     }
 
     if (captions.length === 0) {
@@ -3462,6 +3711,8 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       ? `Created ${captions.length} Arabic lines with Urdu translation (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`
       : language === 'quran'
       ? `Created ${captions.length} Quranic verses with Urdu translation (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`
+      : language === 'en'
+      ? `Created ${captions.length} English captions (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`
       : `Created ${captions.length} Urdu captions (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`;
     job.updatedAt = new Date().toISOString();
 

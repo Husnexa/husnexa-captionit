@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Languages, Sparkles, X } from 'lucide-react';
-import type { AsrProviderId } from '../types/studio';
+import type { AsrProviderId, CaptionTrackId } from '../types/studio';
 import { CAPTION_LANGUAGES, type CaptionLanguage, suggestLanguageFromName } from '../utils/captionLanguage';
+import { sameTrackOrder } from '../utils/translation';
 
 /**
  * "What's in this video?" — asked for every new video (and by Redo captions), because the
@@ -10,8 +11,9 @@ import { CAPTION_LANGUAGES, type CaptionLanguage, suggestLanguageFromName } from
  */
 
 /** The main cards; Punjabi is one card with a script switch. Hindi and Auto sit under "More". */
-const MAIN: { id: 'ur' | 'pa' | 'quran' | 'ar-dua'; title: string; native: string; hint: string }[] = [
+const MAIN: { id: 'ur' | 'en' | 'pa' | 'quran' | 'ar-dua'; title: string; native: string; hint: string }[] = [
   { id: 'ur', title: 'Urdu', native: 'اردو', hint: 'Urdu speech in Urdu script' },
+  { id: 'en', title: 'English', native: 'EN', hint: 'English speech, written in English' },
   { id: 'pa', title: 'Punjabi', native: 'پنجابی', hint: 'Punjabi speech' },
   { id: 'quran', title: 'Quran Tilawat', native: 'تلاوتِ قرآن', hint: 'Verified Quran text, Urdu translation, ayah numbers' },
   { id: 'ar-dua', title: 'Arabic Dua / Naat', native: 'عربی دعا', hint: 'Arabic with full اعراب and Urdu translation' },
@@ -19,24 +21,59 @@ const MAIN: { id: 'ur' | 'pa' | 'quran' | 'ar-dua'; title: string; native: strin
 
 const cardOf = (lang: CaptionLanguage): string => (lang === 'pa-Arab' || lang === 'pa-Guru' || lang === 'pa' ? 'pa' : lang);
 
+const ARABIC_GENERATION_COMBOS: { id: string; label: string; tracks: CaptionTrackId[] }[] = [
+  { id: 'ar', label: 'Arabic only', tracks: ['ar'] },
+  { id: 'ar-ur', label: 'Arabic + Urdu', tracks: ['ar', 'ur'] },
+  { id: 'ar-en', label: 'Arabic + English', tracks: ['ar', 'en'] },
+  { id: 'ar-ur-en', label: 'Arabic + Urdu + English', tracks: ['ar', 'ur', 'en'] },
+  { id: 'ur-en', label: 'Urdu + English', tracks: ['ur', 'en'] },
+];
+
 export const LanguagePickerModal: React.FC<{
   /** The language already selected (the last choice, or the project's own). */
   initial: CaptionLanguage;
+  /** Initial language tracks to include when generating. */
+  initialTracks?: CaptionTrackId[];
   /** Shown in the title, and used for the suggestion. */
   fileName?: string;
   mode: 'upload' | 'redo';
   engine: AsrProviderId;
   onEngineChange: (engine: AsrProviderId) => void;
-  onPick: (language: CaptionLanguage) => void;
+  onPick: (language: CaptionLanguage, captionTracks?: CaptionTrackId[]) => void;
   onCancel: () => void;
-}> = ({ initial, fileName, mode, engine, onEngineChange, onPick, onCancel }) => {
+}> = ({ initial, initialTracks, fileName, mode, engine, onEngineChange, onPick, onCancel }) => {
   const suggestion = fileName ? suggestLanguageFromName(fileName) : null;
   // A suggestion from the name wins over the last choice on upload; Redo starts from the project's language
   const start = mode === 'upload' && suggestion ? suggestion.id : initial;
   const [choice, setChoice] = useState<CaptionLanguage>(start === 'pa' ? 'pa-Arab' : start);
   const [punjabiScript, setPunjabiScript] = useState<'pa-Arab' | 'pa-Guru'>(start === 'pa-Guru' ? 'pa-Guru' : 'pa-Arab');
+  const [arabicTracks, setArabicTracks] = useState<CaptionTrackId[]>(
+    initialTracks && initialTracks.length > 0 ? initialTracks : ['ar', 'ur']
+  );
+  const [speechOutputMode, setSpeechOutputMode] = useState<'source' | 'both' | 'translated'>(() => {
+    if (!initialTracks || initialTracks.length === 0) return 'source';
+    const srcTrack: CaptionTrackId = start === 'en' ? 'en' : start === 'ur' || start === 'pa' || start === 'pa-Arab' ? 'ur' : 'other';
+    const targetTrack: CaptionTrackId = srcTrack === 'en' ? 'ur' : 'en';
+    const hasSrc = initialTracks.includes(srcTrack);
+    const hasTarget = initialTracks.includes(targetTrack);
+    if (hasSrc && hasTarget) return 'both';
+    if (!hasSrc && hasTarget) return 'translated';
+    return 'source';
+  });
   const [showMore, setShowMore] = useState(choice === 'hi' || choice === 'auto');
   const confirmRef = useRef<HTMLButtonElement | null>(null);
+
+  const tracksForSpeech = (lang: CaptionLanguage, outMode: 'source' | 'both' | 'translated'): CaptionTrackId[] | undefined => {
+    if (lang === 'quran' || lang === 'ar-dua') return arabicTracks;
+    const base: CaptionTrackId =
+      lang === 'en' ? 'en' : lang === 'ur' || lang === 'pa' || lang === 'pa-Arab' ? 'ur' : 'other';
+    const target: CaptionTrackId = base === 'en' ? 'ur' : 'en';
+    if (outMode === 'both') return base === 'en' ? ['ur', 'en'] : [base, target];
+    if (outMode === 'translated') return [target];
+    return base === 'other' ? undefined : [base];
+  };
+
+  const selectedTracks = (): CaptionTrackId[] | undefined => tracksForSpeech(choice, speechOutputMode);
 
   useEffect(() => {
     confirmRef.current?.focus();
@@ -63,7 +100,7 @@ export const LanguagePickerModal: React.FC<{
         onKeyDown={(e) => {
           if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'SELECT') {
             e.preventDefault();
-            onPick(choice);
+            onPick(choice, selectedTracks());
           }
         }}
       >
@@ -108,14 +145,17 @@ export const LanguagePickerModal: React.FC<{
                   role="radio"
                   aria-checked={on}
                   onClick={() => pickCard(card.id)}
-                  onDoubleClick={() => onPick(card.id === 'pa' ? punjabiScript : card.id)}
+                  onDoubleClick={() => {
+                    const nextLang = card.id === 'pa' ? punjabiScript : card.id;
+                    onPick(nextLang, tracksForSpeech(nextLang, speechOutputMode));
+                  }}
                   className={`rounded-xl border p-3 text-left transition-colors ${
                     on ? 'border-amber-500 bg-amber-500/15 ring-1 ring-amber-500/50' : 'border-slate-700 bg-app hover:border-slate-500'
                   }`}
                 >
                   <span className="flex items-baseline justify-between gap-2">
                     <span className="text-sm font-semibold text-ink">{card.title}</span>
-                    <span dir="rtl" lang={card.id === 'ur' || card.id === 'pa' ? 'ur' : 'ar'} className="font-urdu text-base leading-7 text-amber-300">
+                    <span dir={card.id === 'en' ? 'ltr' : 'rtl'} lang={card.id === 'en' ? 'en' : card.id === 'ur' || card.id === 'pa' ? 'ur' : 'ar'} className={`${card.id === 'en' ? 'font-mono text-xs font-bold' : 'font-urdu text-base leading-7'} text-amber-300`}>
                       {card.native}
                     </span>
                   </span>
@@ -146,6 +186,75 @@ export const LanguagePickerModal: React.FC<{
               ))}
             </div>
           )}
+
+          <div className="p-2.5 rounded-xl border border-slate-800 bg-app/70 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
+                Caption languages to include
+              </span>
+              {(choice === 'quran' || choice === 'ar-dua') ? arabicTracks.includes('en') && (
+                <span className="text-[10px] text-amber-300">Auto-translates English</span>
+              ) : speechOutputMode !== 'source' && (
+                <span className="text-[10px] text-amber-300">
+                  Auto-translates {choice === 'en' ? 'Urdu' : 'English'}
+                </span>
+              )}
+            </div>
+            {(choice === 'quran' || choice === 'ar-dua') ? (
+              <div className="flex flex-wrap gap-1.5">
+                {ARABIC_GENERATION_COMBOS.map((combo) => {
+                  const active = sameTrackOrder(arabicTracks, combo.tracks);
+                  return (
+                    <button
+                      key={combo.id}
+                      type="button"
+                      onClick={() => setArabicTracks(combo.tracks)}
+                      aria-pressed={active}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        active
+                          ? 'border-amber-400 bg-amber-500 text-on-accent font-semibold'
+                          : 'border-slate-700 bg-panel text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      {combo.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {(choice === 'en'
+                  ? [
+                      { id: 'source' as const, label: 'English only' },
+                      { id: 'both' as const, label: 'English + Urdu' },
+                      { id: 'translated' as const, label: 'Urdu only' },
+                    ]
+                  : [
+                      { id: 'source' as const, label: `${label} only` },
+                      { id: 'both' as const, label: `${label} + English` },
+                      { id: 'translated' as const, label: 'English only' },
+                    ]
+                ).map((opt) => {
+                  const active = speechOutputMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSpeechOutputMode(opt.id)}
+                      aria-pressed={active}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        active
+                          ? 'border-amber-400 bg-amber-500 text-on-accent font-semibold'
+                          : 'border-slate-700 bg-panel text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           <div className="text-xs">
             {showMore ? (
@@ -197,7 +306,7 @@ export const LanguagePickerModal: React.FC<{
             <button
               ref={confirmRef}
               type="button"
-              onClick={() => onPick(choice)}
+              onClick={() => onPick(choice, selectedTracks())}
               className="rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-on-accent hover:bg-amber-400"
             >
               {mode === 'upload' ? `Write ${label} captions` : `Redo as ${label}`}

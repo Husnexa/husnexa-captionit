@@ -237,8 +237,8 @@ export interface StyleConfig {
   showTranslation?: boolean;
   /** Ordered caption language tracks to display (e.g. ['ar', 'ur', 'en'] or ['ur', 'en']). Left out = legacy auto. */
   captionTracks?: CaptionTrackId[];
-  /** Language written into `caption.text` during transcription ('ar' for Quran/Dua, 'ur' for Urdu/Punjabi). */
-  sourceTrack?: 'ar' | 'ur' | 'other';
+  /** Language written into `caption.text` during transcription ('ar' for Quran/Dua, 'ur' for Urdu/Punjabi, 'en' for English). */
+  sourceTrack?: 'ar' | 'ur' | 'en' | 'other';
   /** Language the translations were made in (for the editor label). */
   translationLanguage?: string;
   /** Translation text size relative to the main caption font size (0.35 to 1.0, default 0.5). */
@@ -288,6 +288,8 @@ export interface VideoMetadata {
   zoom?: number;
   panX?: number;
   panY?: number;
+  /** Flip the video picture horizontally (mirror). */
+  mirror?: boolean;
   /** Part of the original picture to use, as fractions (0-1) of its width and height. */
   crop?: FrameRect;
   /** Blur over the whole picture: 0 = off, up to 1 = strongest. */
@@ -346,6 +348,8 @@ export interface CaptionsProject {
   video: VideoMetadata;
   style: StyleConfig;
   captions: Caption[];
+  /** Custom captions added by the user on their own separate timeline layer. */
+  customCaptions?: Caption[];
   emojiSegments: EmojiSegment[];
   words: Word[];
   /** Timeline layer switches; left out = everything shown, unlocked and at full volume. */
@@ -364,6 +368,7 @@ export interface CaptionsProject {
 export interface LayerSettings {
   title?: { hidden?: boolean; locked?: boolean };
   captions?: { hidden?: boolean; locked?: boolean };
+  customCaptions?: { hidden?: boolean; locked?: boolean };
   emojis?: { hidden?: boolean; locked?: boolean };
   /** The footage's own sound. */
   audio?: { muted?: boolean; volume?: number /* 0 to 1, default 1 */ };

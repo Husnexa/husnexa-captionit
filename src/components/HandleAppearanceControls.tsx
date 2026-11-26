@@ -230,57 +230,66 @@ export const HandleAppearanceControls: React.FC<HandleAppearanceControlsProps> =
         </div>
       )}
 
-      {/* Stylish Watermark Text Style */}
-      <div className="space-y-1.5">
-        <span className="block text-[11px] font-medium text-slate-400">Watermark Text Style</span>
-        <div className="grid grid-cols-3 gap-1.5">
-          {WATERMARK_STYLES.map((ws) => {
-            const active = (style.creditStyle ?? 'clean') === ws.id;
-            return (
-              <button
-                key={ws.id}
-                type="button"
-                title={ws.hint}
-                onClick={() => onUpdateStyle({ creditStyle: ws.id, creditUnderBanner: false })}
-                className={`py-1.5 px-2 text-[11px] rounded-lg border font-medium transition-colors truncate ${
-                  active
-                    ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
-                    : 'bg-panel border-slate-800 text-slate-300 hover:border-slate-700'
-                }`}
-              >
+      {/* Stylish Watermark Text Style & Movement */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div>
+          <label
+            htmlFor={compact ? 'handle-style-select-style' : 'handle-style-select-tpl'}
+            className="block text-[11px] font-medium text-slate-400 mb-1"
+          >
+            Watermark Text Style
+          </label>
+          <select
+            id={compact ? 'handle-style-select-style' : 'handle-style-select-tpl'}
+            value={style.creditStyle ?? 'clean'}
+            onChange={(e) =>
+              onUpdateStyle({ creditStyle: e.target.value as StyleConfig['creditStyle'] })
+            }
+            className="w-full px-2.5 py-1.5 text-xs bg-panel border border-slate-700 rounded-lg text-ink focus:outline-none focus:border-amber-500"
+          >
+            {WATERMARK_STYLES.map((ws) => (
+              <option key={ws.id} value={ws.id} title={ws.hint}>
                 {ws.label}
-              </button>
-            );
-          })}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor={compact ? 'handle-motion-select-style' : 'handle-motion-select-tpl'}
+            className="block text-[11px] font-medium text-slate-400 mb-1"
+          >
+            Watermark Movement
+          </label>
+          <select
+            id={compact ? 'handle-motion-select-style' : 'handle-motion-select-tpl'}
+            value={style.creditMotion ?? 'static'}
+            onChange={(e) => {
+              const val = e.target.value as NonNullable<StyleConfig['creditMotion']>;
+              onUpdateStyle({
+                creditMotion: val,
+                ...(val !== 'static' ? { creditUnderBanner: false } : {}),
+              });
+            }}
+            className="w-full px-2.5 py-1.5 text-xs bg-panel border border-slate-700 rounded-lg text-ink focus:outline-none focus:border-amber-500"
+          >
+            {WATERMARK_MOTIONS.map((wm) => (
+              <option key={wm.id} value={wm.id} title={wm.hint}>
+                {wm.label}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
       {/* Watermark Opacity */}
-      <div className="space-y-1.5">
+      <div className="space-y-1">
         <div className="flex items-center justify-between text-[11px]">
           <span className="font-medium text-slate-400">Watermark Opacity</span>
           <span className="font-mono text-amber-300">
             {Math.round((style.creditOpacity ?? 0.92) * 100)}%
           </span>
-        </div>
-        <div className="grid grid-cols-4 gap-1.5 mb-1">
-          {[0.25, 0.5, 0.75, 1.0].map((op) => {
-            const active = Math.abs((style.creditOpacity ?? 0.92) - op) < 0.04;
-            return (
-              <button
-                key={op}
-                type="button"
-                onClick={() => onUpdateStyle({ creditOpacity: op, creditUnderBanner: false })}
-                className={`py-1 text-[10px] rounded border font-medium transition-colors ${
-                  active
-                    ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
-                    : 'bg-panel border-slate-800 text-slate-300 hover:border-slate-700'
-                }`}
-              >
-                {Math.round(op * 100)}%
-              </button>
-            );
-          })}
         </div>
         <input
           type="range"
@@ -289,39 +298,9 @@ export const HandleAppearanceControls: React.FC<HandleAppearanceControlsProps> =
           max={1}
           step={0.05}
           value={style.creditOpacity ?? 0.92}
-          onChange={(e) => onUpdateStyle({ creditOpacity: parseFloat(e.target.value), creditUnderBanner: false })}
+          onChange={(e) => onUpdateStyle({ creditOpacity: parseFloat(e.target.value) })}
           className="w-full accent-amber-500"
         />
-      </div>
-
-      {/* Watermark Movement Presets */}
-      <div className="space-y-1.5">
-        <span className="block text-[11px] font-medium text-slate-400">Watermark Movement</span>
-        <div className="grid grid-cols-3 gap-1.5">
-          {WATERMARK_MOTIONS.map((wm) => {
-            const active = (style.creditMotion ?? 'static') === wm.id;
-            return (
-              <button
-                key={wm.id}
-                type="button"
-                title={wm.hint}
-                onClick={() =>
-                  onUpdateStyle({
-                    creditMotion: wm.id,
-                    ...(wm.id !== 'static' ? { creditUnderBanner: false } : {}),
-                  })
-                }
-                className={`py-1.5 px-2 text-[11px] rounded-lg border font-medium transition-colors truncate ${
-                  active
-                    ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
-                    : 'bg-panel border-slate-800 text-slate-300 hover:border-slate-700'
-                }`}
-              >
-                {wm.label}
-              </button>
-            );
-          })}
-        </div>
       </div>
     </div>
   );
