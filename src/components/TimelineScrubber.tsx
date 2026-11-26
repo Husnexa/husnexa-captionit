@@ -26,8 +26,10 @@ import {
   Droplets,
   Undo2,
   Redo2,
+  ArrowLeftToLine,
 } from 'lucide-react';
-import { AudioClip, BlurRegion, Caption, EmojiSegment, LayerSettings, MediaItem, VideoClip, Word } from '../types/studio';
+import { AudioClip, BlurRegion, Caption, EmojiSegment, LayerSettings, MediaItem, OverlayConfig, VideoClip, Word } from '../types/studio';
+import { TITLE_MIN_S, titleEnd } from '../utils/titleCard';
 import { captionNeedsCheck } from './CaptionEditorPanel';
 import { mergeCaptionWithNext } from '../utils/urduSegmenter';
 import {
@@ -43,7 +45,9 @@ import {
   parseItemKey,
   pickTickStep,
   retimeCaption,
+  rippleDeleteBlocks,
   round2,
+  shiftBlurTrack,
   sliderToZoom,
   TimedItem,
   TrackId,
@@ -78,6 +82,7 @@ export interface TimelinePatch {
   audioClips?: AudioClip[];
   media?: MediaItem[];
   blurRegions?: BlurRegion[];
+  overlay?: Partial<OverlayConfig>;
 }
 
 interface TimelineScrubberProps {
@@ -93,6 +98,7 @@ interface TimelineScrubberProps {
   videoClips: VideoClip[];
   audioClips: AudioClip[];
   blurRegions?: BlurRegion[];
+  overlay?: OverlayConfig;
   onSeek: (timeSec: number) => void;
   /** One change to the timeline (as one undo step). */
   onUpdateTimeline: (patch: TimelinePatch) => void;
@@ -102,13 +108,13 @@ interface TimelineScrubberProps {
   onRedo?: () => void;
   /** Context-aware inspector auto-switching on timeline track selection */
   onSelectTrack?: (track: TrackId) => void;
-  /** "+ Add" under the tracks: start a blur area, or add a voice-over / music (Media tab). */
-  onAddTrack?: (track: 'blur' | 'voc' | 'mus') => void;
+  /** "+ Add" under the tracks: start a blur area, title card, or add a voice-over / music (Media tab). */
+  onAddTrack?: (track: 'blur' | 'title' | 'voc' | 'mus') => void;
 }
 
-type RowId = 'cap' | 'emo' | 'blur' | 'vid' | 'aud' | 'voc' | 'mus';
-const ROWS: RowId[] = ['cap', 'emo', 'blur', 'vid', 'aud', 'voc', 'mus'];
-const DEFAULT_ROW_H: Record<RowId, number> = { cap: 50, emo: 28, blur: 28, vid: 44, aud: 30, voc: 34, mus: 34 };
+type RowId = 'title' | 'cap' | 'emo' | 'blur' | 'vid' | 'aud' | 'voc' | 'mus';
+const ROWS: RowId[] = ['title', 'cap', 'emo', 'blur', 'vid', 'aud', 'voc', 'mus'];
+const DEFAULT_ROW_H: Record<RowId, number> = { title: 28, cap: 50, emo: 28, blur: 28, vid: 44, aud: 30, voc: 34, mus: 34 };
 const CLIP_TRACKS: TrackId[] = ['vid', 'voc', 'mus'];
 const MIN_ROW_H = 22;
 const MAX_ROW_H = 160;
@@ -336,6 +342,11 @@ const TONES: Record<TrackId, { base: string; active: string; selected: string }>
     active: 'bg-cyan-500/35 border-cyan-300 text-cyan-50',
     selected: 'bg-cyan-500/40 border-amber-300 text-cyan-50 ring-2 ring-amber-300 z-10',
   },
+  title: {
+    base: 'bg-amber-500/20 border-amber-400/60 text-amber-100 hover:bg-amber-500/30',
+    active: 'bg-amber-500/35 border-amber-300 text-amber-50',
+    selected: 'bg-amber-500/45 border-amber-200 text-amber-50 ring-2 ring-amber-300 z-10',
+  },
   vid: {
     base: 'bg-transparent border-violet-400/60 text-ink hover:border-violet-300',
     active: 'bg-transparent border-violet-300 text-ink',
@@ -469,12 +480,7 @@ type Drag =
   | { type: 'marquee'; startT: number; startY: number; startX: number; moved: boolean; base: Set<string> }
   | { type: 'row'; row: RowId; startY: number; startH: number };
 
-/** Moves a blur area's face track in time (its keys are timeline seconds). */
-function shiftBlurTrack(track: NonNullable<BlurRegion['track']>, delta: number): NonNullable<BlurRegion['track']> {
-  return track.map((k) => ({ ...k, t: Math.round((k.t + delta) * 100) / 100 }));
-}
-
-const TRACK_ROW: Record<TrackId, RowId> = { cap: 'cap', emo: 'emo', blur: 'blur', vid: 'vid', voc: 'voc', mus: 'mus' };
+const TRACK_ROW: Record<TrackId, RowId> = { title: 'title', cap: 'cap', emo: 'emo', blur: 'blur', vid: 'vid', voc: 'voc', mus: 'mus' };
 
 export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   jobId,
@@ -488,6 +494,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   videoClips,
   audioClips,
   blurRegions = [],
+  overlay,
   onSeek,
   onUpdateTimeline,
   canUndo,
@@ -525,6 +532,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   const resizeRef = useRef<{ startY: number; startH: number } | null>(null);
   const [wordDrag, setWordDrag] = useState<{ capId: string; idx: number; t: number } | null>(null);
 
+  const titleLayer = layers?.title ?? {};
   const capLayer = layers?.captions ?? {};
   const emoLayer = layers?.emojis ?? {};
   const audioLayer = layers?.audio ?? {};
@@ -533,7 +541,9 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   const musLayer = layers?.music ?? {};
   const isLocked = useCallback(
     (track: TrackId) =>
-      track === 'cap'
+      track === 'title'
+        ? !!layers?.title?.locked
+        : track === 'cap'
         ? !!layers?.captions?.locked
         : track === 'emo'
         ? !!layers?.emojis?.locked
@@ -541,7 +551,9 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         ? !!layers?.video?.locked
         : track === 'voc'
         ? !!layers?.voice?.locked
-        : !!layers?.music?.locked,
+        : track === 'mus'
+        ? !!layers?.music?.locked
+        : false,
     [layers]
   );
 
@@ -623,8 +635,15 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   );
   const voiceClips = useMemo(() => audioClips.filter((c) => c.role === 'voice'), [audioClips]);
   const musicClips = useMemo(() => audioClips.filter((c) => c.role === 'music'), [audioClips]);
+  const titleItems = useMemo<TimedItem[]>(() => {
+    if (!overlay?.titleCard) return [];
+    const start = Math.max(0, Math.min(safeDuration - 0.5, overlay.titleStart ?? 0));
+    const end = Math.max(start + 0.5, titleEnd(overlay, safeDuration));
+    return [{ id: 'opening-title', start, end }];
+  }, [overlay, safeDuration]);
   const tracks = useMemo<Tracks>(
     () => ({
+      title: titleItems,
       cap: sortedCaps,
       emo: sortedEmos,
       blur: sortedBlurs,
@@ -632,7 +651,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       voc: clipItems(voiceClips),
       mus: clipItems(musicClips),
     }),
-    [sortedCaps, sortedEmos, sortedBlurs, clipItems, videoClips, voiceClips, musicClips]
+    [titleItems, sortedCaps, sortedEmos, sortedBlurs, clipItems, videoClips, voiceClips, musicClips]
   );
   const activeId = (track: TrackId) => {
     const list = tracks[track] ?? [];
@@ -797,6 +816,18 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         };
       });
       if (blurChanged) patch.blurRegions = nextBlurs;
+      if (overlay?.titleCard) {
+        const r = ranges.get(itemKey('title', 'opening-title'));
+        const curStart = Math.max(0, Math.min(safeDuration - 0.5, overlay.titleStart ?? 0));
+        const curEnd = Math.max(curStart + 0.5, titleEnd(overlay, safeDuration));
+        if (r && (r.start !== curStart || r.end !== curEnd)) {
+          const moved = Math.abs(r.end - r.start - (curEnd - curStart)) < 0.005;
+          patch.overlay = {
+            titleStart: round2(r.start),
+            ...(moved ? {} : { titleLength: 'seconds', titleSeconds: round2(Math.max(TITLE_MIN_S, r.end - r.start)) }),
+          };
+        }
+      }
       let clipsChanged = false;
       const retime = <T extends VideoClip | AudioClip>(c: T, track: TrackId): T => {
         const r = ranges.get(itemKey(track, c.id));
@@ -893,11 +924,12 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   /** Blur, Voice-over and Music rows only show when they have something; "+ Add" brings them in. */
   const hiddenRows = useMemo(() => {
     const out = new Set<RowId>();
+    if (!overlay?.titleCard) out.add('title');
     if (blurRegions.length === 0) out.add('blur');
     if (voiceClips.length === 0) out.add('voc');
     if (musicClips.length === 0) out.add('mus');
     return out;
-  }, [blurRegions.length, voiceClips.length, musicClips.length]);
+  }, [overlay?.titleCard, blurRegions.length, voiceClips.length, musicClips.length]);
 
   const rowSpans = useMemo(() => {
     let y = RULER_H;
@@ -1166,6 +1198,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     if (captions.some((c) => gone('cap', c.id))) patch.captions = captions.filter((c) => !gone('cap', c.id));
     if (emojiSegments.some((s) => gone('emo', s.id))) patch.emojiSegments = emojiSegments.filter((s) => !gone('emo', s.id));
     if (blurRegions.some((b) => gone('blur', b.id))) patch.blurRegions = blurRegions.filter((b) => !gone('blur', b.id));
+    if (overlay?.titleCard && gone('title', 'opening-title')) patch.overlay = { titleCard: false };
     const nextVideo = videoClips.filter((c) => !gone('vid', c.id));
     const nextAudio = audioClips.filter((c) => !gone(c.role === 'music' ? 'mus' : 'voc', c.id));
     if (nextVideo.length !== videoClips.length || nextAudio.length !== audioClips.length) {
@@ -1175,6 +1208,31 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     setSelection(new Set());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editableSelection, captions, emojiSegments, blurRegions, videoClips, audioClips, onUpdateTimeline]);
+
+  const rippleDeleteSelected = useCallback(() => {
+    if (editableSelection.size === 0) return;
+    const next = rippleDeleteBlocks({
+      captions,
+      emojiSegments,
+      blurRegions,
+      clips: videoClips,
+      audioClips,
+      selected: editableSelection,
+      layers,
+      duration: safeDuration,
+    });
+    if (!next.changed) return;
+    const patch: TimelinePatch = {};
+    if (next.captions !== captions) patch.captions = next.captions;
+    if (next.emojiSegments !== emojiSegments) patch.emojiSegments = next.emojiSegments;
+    if (next.blurRegions !== blurRegions) patch.blurRegions = next.blurRegions;
+    if (next.clips !== videoClips || next.audioClips !== audioClips) {
+      Object.assign(patch, clipPatch(next.clips, next.audioClips));
+    }
+    onUpdateTimeline(patch);
+    setSelection(new Set());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editableSelection, captions, emojiSegments, blurRegions, videoClips, audioClips, layers, safeDuration, media, onUpdateTimeline]);
 
   const duplicateSelected = useCallback(() => {
     if (editableSelection.size === 0) return false;
@@ -1291,7 +1349,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (editableSelection.size > 0) {
           e.preventDefault();
-          deleteSelected();
+          if (e.shiftKey) rippleDeleteSelected();
+          else deleteSelected();
         }
       } else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         if (editableSelection.size > 0) {
@@ -1338,6 +1397,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     tracks,
     isLocked,
     deleteSelected,
+    rippleDeleteSelected,
     nudgeSelected,
     duplicateSelected,
     splitAtPlayhead,
@@ -1548,6 +1608,39 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     [sortedEmos, draft, pxPerSec, selection, activeEmoId, emoLayer.locked, emoLayer.hidden, blockApi]
   );
 
+  const activeTitleId = activeId('title');
+  const titleBlocks = useMemo(
+    () =>
+      titleItems.map((item) => {
+        const key = itemKey('title', item.id);
+        const r = draft?.get(key) ?? item;
+        const label = overlay?.titleText?.trim() || 'Opening Title';
+        return (
+          <Block
+            key={item.id}
+            track="title"
+            id={item.id}
+            start={r.start}
+            end={r.end}
+            label={label}
+            title={`Title: ${label} (${r.start.toFixed(1)}s - ${r.end.toFixed(1)}s)`}
+            active={activeTitleId === item.id}
+            selected={selection.has(key)}
+            locked={!!titleLayer.locked}
+            hidden={!!titleLayer.hidden}
+            rough={false}
+            origStart={item.start}
+            origEnd={item.end}
+            wordDragIdx={-1}
+            wordDragT={0}
+            pxPerSec={pxPerSec}
+            api={blockApi}
+          />
+        );
+      }),
+    [titleItems, draft, overlay?.titleText, activeTitleId, selection, titleLayer.locked, titleLayer.hidden, pxPerSec, blockApi]
+  );
+
   const activeBlurId = activeId('blur');
   const blurBlocks = useMemo(
     () =>
@@ -1682,13 +1775,19 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       </>
     );
 
-    if (row === 'cap' || row === 'emo') {
-      const layer = row === 'cap' ? capLayer : emoLayer;
-      const Icon = row === 'cap' ? Type : Smile;
-      const name = row === 'cap' ? 'Captions' : 'Emojis';
-      const badge = row === 'cap' ? '🔤' : '✨';
+    if (row === 'title' || row === 'cap' || row === 'emo') {
+      const layer = row === 'title' ? titleLayer : row === 'cap' ? capLayer : emoLayer;
+      const Icon = row === 'title' ? Type : row === 'cap' ? Type : Smile;
+      const name = row === 'title' ? 'Title' : row === 'cap' ? 'Captions' : 'Emojis';
+      const badge = row === 'title' ? '🏷️' : row === 'cap' ? '🔤' : '✨';
       const toggle = (key: 'hidden' | 'locked') =>
-        setLayer(row === 'cap' ? { captions: { [key]: !layer[key] } } : { emojis: { [key]: !layer[key] } });
+        setLayer(
+          row === 'title'
+            ? { title: { [key]: !layer[key] } }
+            : row === 'cap'
+              ? { captions: { [key]: !layer[key] } }
+              : { emojis: { [key]: !layer[key] } }
+        );
       if (compact) {
         return shell(
           <button
@@ -1704,7 +1803,11 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       return shell(
         <>
           <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${
-            row === 'cap' ? 'bg-sky-500/15 text-sky-400 border-sky-500/25' : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25'
+            row === 'title'
+              ? 'bg-amber-500/15 text-amber-400 border-amber-500/25'
+              : row === 'cap'
+                ? 'bg-sky-500/15 text-sky-400 border-sky-500/25'
+                : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25'
           }`}>{badge}</span>
           <span className={`min-w-0 flex-1 truncate font-medium ${layer.hidden ? 'text-slate-500 line-through' : ''}`}>{name}</span>
           <button
@@ -2122,6 +2225,22 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                 </>
               )}
             </button>
+            {editCount > 0 && (
+              <button
+                type="button"
+                className={`${btn} border-amber-500/50 bg-amber-500/15 text-amber-200 font-semibold`}
+                onClick={rippleDeleteSelected}
+                title="Ripple delete: remove selected and close the gap (Shift+Delete)"
+              >
+                <ArrowLeftToLine className="w-3.5 h-3.5 text-amber-400" />
+                {!compact && (
+                  <>
+                    <span>Ripple</span>
+                    <kbd className="text-[9px] font-mono px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700">⇧Del</kbd>
+                  </>
+                )}
+              </button>
+            )}
             <button
               type="button"
               className={iconBtn(snapOn) + ' border border-slate-700'}
@@ -2235,6 +2354,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               </div>
             </div>
 
+            {rowTrack('title', titleBlocks)}
             {rowTrack(
               'cap',
               <>
@@ -2333,6 +2453,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                   <div className="sticky left-0 flex h-7 items-center gap-1.5 px-2" style={{ width: viewWidth }}>
                     {(
                       [
+                        { id: 'title', label: 'Title', icon: <Type className="h-3 w-3 text-amber-400" /> },
                         { id: 'blur', label: 'Blur area', icon: <Droplets className="h-3 w-3 text-cyan-400" /> },
                         { id: 'voc', label: 'Voice-over', icon: <AudioLines className="h-3 w-3 text-sky-400" /> },
                         { id: 'mus', label: 'Music', icon: <Music className="h-3 w-3 text-pink-400" /> },

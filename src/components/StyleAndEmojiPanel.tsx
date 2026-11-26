@@ -977,7 +977,136 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
       {/* 3. Opening Title Card */}
       <TitleCardControls project={project} onUpdateProject={onUpdateProject} onSeek={onSeek} />
 
-      {/* 4. Creator Branding / Watermark */}
+      {/* 4. Brand Logo Upload & Placement */}
+      <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+              <Upload className="w-4 h-4 text-amber-400" />
+              Brand Logo
+            </h3>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Upload a PNG/SVG/JPG logo and drag it anywhere on the video
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <label className="px-2.5 py-1 text-xs font-medium bg-amber-500 hover:bg-amber-400 text-on-accent rounded-lg cursor-pointer flex items-center gap-1.5 transition-colors font-semibold">
+              <Upload className="w-3.5 h-3.5" />
+              <span>{project.style.logoUrl ? 'Replace Logo' : 'Upload Logo'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (typeof reader.result === 'string') {
+                      updateStyle({
+                        logoUrl: reader.result,
+                        logoX: project.style.logoX ?? 0.15,
+                        logoY: project.style.logoY ?? 0.1,
+                        logoScale: project.style.logoScale ?? 1,
+                        logoOpacity: project.style.logoOpacity ?? 1,
+                      });
+                    }
+                  };
+                  reader.readAsDataURL(file);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            {project.style.logoUrl && (
+              <button
+                type="button"
+                onClick={() => updateStyle({ logoUrl: undefined })}
+                className="px-2 py-1 text-xs font-medium bg-panel hover:bg-rose-500/15 text-slate-300 hover:text-rose-300 border border-slate-700 rounded-lg transition-colors flex items-center gap-1"
+                title="Remove logo"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Remove</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {project.style.logoUrl && (
+          <div className="pt-2.5 space-y-3 border-t border-slate-800/80">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-lg bg-panel border border-slate-800 flex items-center justify-center p-1.5 shrink-0 overflow-hidden">
+                <img src={project.style.logoUrl} alt="Uploaded logo" className="max-w-full max-h-full object-contain" />
+              </div>
+              <div className="flex-1 grid grid-cols-2 gap-3">
+                <div>
+                  <div className="flex justify-between text-[11px] mb-1">
+                    <span className="text-slate-400">Size</span>
+                    <span className="font-mono text-amber-300">{Math.round((project.style.logoScale ?? 1) * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={2.5}
+                    step={0.05}
+                    value={project.style.logoScale ?? 1}
+                    onChange={(e) => updateStyle({ logoScale: parseFloat(e.target.value) })}
+                    aria-label="Logo size"
+                    className="w-full accent-amber-500"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] mb-1">
+                    <span className="text-slate-400">Opacity</span>
+                    <span className="font-mono text-amber-300">{Math.round((project.style.logoOpacity ?? 1) * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={project.style.logoOpacity ?? 1}
+                    onChange={(e) => updateStyle({ logoOpacity: parseFloat(e.target.value) })}
+                    aria-label="Logo opacity"
+                    className="w-full accent-amber-500"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="block text-[11px] text-slate-400">Quick placement (or drag directly on video)</span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[
+                  { label: 'Top Left', x: 0.14, y: 0.1 },
+                  { label: 'Top Right', x: 0.86, y: 0.1 },
+                  { label: 'Bot Left', x: 0.14, y: 0.9 },
+                  { label: 'Bot Right', x: 0.86, y: 0.9 },
+                ].map((spot) => {
+                  const active =
+                    Math.abs((project.style.logoX ?? 0.15) - spot.x) < 0.06 &&
+                    Math.abs((project.style.logoY ?? 0.1) - spot.y) < 0.06;
+                  return (
+                    <button
+                      key={spot.label}
+                      type="button"
+                      onClick={() => updateStyle({ logoX: spot.x, logoY: spot.y })}
+                      className={`py-1 text-[11px] rounded-md border font-medium transition-colors ${
+                        active
+                          ? 'bg-amber-500 text-on-accent border-amber-400 font-semibold'
+                          : 'bg-panel border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      {spot.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 5. Creator Branding / Watermark */}
       <div className="p-4 bg-app border border-slate-800 rounded-xl space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">

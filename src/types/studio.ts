@@ -94,6 +94,8 @@ export interface OverlayConfig {
   titleCard: boolean;
   titleText: string;
   titleSubtext: string;
+  /** When the title card starts on the timeline, in seconds (default 0). */
+  titleStart?: number;
   titleSeconds: number; // 1 to 60, used when titleLength is 'seconds'
   /** How long the opening title stays: titleSeconds, half the video, or the whole video.
    *  Left out = 'seconds'. A long title moves to the top after its intro (utils/titleCard.ts). */
@@ -204,6 +206,22 @@ export interface StyleConfig {
   creditFont?: string;
   /** Vertical gap (4 to 48 px at scale 1) between a banner and the credit line below it. */
   creditGap?: number;
+  /** Stylish text preset for the watermark/handle. */
+  creditStyle?: 'clean' | 'outline' | 'pill' | 'neon' | 'stamp' | 'emboss';
+  /** Opacity (0.1 to 1.0) for the watermark/handle text. */
+  creditOpacity?: number;
+  /** Movement preset for the watermark/handle across the video. */
+  creditMotion?: 'static' | 'float' | 'bounce' | 'orbit' | 'sweep' | 'corners';
+  /** Uploaded brand logo (data URL or image URL) drawn on the video. */
+  logoUrl?: string;
+  /** Logo horizontal center (0.05 to 0.95 of frame, default 0.15). */
+  logoX?: number;
+  /** Logo vertical center (0.05 to 0.95 of frame, default 0.10). */
+  logoY?: number;
+  /** Logo size multiplier (0.2 to 2.5, default 1.0). */
+  logoScale?: number;
+  /** Logo opacity (0.1 to 1.0, default 1.0). */
+  logoOpacity?: number;
   /** Brush/paper caption looks: draw `captionBadge` (or `emojis`) in quotes above the banner (default true). */
   bannerEmojis?: boolean;
   /** Brush/paper caption looks: independent quoted emoji row above the banner. Left out = uses `emojis`. */
@@ -344,6 +362,7 @@ export interface CaptionsProject {
 
 /** Per-layer switches set from the timeline. Hidden layers are left out of the preview and Save Video. */
 export interface LayerSettings {
+  title?: { hidden?: boolean; locked?: boolean };
   captions?: { hidden?: boolean; locked?: boolean };
   emojis?: { hidden?: boolean; locked?: boolean };
   /** The footage's own sound. */

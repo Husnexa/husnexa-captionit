@@ -24,20 +24,29 @@ import {
   Maximize2,
   Languages,
   Minimize2,
+  Sun,
+  Moon,
+  Home,
+  Download,
+  Pencil,
+  Check,
 } from 'lucide-react';
 import {
   AsrProviderId,
+  CaptionTrackId,
   CaptionsProject,
   JobRecord,
   RenderStatusEvent,
+  resolveOverlay,
 } from './types/studio';
 import { createInitialSampleJobs } from './utils/samplePresets';
 import { detectSilentGapsForEmojis, generateSrtContent, parseSrtOrVtt } from './utils/urduSegmenter';
-import { normalizeBatchRatios, presetPatch } from './utils/exportPresets';
+import { ExportFps, ExportQuality, normalizeBatchRatios, presetPatch } from './utils/exportPresets';
 import { countTranslated } from './utils/translation';
 import { VideoStageCompositor } from './components/VideoStageCompositor';
 import { CaptionEditorPanel } from './components/CaptionEditorPanel';
 import { StyleAndEmojiPanel } from './components/StyleAndEmojiPanel';
+import { TemplatesPanel } from './components/TemplatesPanel';
 import { OverlayPanel } from './components/OverlayPanel';
 import { TimelineScrubber } from './components/TimelineScrubber';
 import { MediaPanel } from './components/MediaPanel';
@@ -65,6 +74,7 @@ import {
 type WorkspaceTab = 'captions' | 'templates' | 'style' | 'effects' | 'emojis' | 'media';
 
 const TOUR_KEY = 'ucs.tour.v1';
+const THEME_KEY = 'ucs.theme.v1';
 const HISTORY_LIMIT = 60;
 
 const WHISPER_NOTE_KEY = 'ucs.whisperNote.closed';
@@ -131,7 +141,7 @@ export default function App() {
   const [activeJobId, setActiveJobId] = useState<string>('job-ref-42s');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('captions');
   const [styleSubTab, setStyleSubTab] = useState<'style' | 'emojis' | 'overlays'>('style');
-  const [lastVisualTab, setLastVisualTab] = useState<'templates' | 'style' | 'effects'>('templates');
+  const [lastVisualTab, setLastVisualTab] = useState<'style' | 'effects'>('style');
   const [lastCaptionTab, setLastCaptionTab] = useState<'captions' | 'emojis'>('captions');
   const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
   /** The language of the captions being written right now (named in the progress view). */
@@ -161,7 +171,8 @@ export default function App() {
     mode: 'upload' | 'redo';
     fileName?: string;
     initial: CaptionLanguage;
-    resolve: (answer: { language: CaptionLanguage; engine: AsrProviderId } | null) => void;
+    initialTracks?: CaptionTrackId[];
+    resolve: (answer: { language: CaptionLanguage; engine: AsrProviderId; captionTracks?: CaptionTrackId[] } | null) => void;
   } | null>(null);
   const providerTouchedRef = useRef(false);
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
@@ -189,11 +200,18 @@ export default function App() {
   const [hideSamples, setHideSamples] = useState<boolean>(true);
   const [flowStage, setFlowStage] = useState<'edit' | 'export'>('edit');
   const [tourOpen, setTourOpen] = useState<boolean>(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => (readFlag(THEME_KEY) === 'dark' ? 'dark' : 'light'));
+  const [exportQuality, setExportQuality] = useState<ExportQuality>('1080p');
+  const [exportFps, setExportFps] = useState<ExportFps>(30);
+  const [renamingHeader, setRenamingHeader] = useState<boolean>(false);
+  const [headerTitleDraft, setHeaderTitleDraft] = useState<string>('');
   const [exportRequest, setExportRequest] = useState<{
     nonce: number;
     mode: 'composite' | 'overlay';
     format: 'mp4' | 'webm';
     batch?: string[];
+    quality?: ExportQuality;
+    fps?: ExportFps;
   }>({ nonce: 0, mode: 'composite', format: 'mp4' });
   const [exportState, setExportState] = useState<{
     recording: boolean;
@@ -256,9 +274,26 @@ export default function App() {
   const activeJobProgress = sseStatus?.jobId === activeJob.id ? sseStatus : null;
   const flowStep: FlowStep = showWelcome ? 1 : flowStage === 'export' ? 3 : 2;
   const hasCaptions = activeJob.project.captions.length > 0;
+  // Apply Light / Dark theme class on <html> and persist locally
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    writeFlag(THEME_KEY, theme);
+  }, [theme]);
+
+  const toggleTheme = () => {
+    const next: 'light' | 'dark' = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    void fetch('/api/app-settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: next }),
+    }).catch(() => {});
+  };
+
   // Fold the transcribe controls again after a run finishes or another clip opens
   useEffect(() => {
     setRedoOpen(false);
+    setRenamingHeader(false);
   }, [isTranscribing, activeJob.id]);
 
   // Warm up and pre-load all built-in Urdu/Arabic fonts so font switching is instant and visible
@@ -316,6 +351,9 @@ export default function App() {
         setCanSecurelyStoreApiKey(Boolean(settings?.canSecurelyStoreApiKey));
         setPexelsKeyConfigured(Boolean(settings?.pexelsApiKeyConfigured));
         setHideSamples(settings?.hideSamples !== false);
+        if (!readFlag(THEME_KEY) && (settings?.theme === 'dark' || settings?.theme === 'light')) {
+          setTheme(settings.theme);
+        }
         if (tourSeen) writeFlag(TOUR_KEY, '1');
       })
       .finally(() => setJobsLoaded(true));
@@ -462,6 +500,25 @@ export default function App() {
       setFlowStage('edit');
       setCurrentTime(0);
       setIsPlaying(false);
+    }
+  };
+
+  const handleRenameHeaderSubmit = async () => {
+    const trimmed = headerTitleDraft.trim();
+    setRenamingHeader(false);
+    if (!trimmed || trimmed === activeJob.title || activeJob.sampleType) return;
+    try {
+      const res = await fetch(`/api/jobs/${activeJob.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: trimmed }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.job) throw new Error(data.error || 'Could not rename project');
+      setJobs((prev) => prev.map((j) => (j.id === activeJob.id ? data.job : j)));
+      showMessage(`Renamed project to "${data.job.title}".`);
+    } catch (err: any) {
+      showMessage(err?.message || 'Could not rename project.', 'error');
     }
   };
 
@@ -629,6 +686,28 @@ export default function App() {
         setIsFocusMode((f) => !f);
         return;
       }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !showWelcome && flowStage === 'edit') {
+        if (key === '1') {
+          e.preventDefault();
+          setActiveTab('templates');
+          return;
+        }
+        if (key === '2') {
+          e.preventDefault();
+          setActiveTab(lastVisualTab);
+          return;
+        }
+        if (key === '3') {
+          e.preventDefault();
+          setActiveTab(lastCaptionTab);
+          return;
+        }
+        if (key === '4') {
+          e.preventDefault();
+          setActiveTab('media');
+          return;
+        }
+      }
       if (!(e.ctrlKey || e.metaKey)) return;
       if (key === 'z' && !e.shiftKey) {
         e.preventDefault();
@@ -640,7 +719,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo, isFocusMode]);
+  }, [handleUndo, handleRedo, isFocusMode, showWelcome, flowStage, lastVisualTab, lastCaptionTab]);
 
   // Move every caption (and word / emoji block) earlier or later in one go
   const handleShiftAll = (deltaSec: number) => {
@@ -751,9 +830,14 @@ export default function App() {
     }
   };
 
-  const askLanguage = (mode: 'upload' | 'redo', fileName?: string, initial: CaptionLanguage = lastLanguage()) =>
-    new Promise<{ language: CaptionLanguage; engine: AsrProviderId } | null>((resolve) =>
-      setLanguageAsk({ mode, fileName, initial, resolve })
+  const askLanguage = (
+    mode: 'upload' | 'redo',
+    fileName?: string,
+    initial: CaptionLanguage = lastLanguage(),
+    initialTracks?: CaptionTrackId[]
+  ) =>
+    new Promise<{ language: CaptionLanguage; engine: AsrProviderId; captionTracks?: CaptionTrackId[] } | null>((resolve) =>
+      setLanguageAsk({ mode, fileName, initial, initialTracks, resolve })
     );
 
   /** The chosen language is selected first next time, on this computer. */
@@ -768,15 +852,25 @@ export default function App() {
   const redoWithPicker = async () => {
     if (isTranscribing || !jobsLoaded) return;
     const own = activeJob.asrLanguage;
-    const answer = await askLanguage('redo', activeJob.title, isCaptionLanguage(own) ? own : transcriptionLanguage);
+    const answer = await askLanguage(
+      'redo',
+      activeJob.title,
+      isCaptionLanguage(own) ? own : transcriptionLanguage,
+      activeJob.project.style.captionTracks
+    );
     if (!answer) return;
     rememberLanguage(answer.language);
     if (activeJob.project.captions.length > 0 && !window.confirm('Replace the current captions and edits?')) return;
     const provider = pickProviderForRun(answer.engine);
-    if (provider) runTranscriptionForJob(activeJob.id, provider, answer.language);
+    if (provider) runTranscriptionForJob(activeJob.id, provider, answer.language, answer.captionTracks);
   };
 
-  const runTranscriptionForJob = async (jobId: string, provider: AsrProviderId, language: CaptionLanguage = transcriptionLanguage) => {
+  const runTranscriptionForJob = async (
+    jobId: string,
+    provider: AsrProviderId,
+    language: CaptionLanguage = transcriptionLanguage,
+    captionTracks?: CaptionTrackId[]
+  ) => {
     setRunningLanguage(language);
     setIsTranscribing(true);
     setSseStatus(null);
@@ -798,7 +892,12 @@ export default function App() {
       const res = await fetch(`/api/jobs/${jobId}/transcribe`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ asrProvider: provider, language, force }),
+        body: JSON.stringify({
+          asrProvider: provider,
+          language,
+          force,
+          ...(captionTracks && captionTracks.length > 0 ? { captionTracks } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Transcription failed');
@@ -872,14 +971,28 @@ export default function App() {
           continue;
         }
 
+        const settings = await fetch('/api/app-settings').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+        const defaultAspect =
+          typeof settings?.defaultAspect === 'string' && settings.defaultAspect !== 'original'
+            ? settings.defaultAspect
+            : activeJob.sampleType
+            ? 'original'
+            : activeJob.project.video.aspect;
+        const defaultCredit =
+          typeof settings?.defaultCredit === 'string' && settings.defaultCredit.trim()
+            ? settings.defaultCredit.trim()
+            : activeJob.sampleType
+            ? ''
+            : activeJob.project.style.credit;
+
         const formData = new FormData();
         formData.append('video', file);
         formData.append('title', file.name);
         formData.append('duration', String(probeDuration));
         formData.append('asrProvider', answer.engine);
         formData.append('language', language);
-        formData.append('aspect', activeJob.project.video.aspect);
-        formData.append('credit', activeJob.project.style.credit);
+        formData.append('aspect', defaultAspect);
+        formData.append('credit', defaultCredit);
 
         const res = await fetch('/api/jobs', {
           method: 'POST',
@@ -898,7 +1011,7 @@ export default function App() {
 
         // Write the captions right after upload, in the language chosen above
         const provider = pickProviderForRun(answer.engine);
-        if (provider) await runTranscriptionForJob(createdJob.id, provider, language);
+        if (provider) await runTranscriptionForJob(createdJob.id, provider, language, answer.captionTracks);
       } catch (err: any) {
         showMessage(err?.message || 'Upload failed', 'error');
       }
@@ -914,38 +1027,111 @@ export default function App() {
       <header className="shrink-0 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5 py-2 border-b border-slate-800 bg-panel shadow-sm min-h-[48px] z-30">
         {/* Zone 1: Brand & Active Project Context */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
-          <a href="#studio" className="whitespace-nowrap shrink-0" aria-label={APP_NAME}>
+          <button
+            type="button"
+            onClick={() => {
+              setIsPlaying(false);
+              setForceWelcome(true);
+            }}
+            className="whitespace-nowrap shrink-0 text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+            aria-label={`${APP_NAME} — back to Home`}
+            title="Back to Home screen"
+          >
             <BrandWordmark />
-          </a>
+          </button>
 
           {!showWelcome && (
             <>
               <span className="hidden sm:block h-4 w-px bg-slate-700/60" />
               <div className="flex items-center gap-1.5 min-w-0">
-                <label className="sr-only" htmlFor="active-clip">Current video</label>
-                <select
-                  id="active-clip"
-                  value={activeJob.id}
-                  onChange={(e) => {
-                    setActiveJobId(e.target.value);
-                    setCurrentTime(0);
+                <button
+                  type="button"
+                  onClick={() => {
                     setIsPlaying(false);
+                    setForceWelcome(true);
                   }}
-                  className="min-w-0 max-w-[130px] sm:max-w-[180px] md:max-w-[220px] truncate rounded-lg border border-slate-700/80 bg-app px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-700/80 bg-app p-1.5 text-slate-300 hover:bg-slate-800 hover:text-ink"
+                  title="Back to Home screen"
+                  aria-label="Home screen"
                 >
-                  {jobs.some((job) => !job.sampleType) && (
-                    <optgroup label="My clips">
-                      {jobs.filter((job) => !job.sampleType).map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
-                    </optgroup>
-                  )}
-                  {(!hideSamples || activeJob.sampleType) && (
-                    <optgroup label="Samples">
-                      {jobs
-                        .filter((job) => job.sampleType && (!hideSamples || job.id === activeJob.id))
-                        .map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
-                    </optgroup>
-                  )}
-                </select>
+                  <Home className="h-3.5 w-3.5 text-amber-400" />
+                </button>
+
+                {renamingHeader && !activeJob.sampleType ? (
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={headerTitleDraft}
+                      onChange={(e) => setHeaderTitleDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleRenameHeaderSubmit();
+                        if (e.key === 'Escape') setRenamingHeader(false);
+                      }}
+                      aria-label="Rename project"
+                      className="w-[140px] sm:w-[190px] rounded-lg border border-amber-500 bg-app px-2 py-1 text-xs font-medium text-ink focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleRenameHeaderSubmit()}
+                      className="rounded-md bg-amber-500 p-1 text-on-accent hover:bg-amber-400"
+                      title="Save name"
+                      aria-label="Save project name"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRenamingHeader(false)}
+                      className="rounded-md border border-slate-700 p-1 text-slate-400 hover:bg-slate-800 hover:text-ink"
+                      title="Cancel rename"
+                      aria-label="Cancel rename"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <label className="sr-only" htmlFor="active-clip">Current video</label>
+                    <select
+                      id="active-clip"
+                      value={activeJob.id}
+                      onChange={(e) => {
+                        setActiveJobId(e.target.value);
+                        setCurrentTime(0);
+                        setIsPlaying(false);
+                      }}
+                      className="min-w-0 max-w-[120px] sm:max-w-[170px] md:max-w-[210px] truncate rounded-lg border border-slate-700/80 bg-app px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-500 focus:outline-none"
+                    >
+                      {jobs.some((job) => !job.sampleType) && (
+                        <optgroup label="My clips">
+                          {jobs.filter((job) => !job.sampleType).map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
+                        </optgroup>
+                      )}
+                      {(!hideSamples || activeJob.sampleType) && (
+                        <optgroup label="Samples">
+                          {jobs
+                            .filter((job) => job.sampleType && (!hideSamples || job.id === activeJob.id))
+                            .map((job) => <option key={job.id} value={job.id}>{job.title}</option>)}
+                        </optgroup>
+                      )}
+                    </select>
+                    {!activeJob.sampleType && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHeaderTitleDraft(activeJob.title);
+                          setRenamingHeader(true);
+                        }}
+                        className="hidden sm:inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-700/80 bg-app p-1.5 text-slate-400 hover:bg-slate-800 hover:text-ink"
+                        title="Rename this project"
+                        aria-label="Rename this project"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                    )}
+                  </>
+                )}
 
                 {/* Which language wrote this clip's captions; click to redo them in another one */}
                 {languageLabel(activeJob.asrLanguage) && (
@@ -974,18 +1160,18 @@ export default function App() {
                 <span
                   role="status"
                   aria-live="polite"
-                  className={`hidden xl:inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                  className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${
                     saveState === 'error'
                       ? 'text-rose-300 bg-rose-500/10 border border-rose-500/20'
                       : saveState === 'saving'
                       ? 'text-slate-400 bg-slate-800/50'
                       : 'text-emerald-300 bg-emerald-500/10 border border-emerald-500/20'
                   }`}
-                  title={saveState === 'error' ? 'Your last change could not be saved. Retrying...' : 'Changes are saved automatically.'}
+                  title={saveState === 'error' ? 'Your last change could not be saved. Retrying...' : saveState === 'saving' ? 'Saving changes...' : 'All changes saved automatically'}
                 >
-                  {saveState === 'saving' && <><Loader2 className="h-2.5 w-2.5 animate-spin" /> Saving…</>}
-                  {saveState === 'saved' && <><CheckCircle2 className="h-2.5 w-2.5" /> Saved</>}
-                  {saveState === 'error' && <><AlertCircle className="h-2.5 w-2.5" /> Retrying save</>}
+                  {saveState === 'saving' && <><Loader2 className="h-2.5 w-2.5 animate-spin" /><span className="hidden xl:inline">Saving…</span></>}
+                  {saveState === 'saved' && <><CheckCircle2 className="h-2.5 w-2.5" /><span className="hidden xl:inline">Saved</span></>}
+                  {saveState === 'error' && <><AlertCircle className="h-2.5 w-2.5" /><span className="hidden xl:inline">Retrying save</span></>}
                 </span>
               </div>
             </>
@@ -1134,6 +1320,41 @@ export default function App() {
             aria-hidden="true"
             tabIndex={-1}
           />
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="p-2 rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 text-slate-300"
+            title={theme === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme'}
+            aria-label={theme === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme'}
+          >
+            {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-400" />}
+          </button>
+
+          {!showWelcome && (
+            <button
+              type="button"
+              disabled={!hasCaptions}
+              onClick={() => {
+                setIsPlaying(false);
+                if (flowStage === 'export') {
+                  setFlowStage('edit');
+                } else {
+                  setIsFocusMode(false);
+                  setFlowStage('export');
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                flowStage === 'export'
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                  : 'border-slate-700 bg-app text-slate-200 hover:bg-slate-800'
+              }`}
+              title={flowStage === 'export' ? 'Return to editing' : 'Open Export / Save Video'}
+            >
+              <Download className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden md:inline">{flowStage === 'export' ? 'Back to Edit' : 'Save Video'}</span>
+            </button>
+          )}
 
           {!showWelcome && (
             <label className="px-3 py-1.5 text-xs font-semibold text-on-accent bg-amber-500 hover:bg-amber-400 rounded-lg cursor-pointer transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 shadow-sm">
@@ -1331,27 +1552,51 @@ export default function App() {
         <div className="h-[600px] lg:h-full min-h-0 flex flex-col bg-panel border border-slate-800 rounded-xl overflow-hidden">
           {flowStage === 'edit' ? (
             <>
-              {/* Streamlined Pro Studio Navigation Rail (3 Core Studios) */}
+              {/* Streamlined Studio Navigation Rail (Templates promoted to a direct 1-click tab) */}
               <div className="shrink-0 flex items-center justify-between gap-1 px-2.5 sm:px-3 py-1.5 border-b border-slate-800 bg-app/90 overflow-x-auto no-scrollbar">
                 <div className="flex items-center gap-1 min-w-max">
-                  {/* Studio 1: Visual Studio (Templates, Fonts, Effects) */}
+                  {/* Studio 1: Templates (1-click direct tab) */}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('templates')}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      activeTab === 'templates'
+                        ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                    }`}
+                    title="Browse, customize, and save caption & video templates"
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>Templates</span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                        activeTab === 'templates'
+                          ? 'bg-black/25 text-on-accent'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {STYLE_PACKS.length}
+                    </span>
+                  </button>
+
+                  {/* Studio 2: Style & FX (Fonts, Layout, Effects) */}
                   <button
                     type="button"
                     onClick={() => {
                       setActiveTab(lastVisualTab);
                     }}
                     className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                      activeTab === 'templates' || activeTab === 'style' || activeTab === 'effects'
+                      activeTab === 'style' || activeTab === 'effects'
                         ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
                     }`}
-                    title="Design presets, Urdu typography, and cinematic visual effects"
+                    title="Urdu typography, layout, color grading, and visual effects"
                   >
-                    <Palette className="w-3.5 h-3.5" />
-                    <span>Visual Studio</span>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Style &amp; FX</span>
                   </button>
 
-                  {/* Studio 2: Captions & Script (Lines & Emojis) */}
+                  {/* Studio 3: Captions & Script (Lines & Emojis) */}
                   <button
                     type="button"
                     onClick={() => {
@@ -1377,7 +1622,7 @@ export default function App() {
                     </span>
                   </button>
 
-                  {/* Studio 3: Media & Audio (Clips, Music, Voiceover, Stock) */}
+                  {/* Studio 4: Media & Audio (Clips, Music, Voiceover, Stock) */}
                   <button
                     type="button"
                     onClick={() => setActiveTab('media')}
@@ -1395,23 +1640,8 @@ export default function App() {
               </div>
 
               {/* Contextual Sub-Studio Switcher Strip */}
-              {(activeTab === 'templates' || activeTab === 'style' || activeTab === 'effects') && (
+              {(activeTab === 'style' || activeTab === 'effects') && (
                 <div className="shrink-0 flex items-center gap-1 px-3 py-1.5 bg-slate-900/60 border-b border-slate-800/80 overflow-x-auto no-scrollbar">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab('templates');
-                      setLastVisualTab('templates');
-                    }}
-                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-all ${
-                      activeTab === 'templates'
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                    }`}
-                  >
-                    <Palette className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Templates ({STYLE_PACKS.length})</span>
-                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1583,12 +1813,9 @@ export default function App() {
                 )}
 
                 {activeTab === 'templates' && (
-                  <StyleAndEmojiPanel
-                    jobId={activeJob.id}
-                    mode="templates"
+                  <TemplatesPanel
                     project={activeJob.project}
                     onUpdateProject={handleUpdateProject}
-                    onSeek={handleSeek}
                     currentTime={currentTime}
                   />
                 )}
@@ -1609,6 +1836,7 @@ export default function App() {
                     project={activeJob.project}
                     onUpdateProject={handleUpdateProject}
                     onSeek={handleSeek}
+                    onOpenTemplates={() => setActiveTab('templates')}
                   />
                 )}
 
@@ -1675,8 +1903,12 @@ export default function App() {
               phase={exportState.phase}
               onSave={(mode, format) => {
                 setExportState({ recording: false, converting: false });
-                setExportRequest((r) => ({ nonce: r.nonce + 1, mode, format }));
+                setExportRequest((r) => ({ nonce: r.nonce + 1, mode, format, quality: exportQuality, fps: exportFps }));
               }}
+              quality={exportQuality}
+              onQualityChange={setExportQuality}
+              fps={exportFps}
+              onFpsChange={setExportFps}
               currentAspect={activeJob.project.video.aspect}
               currentFit={activeJob.project.video.fitMode}
               onApplyPreset={(preset) =>
@@ -1687,11 +1919,21 @@ export default function App() {
               }
               onBatchExport={(ratios) => {
                 setExportState({ recording: false, converting: false });
-                setExportRequest((r) => ({ nonce: r.nonce + 1, mode: 'composite', format: 'mp4', batch: normalizeBatchRatios(ratios) }));
+                setExportRequest((r) => ({
+                  nonce: r.nonce + 1,
+                  mode: 'composite',
+                  format: 'mp4',
+                  batch: normalizeBatchRatios(ratios),
+                  quality: exportQuality,
+                  fps: exportFps,
+                }));
               }}
-              hasTranslation={countTranslated(activeJob.project.captions) > 0}
+              hasTranslation={countTranslated(activeJob.project.captions, activeJob.project.style) > 0}
               onDownloadBilingualSrt={() => {
-                const blob = new Blob([generateSrtContent(activeJob.project.captions, { bilingual: true })], { type: 'application/x-subrip' });
+                const blob = new Blob(
+                  [generateSrtContent(activeJob.project.captions, { style: activeJob.project.style, bilingual: true })],
+                  { type: 'application/x-subrip' }
+                );
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
@@ -1719,23 +1961,46 @@ export default function App() {
           captions={activeJob.project.captions}
           emojiSegments={activeJob.project.emojiSegments}
           blurRegions={activeJob.project.video.blurRegions ?? []}
+          overlay={resolveOverlay(activeJob.project.style)}
           layers={activeJob.project.layers}
           media={timelineMedia}
           videoClips={timelineVideoClips}
           audioClips={timelineAudioClips}
           onSeek={handleSeek}
-          onUpdateTimeline={({ blurRegions, ...patch }) => {
+          onUpdateTimeline={({ blurRegions, overlay, ...patch }) => {
             // Blur areas live on the video settings, not at the top of the project
             const nextVideo = blurRegions !== undefined
               ? { ...activeJob.project.video, blurRegions }
               : activeJob.project.video;
-            handleUpdateProject(withTimelineLength({ ...activeJob.project, ...patch, video: nextVideo }));
+            const nextStyle = overlay
+              ? {
+                  ...activeJob.project.style,
+                  overlay: { ...(activeJob.project.style.overlay || {}), ...overlay },
+                }
+              : activeJob.project.style;
+            handleUpdateProject(withTimelineLength({ ...activeJob.project, ...patch, video: nextVideo, style: nextStyle }));
           }}
           canUndo={canUndo}
           canRedo={canRedo}
           onUndo={handleUndo}
           onRedo={handleRedo}
           onAddTrack={(track) => {
+            if (track === 'title') {
+              const curOv = activeJob.project.style.overlay || {};
+              handleUpdateProject({
+                ...activeJob.project,
+                style: {
+                  ...activeJob.project.style,
+                  overlay: {
+                    ...curOv,
+                    titleCard: true,
+                    ...(curOv.titleBar === undefined ? { titleBar: true } : {}),
+                  },
+                },
+              });
+              setActiveTab('style');
+              return;
+            }
             if (track === 'blur') {
               setIsFocusMode(false);
               setBlurToolRequest((n) => n + 1);
@@ -1870,13 +2135,14 @@ export default function App() {
           mode={languageAsk.mode}
           fileName={languageAsk.fileName}
           initial={languageAsk.initial}
+          initialTracks={languageAsk.initialTracks}
           engine={asrProvider}
           onEngineChange={(engine) => {
             providerTouchedRef.current = true;
             setAsrProvider(engine);
           }}
-          onPick={(language) => {
-            languageAsk.resolve({ language, engine: asrProvider });
+          onPick={(language, captionTracks) => {
+            languageAsk.resolve({ language, engine: asrProvider, captionTracks });
             setLanguageAsk(null);
           }}
           onCancel={() => {
@@ -1898,6 +2164,7 @@ export default function App() {
             setFlowStage('edit');
           }}
           onDelete={deleteJob}
+          onJobUpdated={(updated) => setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)))}
           onClose={() => setIsProjectsOpen(false)}
           samplesShown={!hideSamples}
           onHideSamples={() => changeHideSamples(true)}

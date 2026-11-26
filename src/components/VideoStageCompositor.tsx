@@ -63,6 +63,7 @@ import { blurRectAt, moveTrackedRegion, reframedFraming, reframeTrackFor, should
 import { useAutoReframe } from './useAutoReframe';
 import { round2 } from '../utils/timelineMath';
 import { titleEnd, titlePoseAt } from '../utils/titleCard';
+import { watermarkPositionAt } from '../utils/watermark';
 import { cssFilterString, filterRecipe, isNeutralRecipe, particleAt, particleCount, recDotOn, recTimecode } from '../utils/overlayFx';
 import type { ParticleKind } from '../utils/overlayFx';
 import {
@@ -707,7 +708,7 @@ function drawTitleCard(
   transparentMode: boolean,
   duration: number
 ) {
-  const pose = titlePoseAt(t, titleEnd(ov, duration));
+  const pose = titlePoseAt(t, titleEnd(ov, duration), ov.titleStart ?? 0);
   if (!pose) return;
   const { alpha, settle } = pose;
   const lerp = (a: number, b: number) => a + (b - a) * settle;
@@ -876,7 +877,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const dragStateRef = useRef<{ startX: number; startY: number; initPanX: number; initPanY: number } | null>(null);
   /** Dragging the captions, emojis, or the credit line (each has its own spot). */
   const captionDragRef = useRef<
-    { target: 'caption' | 'emoji' | 'credit'; captionId?: string | null; startX: number; startY: number; initX: number; initY: number } | null
+    { target: 'caption' | 'emoji' | 'credit' | 'logo'; captionId?: string | null; startX: number; startY: number; initX: number; initY: number } | null
   >(null);
   /** Where the caption was last drawn, in frame pixels, for dragging it. */
   const captionBoxRef = useRef<FrameRect | null>(null);
@@ -886,9 +887,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const emojiBoxRef = useRef<FrameRect | null>(null);
   /** Where the credit line was last drawn, in frame pixels. */
   const creditBoxRef = useRef<FrameRect | null>(null);
+  /** Where the uploaded brand logo was last drawn, in frame pixels, for dragging it. */
+  const logoBoxRef = useRef<FrameRect | null>(null);
+  const logoImgRef = useRef<{ url: string; img: HTMLImageElement; ready: boolean } | null>(null);
   const captionOutlineRef = useRef<HTMLDivElement | null>(null);
-  /** What the pointer is over: the captions, emojis, the credit line, or neither. */
-  const captionHoverRef = useRef<'caption' | 'emoji' | 'credit' | null>(null);
+  /** What the pointer is over: the captions, emojis, the credit line, the logo, or neither. */
+  const captionHoverRef = useRef<'caption' | 'emoji' | 'credit' | 'logo' | null>(null);
   /** Moving or resizing a crop or blur box: what was grabbed and where it started. */
   const boxDragRef = useRef<
     | {
@@ -929,7 +933,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const [cropDraft, setCropDraft] = useState<FrameRect>(FULL_RECT);
   const [cropRatioId, setCropRatioId] = useState<string>('free');
   const [selectedBlurId, setSelectedBlurId] = useState<string | null>(null);
-  const [captionHover, setCaptionHover] = useState<'caption' | 'emoji' | 'credit' | null>(null);
+  const [captionHover, setCaptionHover] = useState<'caption' | 'emoji' | 'credit' | 'logo' | null>(null);
   const [captionGuides, setCaptionGuides] = useState<{ v: boolean; h: boolean } | null>(null);
   // Bumped when the hidden video has a new picture ready, so a paused stage redraws after a seek.
   const [frameTick, setFrameTick] = useState<number>(0);
@@ -945,6 +949,27 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
+
+  // Load uploaded brand logo image so it draws synchronously on the canvas stage & export
+  useEffect(() => {
+    const url = project.style.logoUrl?.trim();
+    if (!url) {
+      logoImgRef.current = null;
+      return;
+    }
+    if (logoImgRef.current?.url === url) return;
+    const img = new Image();
+    const entry = { url, img, ready: false };
+    logoImgRef.current = entry;
+    img.onload = () => {
+      entry.ready = true;
+      setFrameTick((n) => n + 1);
+    };
+    img.onerror = () => {
+      if (logoImgRef.current === entry) logoImgRef.current = null;
+    };
+    img.src = url;
+  }, [project.style.logoUrl]);
 
   const toggleFullscreen = () => {
     const el = stageRootRef.current;
@@ -1341,6 +1366,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         captionBoxRef.current = null;
         emojiBoxRef.current = null;
         creditBoxRef.current = null;
+        logoBoxRef.current = null;
       }
       if (cropEditing && !transparentMode) {
         if (!source && captionOutlineRef.current) captionOutlineRef.current.style.display = 'none';
@@ -1692,27 +1718,113 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           ? `700 ${freeCreditSize}px "${style.creditFont.trim()}", "Plus Jakarta Sans", "Noto Nastaliq Urdu", sans-serif`
           : `700 ${freeCreditSize}px "Plus Jakarta Sans", "Segoe UI", sans-serif`;
         ctx.save();
+        ctx.font = freeCreditFont;
+        const creditText = style.creditStyle === 'stamp' ? style.credit.toUpperCase() : style.credit;
+        const creditW = ctx.measureText(creditText).width;
+        const creditH = freeCreditSize * 1.4;
+        const padX = style.creditStyle === 'pill' || style.creditStyle === 'stamp' ? 18 * scale : 0;
+        const padY = style.creditStyle === 'pill' || style.creditStyle === 'stamp' ? 8 * scale : 0;
+        const boxW = creditW + padX * 2;
+        const boxH = creditH + padY * 2;
+        const spot = creditSpot(style);
+        const pos = watermarkPositionAt({
+          motion: style.creditMotion,
+          t,
+          duration,
+          baseX: W * spot.x,
+          baseY: H * spot.y,
+          boxW,
+          boxH,
+          frameW: W,
+          frameH: H,
+          edgeMargin,
+        });
+        const creditX = pos.x;
+        const creditY = pos.y;
+        const creditAlpha = Math.min(1, Math.max(0.1, style.creditOpacity ?? 0.92));
+        const fillHex = style.creditColor?.trim() || '#FFFFFF';
+        const cStyle = style.creditStyle ?? 'clean';
+
+        ctx.globalAlpha = creditAlpha;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = freeCreditFont;
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
-        ctx.shadowBlur = 8 * scale;
-        ctx.fillStyle = style.creditColor?.trim() || 'rgba(255, 255, 255, 0.92)';
-        const creditW = ctx.measureText(style.credit).width;
-        const creditH = freeCreditSize * 1.4;
-        const spot = creditSpot(style);
-        const creditX = clampCenter(W * spot.x, creditW, W, edgeMargin);
-        const creditY = clampCenter(H * spot.y, creditH, H, edgeMargin);
-        ctx.fillText(style.credit, creditX, creditY);
+
+        if (cStyle === 'pill') {
+          ctx.fillStyle = 'rgba(15, 15, 20, 0.72)';
+          ctx.beginPath();
+          ctx.roundRect(creditX - boxW / 2, creditY - boxH / 2, boxW, boxH, boxH / 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+          ctx.lineWidth = Math.max(1, 1.5 * scale);
+          ctx.stroke();
+        } else if (cStyle === 'stamp') {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+          ctx.beginPath();
+          ctx.roundRect(creditX - boxW / 2, creditY - boxH / 2, boxW, boxH, 6 * scale);
+          ctx.fill();
+          ctx.strokeStyle = fillHex;
+          ctx.lineWidth = Math.max(1.5, 2 * scale);
+          ctx.stroke();
+        }
+
+        if (cStyle === 'outline') {
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = Math.max(2, freeCreditSize * 0.16);
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+          ctx.strokeText(creditText, creditX, creditY);
+        } else if (cStyle === 'neon') {
+          ctx.shadowColor = fillHex;
+          ctx.shadowBlur = 18 * scale;
+        } else if (cStyle === 'emboss') {
+          ctx.shadowColor = 'rgba(255, 255, 255, 0.45)';
+          ctx.shadowBlur = 2 * scale;
+          ctx.shadowOffsetY = -1 * scale;
+        } else {
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+          ctx.shadowBlur = 8 * scale;
+        }
+
+        ctx.fillStyle = fillHex;
+        ctx.fillText(creditText, creditX, creditY);
+        if (cStyle === 'neon') ctx.fillText(creditText, creditX, creditY);
         ctx.restore();
-        if (!source) creditBoxRef.current = { x: creditX - creditW / 2, y: creditY - creditH / 2, w: creditW, h: creditH };
+        if (!source) creditBoxRef.current = { x: creditX - boxW / 2, y: creditY - boxH / 2, w: boxW, h: boxH };
       }
 
-      // Dashed outline on the stage while the caption or credit line is pointed at or dragged (never part of the video)
+      // Uploaded brand logo overlay
+      if (style.logoUrl && logoImgRef.current?.ready && logoImgRef.current.url === style.logoUrl) {
+        const img = logoImgRef.current.img;
+        const iw = img.naturalWidth || 120;
+        const ih = img.naturalHeight || 120;
+        const baseMax = 140 * scale * Math.min(2.5, Math.max(0.2, style.logoScale ?? 1));
+        const ratio = iw / Math.max(1, ih);
+        const drawW = ratio >= 1 ? baseMax : baseMax * ratio;
+        const drawH = ratio >= 1 ? baseMax / ratio : baseMax;
+        const lx = clampCenter(W * (style.logoX ?? 0.15), drawW, W, edgeMargin);
+        const ly = clampCenter(H * (style.logoY ?? 0.1), drawH, H, edgeMargin);
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, Math.max(0.1, style.logoOpacity ?? 1));
+        ctx.drawImage(img, lx - drawW / 2, ly - drawH / 2, drawW, drawH);
+        ctx.restore();
+        if (!source) logoBoxRef.current = { x: lx - drawW / 2, y: ly - drawH / 2, w: drawW, h: drawH };
+      } else if (!source) {
+        logoBoxRef.current = null;
+      }
+
+      // Dashed outline on the stage while the caption, logo or credit line is pointed at or dragged (never part of the video)
       const outline = !source ? captionOutlineRef.current : null;
       if (outline) {
         const target = captionDragRef.current?.target ?? captionHoverRef.current;
-        const box = target === 'credit' ? creditBoxRef.current : target === 'emoji' ? emojiBoxRef.current : target === 'caption' ? captionBoxRef.current : null;
+        const box =
+          target === 'logo'
+            ? logoBoxRef.current
+            : target === 'credit'
+              ? creditBoxRef.current
+              : target === 'emoji'
+                ? emojiBoxRef.current
+                : target === 'caption'
+                  ? captionBoxRef.current
+                  : null;
         if (box && !transparentMode) {
           outline.style.display = 'block';
           outline.style.left = `${(box.x / W) * 100}%`;
@@ -1816,7 +1928,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       if (ov.progressBar) {
         drawProgressBar(ctx, W, H, t, duration, scale, ov, style.roundedFrame && !transparentMode);
       }
-      if (ov.titleCard && ov.titleText.trim()) {
+      if (ov.titleCard && ov.titleText.trim() && !project.layers?.title?.hidden) {
         drawTitleCard(ctx, W, H, t, scale, ov, style.fontFamily, transparentMode, duration);
       }
     },
@@ -1874,16 +1986,22 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     return !!box && pointInRect(x, y, box, (8 * dims.width) / Math.max(1, rectWidth));
   };
 
-  /** Which draggable text is under the pointer; the captions win where the two overlap. */
-  const textUnder = (x: number, y: number, rectWidth: number): 'caption' | 'emoji' | 'credit' | null => {
+  const isOverLogo = (x: number, y: number, rectWidth: number) => {
+    const box = logoBoxRef.current;
+    return !!box && pointInRect(x, y, box, (8 * dims.width) / Math.max(1, rectWidth));
+  };
+
+  /** Which draggable element is under the pointer; captions win where elements overlap. */
+  const textUnder = (x: number, y: number, rectWidth: number): 'caption' | 'emoji' | 'credit' | 'logo' | null => {
     if (!onUpdateStyle) return null;
     if (isOverCaption(x, y, rectWidth)) return 'caption';
     if (isOverEmoji(x, y, rectWidth)) return 'emoji';
+    if (isOverLogo(x, y, rectWidth)) return 'logo';
     if (isOverCredit(x, y, rectWidth)) return 'credit';
     return null;
   };
 
-  const setHover = (over: 'caption' | 'emoji' | 'credit' | null) => {
+  const setHover = (over: 'caption' | 'emoji' | 'credit' | 'logo' | null) => {
     if (captionHoverRef.current === over) return;
     captionHoverRef.current = over;
     setCaptionHover(over);
@@ -1902,7 +2020,16 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     if (e.button !== 0 || isRecordingBrowser) return;
     const p = toFramePoint(e);
     const target = textUnder(p.x, p.y, p.rect.width);
-    const box = target === 'credit' ? creditBoxRef.current : target === 'emoji' ? emojiBoxRef.current : target === 'caption' ? captionBoxRef.current : null;
+    const box =
+      target === 'logo'
+        ? logoBoxRef.current
+        : target === 'credit'
+          ? creditBoxRef.current
+          : target === 'emoji'
+            ? emojiBoxRef.current
+            : target === 'caption'
+              ? captionBoxRef.current
+              : null;
     if (target && box) {
       captionDragRef.current = {
         target,
@@ -1936,7 +2063,9 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         h = sy.snapped;
       }
       if (!captionGuides || captionGuides.v !== v || captionGuides.h !== h) setCaptionGuides({ v, h });
-      if (capDrag.target === 'credit') {
+      if (capDrag.target === 'logo') {
+        onUpdateStyle?.({ logoX: Math.round(nx * 1000) / 1000, logoY: Math.round(ny * 1000) / 1000 });
+      } else if (capDrag.target === 'credit') {
         // Dragging the credit off a brush banner gives it its own spot from then on
         onUpdateStyle?.({ creditX: Math.round(nx * 1000) / 1000, creditY: Math.round(ny * 1000) / 1000, creditUnderBanner: false });
       } else if (capDrag.target === 'emoji') {

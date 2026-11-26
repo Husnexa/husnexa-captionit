@@ -1,6 +1,7 @@
-import type { Caption } from '../types/studio';
+import type { AudioClip, BlurRegion, Caption, EmojiSegment, LayerSettings, VideoClip } from '../types/studio';
+import { clipEnd } from './clipTimeline';
 
-/** Pure timeline maths: dragging, trimming, snapping, nudging, duplicating and zoom. */
+/** Pure timeline maths: dragging, trimming, snapping, nudging, duplicating, ripple delete and zoom. */
 
 export interface TimedItem {
   id: string;
@@ -12,8 +13,8 @@ export interface TimedItem {
   maxEnd?: number;
 }
 
-/** Captions, emojis, footage/pictures, voice-over and music. */
-export type TrackId = 'cap' | 'emo' | 'blur' | 'vid' | 'voc' | 'mus';
+/** Captions, emojis, blur, title, footage/pictures, voice-over and music. */
+export type TrackId = 'cap' | 'emo' | 'blur' | 'title' | 'vid' | 'voc' | 'mus';
 export type DragMode = 'move' | 'left' | 'right';
 
 /** Identifies a block on a track, e.g. "cap:abc". */
@@ -168,7 +169,7 @@ export function duplicateAfter(
   const groupStart = Math.min(...chosen.map((c) => c.item.start));
   const groupEnd = Math.max(...chosen.map((c) => c.item.end));
   const shift = groupEnd - groupStart;
-  const out: Record<TrackId, { from: string; start: number; end: number; id: string }[]> = { cap: [], emo: [], blur: [], vid: [], voc: [], mus: [] };
+  const out: Record<TrackId, { from: string; start: number; end: number; id: string }[]> = { cap: [], emo: [], blur: [], title: [], vid: [], voc: [], mus: [] };
   for (const { track, item } of chosen) {
     const start = round2(item.start + shift);
     const end = round2(item.end + shift);
@@ -293,4 +294,238 @@ export function setWordBoundary<C extends Caption>(captions: C[], capId: string,
           ),
         }
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* Ripple delete                                                      */
+/* ------------------------------------------------------------------ */
+
+/** Moves a blur area's face track in time (its keys are timeline seconds). */
+export function shiftBlurTrack(track: NonNullable<BlurRegion['track']>, delta: number): NonNullable<BlurRegion['track']> {
+  return track.map((k) => ({ ...k, t: round2(Math.max(0, k.t + delta)) }));
+}
+
+export interface RippleDeleteInput {
+  captions?: Caption[];
+  emojiSegments?: EmojiSegment[];
+  blurRegions?: BlurRegion[];
+  clips?: VideoClip[];
+  audioClips?: AudioClip[];
+  selected: ReadonlySet<string>;
+  layers?: LayerSettings;
+  /** Fallback end time when a selected blur region has no explicit `end`. */
+  duration?: number;
+}
+
+export interface RippleDeleteResult {
+  captions: Caption[];
+  emojiSegments: EmojiSegment[];
+  blurRegions: BlurRegion[];
+  clips: VideoClip[];
+  audioClips: AudioClip[];
+  changed: boolean;
+}
+
+function isTrackLocked(layers: LayerSettings | undefined, track: TrackId): boolean {
+  switch (track) {
+    case 'cap':
+      return !!layers?.captions?.locked;
+    case 'emo':
+      return !!layers?.emojis?.locked;
+    case 'title':
+      return !!layers?.title?.locked;
+    case 'vid':
+      return !!layers?.video?.locked;
+    case 'voc':
+      return !!layers?.voice?.locked;
+    case 'mus':
+      return !!layers?.music?.locked;
+    case 'blur':
+      return false;
+  }
+}
+
+function mergeIntervals(spans: { start: number; end: number }[]): { start: number; end: number }[] {
+  const sorted = spans
+    .map((s) => ({ start: Math.max(0, round2(s.start)), end: Math.max(0, round2(s.end)) }))
+    .filter((s) => s.end > s.start)
+    .sort((a, b) => a.start - b.start);
+  const merged: { start: number; end: number }[] = [];
+  for (const span of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && span.start <= last.end + 0.001) {
+      last.end = Math.max(last.end, span.end);
+    } else {
+      merged.push({ ...span });
+    }
+  }
+  return merged;
+}
+
+function makeShiftBefore(intervals: { start: number; end: number }[]): (t: number) => number {
+  return (t: number) => {
+    if (t <= 0) return 0;
+    let offset = 0;
+    for (const r of intervals) {
+      if (t >= r.end - 0.001) offset += r.end - r.start;
+      else break;
+    }
+    return round2(offset);
+  };
+}
+
+function rippleList<T extends { id: string }>(
+  items: T[],
+  trackOf: (item: T) => TrackId,
+  startOf: (item: T) => number,
+  shiftItem: (item: T, delta: number) => T,
+  selected: ReadonlySet<string>,
+  layers: LayerSettings | undefined,
+  shiftBefore: (t: number) => number
+): { items: T[]; changed: boolean } {
+  let changed = false;
+  const next: T[] = [];
+  for (const item of items) {
+    const track = trackOf(item);
+    const locked = isTrackLocked(layers, track);
+    if (!locked && selected.has(itemKey(track, item.id))) {
+      changed = true;
+      continue;
+    }
+    const delta = locked ? 0 : shiftBefore(startOf(item));
+    if (delta > 0) {
+      changed = true;
+      next.push(shiftItem(item, delta));
+    } else {
+      next.push(item);
+    }
+  }
+  return { items: changed ? next : items, changed };
+}
+
+/**
+ * Ripple-deletes the selected unlocked blocks: removes them, merges their [start, end] spans,
+ * and shifts every remaining unlocked item whose start is at or after a removed interval earlier
+ * to close the gaps.
+ */
+export function rippleDeleteBlocks(input: RippleDeleteInput): RippleDeleteResult {
+  const captions = input.captions ?? [];
+  const emojiSegments = input.emojiSegments ?? [];
+  const blurRegions = input.blurRegions ?? [];
+  const clips = input.clips ?? [];
+  const audioClips = input.audioClips ?? [];
+  const { selected, layers, duration } = input;
+
+  if (selected.size === 0) {
+    return { captions, emojiSegments, blurRegions, clips, audioClips, changed: false };
+  }
+
+  const rawSpans: { start: number; end: number }[] = [];
+  const collect = <T extends { id: string }>(
+    list: T[],
+    trackOf: (item: T) => TrackId,
+    spanOf: (item: T) => { start: number; end: number }
+  ) => {
+    for (const item of list) {
+      const track = trackOf(item);
+      if (!isTrackLocked(layers, track) && selected.has(itemKey(track, item.id))) {
+        rawSpans.push(spanOf(item));
+      }
+    }
+  };
+
+  collect(captions, () => 'cap', (c) => ({ start: c.start, end: c.end }));
+  collect(emojiSegments, () => 'emo', (s) => ({ start: s.start, end: s.end }));
+  collect(blurRegions, () => 'blur', (b) => {
+    const start = typeof b.start === 'number' ? b.start : 0;
+    const end = typeof b.end === 'number' ? b.end : typeof duration === 'number' ? duration : start;
+    return { start, end };
+  });
+  collect(clips, () => 'vid', (c) => ({ start: c.start, end: clipEnd(c) }));
+  collect(audioClips, (c) => (c.role === 'music' ? 'mus' : 'voc'), (c) => ({ start: c.start, end: clipEnd(c) }));
+
+  const intervals = mergeIntervals(rawSpans);
+  const shiftBefore = makeShiftBefore(intervals);
+  const shiftTime = (t: number, delta: number) => round2(Math.max(0, t - delta));
+
+  const capOut = rippleList(
+    captions,
+    () => 'cap',
+    (c) => c.start,
+    (c, delta) => ({
+      ...c,
+      start: shiftTime(c.start, delta),
+      end: shiftTime(c.end, delta),
+      ...(c.words
+        ? {
+            words: c.words.map((w) => ({
+              ...w,
+              start: shiftTime(w.start, delta),
+              end: shiftTime(w.end, delta),
+            })),
+          }
+        : {}),
+    }),
+    selected,
+    layers,
+    shiftBefore
+  );
+
+  const emoOut = rippleList(
+    emojiSegments,
+    () => 'emo',
+    (s) => s.start,
+    (s, delta) => ({
+      ...s,
+      start: shiftTime(s.start, delta),
+      end: shiftTime(s.end, delta),
+    }),
+    selected,
+    layers,
+    shiftBefore
+  );
+
+  const blurOut = rippleList(
+    blurRegions,
+    () => 'blur',
+    (b) => (typeof b.start === 'number' ? b.start : 0),
+    (b, delta) => ({
+      ...b,
+      start: shiftTime(typeof b.start === 'number' ? b.start : 0, delta),
+      ...(typeof b.end === 'number' ? { end: shiftTime(b.end, delta) } : {}),
+      ...(b.track ? { track: shiftBlurTrack(b.track, -delta) } : {}),
+    }),
+    selected,
+    layers,
+    shiftBefore
+  );
+
+  const clipOut = rippleList(
+    clips,
+    () => 'vid',
+    (c) => c.start,
+    (c, delta) => ({ ...c, start: shiftTime(c.start, delta) }),
+    selected,
+    layers,
+    shiftBefore
+  );
+
+  const audioOut = rippleList(
+    audioClips,
+    (c) => (c.role === 'music' ? 'mus' : 'voc'),
+    (c) => c.start,
+    (c, delta) => ({ ...c, start: shiftTime(c.start, delta) }),
+    selected,
+    layers,
+    shiftBefore
+  );
+
+  return {
+    captions: capOut.items,
+    emojiSegments: emoOut.items,
+    blurRegions: blurOut.items,
+    clips: clipOut.items,
+    audioClips: audioOut.items,
+    changed: capOut.changed || emoOut.changed || blurOut.changed || clipOut.changed || audioOut.changed,
+  };
 }

@@ -36,4 +36,12 @@ describe('opening title', () => {
     assert.ok(titlePoseAt(59.9, 60)!.alpha < 0.5);
     assert.equal(titlePoseAt(60, 60)?.alpha, 0);
   });
+
+  it('supports a custom titleStart offset on the timeline', () => {
+    assert.equal(titleEnd({ titleStart: 5, titleLength: 'seconds', titleSeconds: 4 }, 60), 9);
+    assert.equal(titlePoseAt(4.9, 9, 5), null);
+    assert.ok((titlePoseAt(5.2, 9, 5)?.alpha ?? 0) > 0);
+    assert.equal(titlePoseAt(7, 9, 5)?.settle, 0, '4s span stays a card');
+    assert.equal(titlePoseAt(9.1, 9, 5), null);
+  });
 });

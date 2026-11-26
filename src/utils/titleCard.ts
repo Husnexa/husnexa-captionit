@@ -20,14 +20,16 @@ export const TITLE_MAX_S = 60;
 
 /** When the title ends, in seconds from the start of the video. */
 export function titleEnd(
-  ov: { titleLength?: TitleLength; titleSeconds: number },
+  ov: { titleLength?: TitleLength; titleSeconds: number; titleStart?: number },
   duration: number
 ): number {
   const total = Math.max(0, duration);
+  const start = Math.max(0, Number.isFinite(ov.titleStart) ? (ov.titleStart as number) : 0);
   if (ov.titleLength === 'whole') return total;
-  if (ov.titleLength === 'half') return total / 2;
+  if (ov.titleLength === 'half') return total > 0 ? Math.min(total, start + total / 2) : start;
   const secs = Math.min(TITLE_MAX_S, Math.max(TITLE_MIN_S, Number.isFinite(ov.titleSeconds) ? ov.titleSeconds : 2.5));
-  return total > 0 ? Math.min(secs, total) : secs;
+  const end = start + secs;
+  return total > 0 ? Math.min(end, total) : end;
 }
 
 export interface TitlePose {
@@ -42,19 +44,21 @@ export interface TitlePose {
 }
 
 /** How the title looks at time t, or null when it is not on screen. */
-export function titlePoseAt(t: number, end: number): TitlePose | null {
-  const span = Math.max(0.5, end);
-  if (t < 0 || t > span) return null;
-  const fadeIn = Math.min(1, t / FADE_IN_S);
-  const fadeOut = Math.min(1, (span - t) / FADE_OUT_S);
+export function titlePoseAt(t: number, end: number, start = 0): TitlePose | null {
+  const s = Math.max(0, Number.isFinite(start) ? start : 0);
+  const span = Math.max(0.5, end - s);
+  const localT = t - s;
+  if (localT < 0 || localT > span) return null;
+  const fadeIn = Math.min(1, localT / FADE_IN_S);
+  const fadeOut = Math.min(1, (span - localT) / FADE_OUT_S);
   const long = span > TITLE_INTRO_S + SETTLE_S + FADE_OUT_S;
-  const raw = long ? Math.min(1, Math.max(0, (t - TITLE_INTRO_S) / SETTLE_S)) : 0;
+  const raw = long ? Math.min(1, Math.max(0, (localT - TITLE_INTRO_S) / SETTLE_S)) : 0;
   // Ease in and out so the move to the top is smooth
   const settle = raw * raw * (3 - 2 * raw);
   return {
     alpha: Math.max(0, Math.min(fadeIn, fadeOut)),
     settle,
-    underline: Math.min(1, t / 0.8),
-    enter: 1 - Math.min(1, t / 0.6),
+    underline: Math.min(1, localT / 0.8),
+    enter: 1 - Math.min(1, localT / 0.6),
   };
 }
