@@ -1,0 +1,146 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { APP_NAME } from './BrandMark';
+
+const LOGO_SRC = '/logo.png';
+/** How long the splash stays before fading out, counted from when the animation really starts. */
+const HOLD_MS = 1600;
+/** Length of the fade-out (matches the root's transition). */
+const EXIT_MS = 420;
+/** Start anyway if the logo has not loaded by then. */
+const LOAD_TIMEOUT_MS = 1500;
+
+type Phase = 'wait' | 'enter' | 'exit' | 'done';
+
+/**
+ * Full-screen opening splash: animates the Husnexa logo on launch and fades into the studio.
+ * The animation waits (paused on its first frame) until the logo is decoded, so it never plays over a blank image.
+ */
+export const SplashIntro: React.FC = () => {
+  const [phase, setPhase] = useState<Phase>(() => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return 'done';
+    }
+    return 'wait';
+  });
+  const timers = useRef<number[]>([]);
+
+  const later = useCallback((fn: () => void, ms: number) => {
+    timers.current.push(window.setTimeout(fn, ms));
+  }, []);
+
+  const exit = useCallback(() => {
+    setPhase((p) => (p === 'wait' || p === 'enter' ? 'exit' : p));
+  }, []);
+
+  // Start once the logo is ready (or after a short time limit).
+  useEffect(() => {
+    if (phase !== 'wait') return;
+    let started = false;
+    const start = () => {
+      if (started) return;
+      started = true;
+      setPhase((p) => (p === 'wait' ? 'enter' : p));
+    };
+    const img = new Image();
+    img.src = LOGO_SRC;
+    (img.decode ? img.decode() : Promise.resolve()).then(start, start);
+    const fallback = window.setTimeout(start, LOAD_TIMEOUT_MS);
+    return () => window.clearTimeout(fallback);
+  }, [phase]);
+
+  // Hold, then fade out.
+  useEffect(() => {
+    if (phase === 'enter') later(exit, HOLD_MS);
+    if (phase === 'exit') later(() => setPhase('done'), EXIT_MS);
+  }, [phase, later, exit]);
+
+  // Clear every timer on unmount.
+  useEffect(() => () => timers.current.forEach((id) => window.clearTimeout(id)), []);
+
+  // Esc / Enter / Space skip the splash, without reaching the studio's shortcuts (Space = play).
+  useEffect(() => {
+    if (phase === 'done' || phase === 'exit') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        exit();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [phase, exit]);
+
+  if (phase === 'done') return null;
+
+  return (
+    <div
+      role="status"
+      aria-label={`Loading ${APP_NAME}`}
+      onClick={exit}
+      style={{
+        background: 'radial-gradient(circle at 50% 45%, #0c192c 0%, #050608 68%)',
+        transitionDuration: `${EXIT_MS}ms`,
+      }}
+      className={`ucs-splash fixed inset-0 z-[100] flex flex-col items-center justify-center select-none transition-[opacity,scale] ease-out ${
+        phase === 'wait' ? '' : 'ucs-splash-play'
+      } ${phase === 'exit' ? 'opacity-0 scale-[1.03] pointer-events-none' : 'opacity-100 scale-100'}`}
+    >
+      <div className="relative flex flex-col items-center">
+        {/* Ambient electric-blue aura behind the logo */}
+        <div
+          aria-hidden="true"
+          className="ucs-splash-glow pointer-events-none absolute -inset-8 rounded-full blur-3xl"
+          style={{ background: 'rgba(14, 165, 233, 0.25)' }}
+        />
+
+        {/* Logo with a diagonal sheen masked to its silhouette */}
+        <div
+          className="ucs-splash-logo relative"
+          style={{ filter: 'drop-shadow(0 16px 40px rgba(14, 165, 233, 0.38))' }}
+        >
+          <img src={LOGO_SRC} alt={APP_NAME} draggable={false} className="block w-[240px] sm:w-[300px] h-auto" />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 overflow-hidden"
+            style={{
+              WebkitMaskImage: `url('${LOGO_SRC}')`,
+              maskImage: `url('${LOGO_SRC}')`,
+              WebkitMaskSize: '100% 100%',
+              maskSize: '100% 100%',
+              WebkitMaskRepeat: 'no-repeat',
+              maskRepeat: 'no-repeat',
+            }}
+          >
+            <div
+              className="ucs-splash-sheen h-full w-1/2"
+              style={{ background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.55), transparent)' }}
+            />
+          </div>
+        </div>
+
+        {/* Title, credit and progress bar. Fixed colours: the app theme flips the slate/sky scales for its light UI. */}
+        <div className="ucs-splash-text mt-6 flex flex-col items-center text-center">
+          <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight" style={{ color: '#ffffff' }}>
+            Husnexa{' '}
+            <span
+              className="bg-clip-text text-transparent"
+              style={{ backgroundImage: 'linear-gradient(90deg, #38bdf8, #60a5fa, #818cf8)' }}
+            >
+              Captionit
+            </span>
+          </h1>
+          <p className="mt-1 text-[11px] font-medium tracking-wider uppercase" style={{ color: '#94a3b8' }}>
+            by M.Husnan With ❤️
+          </p>
+          <div className="mt-4 h-[3px] w-40 overflow-hidden rounded-full" style={{ background: 'rgba(30, 41, 59, 0.9)' }}>
+            <div
+              className="ucs-splash-bar h-full w-full rounded-full"
+              style={{ background: 'linear-gradient(90deg, #38bdf8, #3b82f6, #6366f1)' }}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
