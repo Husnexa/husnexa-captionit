@@ -3,9 +3,9 @@ import { APP_NAME } from './BrandMark';
 
 const LOGO_SRC = '/logo.png';
 /** How long the splash stays before fading out, counted from when the animation really starts. */
-const HOLD_MS = 1600;
+const HOLD_MS = 3400;
 /** Length of the fade-out (matches the root's transition). */
-const EXIT_MS = 420;
+const EXIT_MS = 600;
 /** Start anyway if the logo has not loaded by then. */
 const LOAD_TIMEOUT_MS = 1500;
 
