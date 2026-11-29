@@ -59,10 +59,8 @@ describe('watermark styles & movement presets', () => {
 
   it('scales watermark movement with speed and excludes static from moving motions', () => {
     assert.ok(WATERMARK_MOVING_MOTIONS.every((m) => m.id !== 'static'));
-    const pAt2sNormal = watermarkPositionAt({
-      motion: 'orbit',
-      speed: 1,
-      t: 2,
+    const orbit = {
+      motion: 'orbit' as const,
       duration: 20,
       baseX: 540,
       baseY: 960,
@@ -71,20 +69,10 @@ describe('watermark styles & movement presets', () => {
       frameW: 1080,
       frameH: 1920,
       edgeMargin: 20,
-    });
-    const pAt1sDouble = watermarkPositionAt({
-      motion: 'orbit',
-      speed: 2,
-      t: 1,
-      duration: 20,
-      baseX: 540,
-      baseY: 960,
-      boxW: 160,
-      boxH: 40,
-      frameW: 1080,
-      frameH: 1920,
-      edgeMargin: 20,
-    });
+    };
+    const pAt2sNormal = watermarkPositionAt({ ...orbit, speed: 1, t: 2 });
+    const pAt1sDouble = watermarkPositionAt({ ...orbit, speed: 2, t: 1 });
     assert.deepEqual(pAt1sDouble, pAt2sNormal);
+    assert.deepEqual(watermarkPositionAt({ ...orbit, t: 4 }), pAt2sNormal);
   });
 });

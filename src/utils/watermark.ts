@@ -22,6 +22,7 @@ export const WATERMARK_MOTIONS: { id: WatermarkMotionId; label: string; hint: st
 ];
 
 export const WATERMARK_MOVING_MOTIONS = WATERMARK_MOTIONS.filter((m) => m.id !== 'static');
+export const DEFAULT_MOVING_WATERMARK_SPEED = 0.5;
 
 /**
  * Computes the watermark center (x, y) in frame pixels at time `t` for a given movement preset.
@@ -40,14 +41,14 @@ export function watermarkPositionAt(opts: {
   frameH: number;
   edgeMargin: number;
 }): { x: number; y: number } {
-  const { motion = 'static', speed = 1, t, duration, baseX, baseY, boxW, boxH, frameW: W, frameH: H, edgeMargin } = opts;
+  const { motion = 'static', speed = DEFAULT_MOVING_WATERMARK_SPEED, t, duration, baseX, baseY, boxW, boxH, frameW: W, frameH: H, edgeMargin } = opts;
   const minX = edgeMargin + boxW / 2;
   const maxX = Math.max(minX, W - edgeMargin - boxW / 2);
   const minY = edgeMargin + boxH / 2;
   const maxY = Math.max(minY, H - edgeMargin - boxH / 2);
   const spanX = Math.max(0, maxX - minX);
   const spanY = Math.max(0, maxY - minY);
-  const safeSpeed = Math.min(4, Math.max(0.1, Number.isFinite(speed) ? speed : 1));
+  const safeSpeed = Math.min(4, Math.max(0.1, Number.isFinite(speed) ? speed : DEFAULT_MOVING_WATERMARK_SPEED));
   const safeT = Math.max(0, t) * safeSpeed;
 
   if (motion === 'float') {

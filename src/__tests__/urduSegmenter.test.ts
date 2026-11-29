@@ -9,6 +9,7 @@ import {
   localRomanToUrdu,
   detectSilentGapsForEmojis,
   mergeCaptionWithNext,
+  repairCaptionLeadCutoffs,
   rewrapCaptions,
 } from '../utils/urduSegmenter.ts';
 import { Word, Caption } from '../types/studio.ts';
@@ -41,6 +42,15 @@ describe('localRomanToUrdu', () => {
 });
 
 describe('segmentWordsToCaptions', () => {
+  it('keeps a final word visible when the next caption starts immediately after it', () => {
+    const captions = segmentWordsToCaptions([
+      { text: 'first', start: 1, end: 1.55 },
+      { text: 'second', start: 1.55, end: 2.2 },
+    ], 5, { maxWords: 1 });
+    assert.equal(captions[0].end, 1.55);
+    assert.equal(captions[1].start, 1.55);
+  });
+
   const sampleWords: Word[] = [
     { text: 'ویکھ', start: 0.6, end: 1.0 },
     { text: 'کے', start: 1.05, end: 1.3 },
@@ -72,6 +82,26 @@ describe('segmentWordsToCaptions', () => {
       const wordCount = cap.text.split(/\s+/).length;
       assert(wordCount <= 4, `Caption "${cap.text}" has ${wordCount} words, should be <= 4 in punchy mode`);
     }
+  });
+});
+
+describe('repairCaptionLeadCutoffs', () => {
+  it('repairs a saved automatic cutoff without changing the original captions or word timings', () => {
+    const first = { id: 'a', text: 'first', start: 1, end: 1.5, fadeOut: false, words: [{ text: 'first', start: 1.05, end: 1.55 }] };
+    const second = { id: 'b', text: 'second', start: 1.5, end: 2.3, fadeOut: false, words: [{ text: 'second', start: 1.55, end: 2.2 }] };
+    const repaired = repairCaptionLeadCutoffs([first, second]);
+    assert.deepEqual(repaired, [{ ...first, end: 1.55 }, { ...second, start: 1.55 }]);
+    assert.equal(first.end, 1.5);
+    assert.strictEqual(repairCaptionLeadCutoffs(repaired), repaired);
+  });
+
+  it('preserves manually spaced captions and overlapping word timings', () => {
+    const first = { id: 'a', text: 'first', start: 1, end: 1.45, fadeOut: false, words: [{ text: 'first', start: 1.05, end: 1.55 }] };
+    const second = { id: 'b', text: 'second', start: 1.5, end: 2.3, fadeOut: false, words: [{ text: 'second', start: 1.55, end: 2.2 }] };
+    const spaced = [first, second];
+    assert.strictEqual(repairCaptionLeadCutoffs(spaced), spaced);
+    const overlappingSpeech = [{ ...first, end: 1.5, words: [{ ...first.words[0], end: 1.6 }] }, second];
+    assert.strictEqual(repairCaptionLeadCutoffs(overlappingSpeech), overlappingSpeech);
   });
 });
 

@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   animationProgress,
+  captionExitOpacity,
   captionPoseAt,
   clampSpeed,
   easeOutBack,
@@ -18,6 +19,22 @@ import {
 } from '../utils/captionAnimation.ts';
 
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
+
+describe('captionExitOpacity', () => {
+  it('waits for the last timed word even if the word overlaps the usual fade window', () => {
+    const line = { start: 1, end: 2, fadeOut: true, words: [{ text: 'word', start: 1.65, end: 1.9 }] };
+    near(captionExitOpacity(line, 1.8), 1);
+    near(captionExitOpacity(line, 1.9), 1);
+    near(captionExitOpacity(line, 1.95), 0.5);
+    near(captionExitOpacity(line, 2), 0);
+  });
+
+  it('keeps the line opaque when no post-speech time remains, and retains fades for untimed text', () => {
+    const line = { start: 1, end: 2, fadeOut: true };
+    near(captionExitOpacity({ ...line, words: [{ text: 'word', start: 1.65, end: 2 }] }, 1.99), 1);
+    near(captionExitOpacity(line, 1.85), 0.5);
+  });
+});
 
 describe('easing', () => {
   it('starts at 0 and ends at 1', () => {

@@ -43,7 +43,7 @@ import {
 } from '../utils/urduSegmenter';
 import { useMediaEngine, Visual, TransitionFrame } from './useMediaEngine';
 import { drawTransition } from '../utils/transitionDraw';
-import { captionPoseAt, typedPart, typewriterCounts, wordPopScale } from '../utils/captionAnimation';
+import { captionExitOpacity, captionPoseAt, typedPart, typewriterCounts, wordPopScale } from '../utils/captionAnimation';
 import {
   layoutSubCaptionBlocks,
   resolveCaptionTrackLines,
@@ -804,6 +804,7 @@ function activeWordIndex(caption: Caption, tokenCount: number, t: number): numbe
 }
 
 interface VideoStageCompositorProps {
+  projectId: string;
   project: CaptionsProject;
   currentTime: number;
   isPlaying: boolean;
@@ -845,6 +846,7 @@ function formatStageClock(seconds: number): string {
 }
 
 export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
+  projectId,
   project,
   currentTime,
   isPlaying,
@@ -928,6 +930,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const [framingOpen, setFramingOpen] = useState<boolean>(false);
   const [stageMenuOpen, setStageMenuOpen] = useState<boolean>(false);
   const [stageTool, setStageTool] = useState<StageTool>('move');
+  const [allCaptionsSelected, setAllCaptionsSelected] = useState(false);
   const [cropDraft, setCropDraft] = useState<FrameRect>(FULL_RECT);
   const [cropRatioId, setCropRatioId] = useState<string>('free');
   const [selectedBlurId, setSelectedBlurId] = useState<string | null>(null);
@@ -941,6 +944,10 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   const [safeZoneChoice, setSafeZoneChoice] = useState<SafeZonePlatform | null>(readSafeZoneChoice);
   /** Ids of the covered zones the caption on screen runs into ("" = none). */
   const [safeZoneHits, setSafeZoneHits] = useState<string>('');
+
+  useEffect(() => {
+    setAllCaptionsSelected(false);
+  }, [projectId]);
 
   useEffect(() => {
     const onChange = () => setIsFullscreen(document.fullscreenElement === stageRootRef.current);
@@ -1391,15 +1398,14 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         drawVideoEffects(ctx, W, H, t, scale, ov);
       }
 
-      // 2. Active Urdu Caption OR 5Hz Blinking Emoji Cluster
+      // 2. Active caption and timed emoji overlays
       const fontScale = style.fontScale ?? 1.0;
       const captionFontSize = Math.round(44 * scale * fontScale);
-      const emojiFontSize = Math.round(46 * scale * fontScale);
       const creditFontSize = Math.round(22 * scale);
       const maxTextWidth = Math.round(W * 0.88);
       const edgeMargin = 14 * scale;
       // Layers hidden on the timeline are left out of the preview and the saved video
-      const activeCaption = project.layers?.captions?.hidden ? undefined : captions.find((c) => t >= c.start && t <= c.end);
+      const activeCaption = project.layers?.captions?.hidden ? undefined : captions.find((c) => t >= c.start && t < c.end);
       if (!source) shownCaptionIdRef.current = activeCaption?.id ?? null;
 
       // The spot the person chose (this caption's own, else the shared one); each caption is then
@@ -1419,11 +1425,9 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
 
       // Where a brush banner ends (frame pixels), for the credit that sits under it
       let bannerBottomY: number | null = null;
+      let captionBounds: FrameRect | undefined;
       if (activeCaption && primaryLine) {
-        let alpha = 1.0;
-        if (activeCaption.fadeOut && activeCaption.end - t <= 0.3 && activeCaption.end - activeCaption.start > 0.35) {
-          alpha = Math.max(0, (activeCaption.end - t) / 0.3);
-        }
+        const alpha = captionExitOpacity(activeCaption, t);
 
         // Entry animation: a pure function of the time passed in, so Save Video matches the preview
         const pose = captionPoseAt(ov.animation, t, activeCaption.start, ov.animationSpeed);
@@ -1512,7 +1516,8 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         const hitH = hitBottom - hitTop;
         anchorX = clampCenter(wantX, hitW, W, edgeMargin);
         anchorY = clampCenter(wantY, hitH, H, edgeMargin);
-        if (!source) captionBoxRef.current = { x: anchorX - hitW / 2, y: anchorY + hitTop, w: hitW, h: hitH };
+        captionBounds = { x: anchorX - hitW / 2, y: anchorY + hitTop, w: hitW, h: hitH };
+        if (!source) captionBoxRef.current = captionBounds;
 
         // "Box" look: a rounded plate behind the text
         if (ov.captionLook === 'box') {
@@ -1677,38 +1682,46 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         });
 
         ctx.restore();
-      } else if (activeEmojiSeg) {
+      }
+
+      if (activeEmojiSeg) {
         const emojiFontScale = (style.emojiScale ?? 1.0) * fontScale;
         const emojiFontSize = Math.round(46 * scale * emojiFontScale);
         const wantEmojiX = W * clampCaptionPos(activeEmojiSeg.x ?? style.emojiPositionX ?? style.positionX ?? 0.5);
-        const wantEmojiY = H * clampCaptionPos(activeEmojiSeg.y ?? style.emojiPosition ?? style.position);
+        const emojiPositionY = activeEmojiSeg.y ?? style.emojiPosition;
+        const wantEmojiY = H * clampCaptionPos(emojiPositionY ?? style.position);
+        const emojiText = activeEmojiSeg.emojis || style.emojis;
+        ctx.save();
+        ctx.font = `${emojiFontSize}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+        const emojiWidth = ctx.measureText(emojiText).width + 20 * scale;
+        const emojiHeight = emojiFontSize * 1.5;
+        const emojiX = clampCenter(wantEmojiX, emojiWidth, W, edgeMargin);
+        let emojiY = clampCenter(wantEmojiY, emojiHeight, H, edgeMargin);
+        // Keep the default emoji position clear of the caption when they overlap.
+        if (
+          emojiPositionY === undefined && captionBounds &&
+          emojiX + emojiWidth / 2 > captionBounds.x && emojiX - emojiWidth / 2 < captionBounds.x + captionBounds.w &&
+          emojiY + emojiHeight / 2 > captionBounds.y && emojiY - emojiHeight / 2 < captionBounds.y + captionBounds.h
+        ) {
+          const inset = edgeMargin + emojiHeight / 2;
+          const above = captionBounds.y - inset;
+          const below = captionBounds.y + captionBounds.h + inset;
+          emojiY = clampCenter(above >= inset ? above : below, emojiHeight, H, edgeMargin);
+        }
 
         const blinkAlpha = getEmojiBlinkOpacity(t, style.emojiBlink);
         if (blinkAlpha > 0) {
-          ctx.save();
           ctx.globalAlpha = blinkAlpha;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.font = `${emojiFontSize}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
           ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
           ctx.shadowBlur = 12 * scale;
-          const emojiText = activeEmojiSeg.emojis || style.emojis;
-          const emojiW = ctx.measureText(emojiText).width + 20 * scale;
-          const emojiH = emojiFontSize * 1.5;
-          const emojiAnchorX = clampCenter(wantEmojiX, emojiW, W, edgeMargin);
-          const emojiAnchorY = clampCenter(wantEmojiY, emojiH, H, edgeMargin);
-          ctx.fillText(emojiText, emojiAnchorX, emojiAnchorY);
-          ctx.restore();
+          ctx.fillText(emojiText, emojiX, emojiY);
         }
+        ctx.restore();
         // Grabbable even while the emoji blinks off
-        const emojiText = activeEmojiSeg.emojis || style.emojis;
-        ctx.font = `${emojiFontSize}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
-        const emojiW = ctx.measureText(emojiText).width + 24 * scale;
-        const emojiBoxW = Math.max(emojiW, emojiFontSize * 2.5);
-        const emojiBoxH = emojiFontSize * 1.5;
-        const ex = clampCenter(wantEmojiX, emojiBoxW, W, edgeMargin);
-        const ey = clampCenter(wantEmojiY, emojiBoxH, H, edgeMargin);
-        if (!source) emojiBoxRef.current = { x: ex - emojiBoxW / 2, y: ey - emojiBoxH / 2, w: emojiBoxW, h: emojiBoxH };
+        const emojiHitWidth = Math.max(emojiWidth + 4 * scale, emojiFontSize * 2.5);
+        if (!source) emojiBoxRef.current = { x: emojiX - emojiHitWidth / 2, y: emojiY - emojiHeight / 2, w: emojiHitWidth, h: emojiHeight };
       }
 
       // 2b. Custom Caption Layer (independent of main auto-generated captions)
@@ -1821,7 +1834,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         const spot = creditSpot(style);
         const pos = watermarkPositionAt({
           motion: style.credit2Motion ?? 'orbit',
-          speed: style.credit2Speed ?? 1,
+          speed: style.credit2Speed,
           t,
           duration,
           baseX: W * spot.x,
@@ -2079,8 +2092,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     else onUpdateStyle?.(stylePatch);
   };
 
-  // Move tool: drag a caption to place it (Ctrl/Cmd + drag places every caption), drag the credit
-  // line to place it on its own, or drag anywhere else to move the picture
+  // Move tool: drag a caption to place it, or move them all with the selection toggle or Ctrl/Cmd.
   const handleStagePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0 || isRecordingBrowser) return;
     const p = toFramePoint(e);
@@ -2144,11 +2156,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           emojiPositionX: Math.round(nx * 1000) / 1000,
           emojiPosition: Math.round(ny * 1000) / 1000,
         });
-      } else if (capDrag.captionId && onUpdateCaptionPlacement && !(e.ctrlKey || e.metaKey)) {
+      } else if (capDrag.captionId && onUpdateCaptionPlacement && !(allCaptionsSelected || e.ctrlKey || e.metaKey)) {
         // Only the caption on screen moves; the others keep their spots
         onUpdateCaptionPlacement({ captions: placeOneCaption(project.captions, capDrag.captionId, nx, ny) });
       } else {
-        // Ctrl/Cmd + drag: every caption goes to this spot
+        // Put all captions at the new shared spot.
         placeAllCaptions({ positionX: Math.round(nx * 1000) / 1000, position: Math.round(ny * 1000) / 1000 });
       }
       return;
@@ -3772,6 +3784,22 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               A⁺
             </button>
           </div>
+
+          {onUpdateCaptionPlacement && (
+            <button
+              type="button"
+              aria-pressed={allCaptionsSelected}
+              onClick={() => setAllCaptionsSelected((selected) => !selected)}
+              title={allCaptionsSelected ? 'Drag any caption to move them all. Click again to move one caption at a time.' : 'Select all captions for positioning'}
+              className={`px-2 py-1 rounded-lg border text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                allCaptionsSelected
+                  ? 'bg-amber-500/20 border-amber-500/60 text-amber-300'
+                  : 'bg-slate-800/80 border-slate-700 text-slate-200 hover:text-amber-300'
+              }`}
+            >
+              {allCaptionsSelected ? 'All captions selected' : 'Select all captions'}
+            </button>
+          )}
 
           {/* Position Snap Buttons (Top / Mid / Bot) */}
           <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-slate-700/80">

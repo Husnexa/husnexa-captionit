@@ -1,12 +1,12 @@
 import React from 'react';
 
 export const APP_NAME = 'Husnexa Captionit';
+export const BRAND_LOGO_SRC = '/logo.png';
 
-/** The app logo: Husnexa metallic HX + clapperboard mark.
- *  Served from public/logo.png; square app/window/installer icons live in public/pwa-*.png and public/icon.svg. */
+/** Transparent clapperboard for the header and opening splash. */
 export const BrandLogo: React.FC<{ size?: number; className?: string }> = ({ size = 34, className }) => (
   <img
-    src="/logo.png"
+    src={BRAND_LOGO_SRC}
     alt=""
     aria-hidden="true"
     style={{ height: size, width: 'auto' }}

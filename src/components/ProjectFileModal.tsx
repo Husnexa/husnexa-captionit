@@ -20,6 +20,7 @@ import { normalizeTrackList } from '../utils/translation';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { clampCaptionPos, isFullCrop, sanitizeBlurRect, sanitizeCrop } from '../utils/frameGeometry';
 import { TRANSITIONS } from '../utils/clipTimeline';
+import { repairCaptionLeadCutoffs } from '../utils/urduSegmenter';
 
 export const OfflineIndicator: React.FC = () => {
   const isOnline = useOnlineStatus();
@@ -379,7 +380,7 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
       ...(asString(rawVideo.videoUrl) ? { videoUrl: asString(rawVideo.videoUrl) } : {}),
     },
     style,
-    captions,
+    captions: repairCaptionLeadCutoffs(captions),
     emojiSegments,
     words: words.length > 0 ? words : fallbackWords,
     ...(asRecord(raw.layers) ? { layers: sanitizeLayers(asRecord(raw.layers)!) } : {}),

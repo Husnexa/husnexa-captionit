@@ -118,7 +118,7 @@ export const HomeScreen: React.FC<{
           className="hidden"
         />
       </label>
-      <p className="mt-6 text-xs text-slate-500">MP4, MOV, WebM or audio · Up to 3 minutes</p>
+      <p className="mt-6 text-xs text-slate-500">MP4, MOV, WebM or audio</p>
       <button
         type="button"
         onClick={onTrySample}

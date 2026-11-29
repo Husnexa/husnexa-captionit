@@ -30,6 +30,7 @@ import {
   detectSilentGapsForEmojis,
   generateSrtContent,
   normalizeUrduText,
+  repairCaptionLeadCutoffs,
   segmentWordsToCaptions,
 } from './src/utils/urduSegmenter';
 import { createInitialSampleJobs, REFERENCE_PUNJABI_WORDS } from './src/utils/samplePresets';
@@ -938,10 +939,16 @@ function loadExistingJobsFromDisk(): void {
           } catch {}
         }
         removeStaleTimingAudio(loadedJob);
-        if (loadedJob.project && upgradeLegacyConfidence(loadedJob.project)) {
-          try {
-            persistJobFiles(loadedJob);
-          } catch {}
+        if (loadedJob.project) {
+          const confidenceChanged = upgradeLegacyConfidence(loadedJob.project);
+          const captions = loadedJob.project.captions;
+          const repaired = Array.isArray(captions) ? repairCaptionLeadCutoffs(captions) : captions;
+          if (confidenceChanged || repaired !== captions) {
+            loadedJob.project.captions = repaired;
+            try {
+              persistJobFiles(loadedJob);
+            } catch {}
+          }
         }
         if (!loadedJob.sampleType && loadedJob.project?.video && !loadedJob.project.video.nativeWidth) {
           loadedJob.project.video.nativeWidth = 1280;
@@ -3298,13 +3305,6 @@ app.post('/api/jobs/:id/translate', async (req, res) => {
 app.post('/api/jobs', upload.single('video'), async (req, res) => {
   try {
     const duration = Number(req.body?.duration || 42.0);
-    if (duration > 180) {
-      res.status(400).json({
-        error: 'Clip duration exceeds the v1 maximum of 3 minutes (180 seconds). Please trim the clip to 15–180s.',
-      });
-      return;
-    }
-
     const jobId = `job-${Date.now().toString(36)}`;
     const uploadedFile = req.file;
     const title = req.body?.title || (uploadedFile ? uploadedFile.originalname : `Urdu Clip ${jobId}`);

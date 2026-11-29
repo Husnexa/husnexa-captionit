@@ -421,15 +421,15 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 @keyframes ucs-splash-logo-in {
   0% {
     opacity: 0;
-    transform: scale(0.84) translateY(8px);
+    transform: translateY(18px) rotate(-12deg) scale(0.82);
   }
-  65% {
+  55% {
     opacity: 1;
-    transform: scale(1.02) translateY(0);
+    transform: translateY(-3px) rotate(3deg) scale(1.04);
   }
   100% {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: translateY(0) rotate(0) scale(1);
   }
 }
 
@@ -483,7 +483,8 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 }
 
 .ucs-splash-logo {
-  animation: ucs-splash-logo-in 1.1s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: 42% 64%;
+  animation: ucs-splash-logo-in 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .ucs-splash-glow {
@@ -491,7 +492,7 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 }
 
 .ucs-splash-sheen {
-  animation: ucs-splash-sheen 1.4s cubic-bezier(0.4, 0, 0.2, 1) 1s both;
+  animation: ucs-splash-sheen 1.1s cubic-bezier(0.4, 0, 0.2, 1) 0.75s both;
 }
 
 .ucs-splash-text {
@@ -500,7 +501,7 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 
 .ucs-splash-bar {
   transform-origin: left center;
-  animation: ucs-splash-bar-fill 2.6s cubic-bezier(0.45, 0, 0.25, 1) 0.6s both;
+  animation: ucs-splash-bar-fill 1.9s cubic-bezier(0.45, 0, 0.25, 1) 0.6s both;
 }
 
 /* Held on the first frame (hidden, thanks to fill-mode "both") until SplashIntro adds .ucs-splash-play. */

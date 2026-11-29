@@ -6,6 +6,7 @@ import {
   isBrushLook,
 } from '../utils/brushBanner';
 import {
+  DEFAULT_MOVING_WATERMARK_SPEED,
   WATERMARK_MOVING_MOTIONS,
   WATERMARK_STYLES,
 } from '../utils/watermark';
@@ -352,7 +353,7 @@ export const HandleAppearanceControls: React.FC<HandleAppearanceControlsProps> =
                 <div className="flex justify-between text-[11px] mb-1">
                   <span className="font-medium text-slate-400">Movement Speed</span>
                   <span className="font-mono text-amber-300">
-                    {(style.credit2Speed ?? 1).toFixed(2).replace(/\.00$/, '.0')}x
+                    {(style.credit2Speed ?? DEFAULT_MOVING_WATERMARK_SPEED).toFixed(2).replace(/\.00$/, '.0')}x
                   </span>
                 </div>
                 <input
@@ -361,7 +362,7 @@ export const HandleAppearanceControls: React.FC<HandleAppearanceControlsProps> =
                   min={0.25}
                   max={3}
                   step={0.05}
-                  value={style.credit2Speed ?? 1}
+                  value={style.credit2Speed ?? DEFAULT_MOVING_WATERMARK_SPEED}
                   onChange={(e) => onUpdateStyle({ credit2Speed: parseFloat(e.target.value) })}
                   className="w-full accent-amber-500 mt-1"
                 />

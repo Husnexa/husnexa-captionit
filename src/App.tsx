@@ -976,11 +976,6 @@ export default function App() {
           tempVideo.src = URL.createObjectURL(file);
         });
 
-        if (probeDuration > 180) {
-          showMessage(`"${file.name}" is longer than 3 minutes (180s). Please use a shorter clip.`, 'error');
-          continue;
-        }
-
         const settings = await fetch('/api/app-settings').then((r) => (r.ok ? r.json() : null)).catch(() => null);
         const defaultAspect =
           typeof settings?.defaultAspect === 'string' && settings.defaultAspect !== 'original'
@@ -1356,6 +1351,7 @@ export default function App() {
         {/* Left: Video Preview Stage */}
         <div className="h-[500px] sm:h-[560px] lg:h-full min-h-0 flex flex-col overflow-hidden relative">
           <VideoStageCompositor
+            projectId={activeJob.id}
             project={activeJob.project}
             currentTime={currentTime}
             isPlaying={isPlaying}

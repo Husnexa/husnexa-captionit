@@ -2,6 +2,8 @@
  * Caption animation maths. Pure: everything depends only on the time passed in, so the live preview,
  * Save Video (frame by frame) and the style previews all draw exactly the same pose.
  */
+import type { Caption } from '../types/studio';
+
 export type CaptionAnimation = 'none' | 'fade' | 'pop' | 'bounce' | 'slide-up' | 'slide-in' | 'word-pop' | 'typewriter';
 
 export const CAPTION_ANIMATIONS: CaptionAnimation[] = [
@@ -25,6 +27,15 @@ export const MAX_ANIMATION_SPEED = 2;
 
 export function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+/** Fade only during the hold after speech. Untimed captions keep their usual fade. */
+export function captionExitOpacity(caption: Pick<Caption, 'start' | 'end' | 'fadeOut' | 'words'>, t: number): number {
+  if (!caption.fadeOut || caption.end - caption.start <= 0.35 || t <= caption.end - 0.3) return 1;
+  const fadeStart = caption.words?.reduce((start, word) => Math.max(start, word.end), caption.end - 0.3)
+    ?? caption.end - 0.3;
+  if (t <= fadeStart || fadeStart >= caption.end) return 1;
+  return clamp01((caption.end - t) / (caption.end - fadeStart));
 }
 
 export function clampSpeed(speed: number | undefined): number {

@@ -241,10 +241,10 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-100">
-                Emojis in quiet parts
+                Timed emojis
               </h3>
               <p className="text-xs text-slate-400">
-                Shown on the video while nobody is speaking.
+                Emojis appear during their set time, including alongside captions.
               </p>
             </div>
 
@@ -281,7 +281,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 }
                 className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-on-accent"
               >
-                Use on all {project.emojiSegments.length} quiet parts
+                Use on all {project.emojiSegments.length} segments
               </button>
               <span className="text-[11px] text-slate-500">
                 New quiet parts get these emojis on their own.
@@ -298,7 +298,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 <span>📍</span> Emoji Screen Placement &amp; Size
               </h3>
               <p className="text-xs text-slate-400">
-                Position and resize silent-gap emojis independently of spoken captions.
+                Position and resize emojis independently of captions.
               </p>
             </div>
           </div>
@@ -498,7 +498,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold text-slate-300">
-              Quiet parts with emojis ({project.emojiSegments.length})
+              Emoji segments ({project.emojiSegments.length})
             </h3>
             <button
               type="button"

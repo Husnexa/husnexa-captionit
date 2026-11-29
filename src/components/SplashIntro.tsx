@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { APP_NAME } from './BrandMark';
+import { APP_NAME, BRAND_LOGO_SRC } from './BrandMark';
 
-const LOGO_SRC = '/logo.png';
 /** How long the splash stays before fading out, counted from when the animation really starts. */
-const HOLD_MS = 3400;
+const HOLD_MS = 2600;
 /** Length of the fade-out (matches the root's transition). */
-const EXIT_MS = 600;
+const EXIT_MS = 400;
 /** Start anyway if the logo has not loaded by then. */
 const LOAD_TIMEOUT_MS = 1500;
 
@@ -42,7 +41,7 @@ export const SplashIntro: React.FC = () => {
       setPhase((p) => (p === 'wait' ? 'enter' : p));
     };
     const img = new Image();
-    img.src = LOGO_SRC;
+    img.src = BRAND_LOGO_SRC;
     (img.decode ? img.decode() : Promise.resolve()).then(start, start);
     const fallback = window.setTimeout(start, LOAD_TIMEOUT_MS);
     return () => window.clearTimeout(fallback);
@@ -99,13 +98,13 @@ export const SplashIntro: React.FC = () => {
           className="ucs-splash-logo relative"
           style={{ filter: 'drop-shadow(0 16px 40px rgba(14, 165, 233, 0.38))' }}
         >
-          <img src={LOGO_SRC} alt={APP_NAME} draggable={false} className="block w-[240px] sm:w-[300px] h-auto" />
+          <img src={BRAND_LOGO_SRC} alt="" draggable={false} className="block w-[240px] sm:w-[288px] h-auto" />
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 overflow-hidden"
             style={{
-              WebkitMaskImage: `url('${LOGO_SRC}')`,
-              maskImage: `url('${LOGO_SRC}')`,
+              WebkitMaskImage: `url('${BRAND_LOGO_SRC}')`,
+              maskImage: `url('${BRAND_LOGO_SRC}')`,
               WebkitMaskSize: '100% 100%',
               maskSize: '100% 100%',
               WebkitMaskRepeat: 'no-repeat',

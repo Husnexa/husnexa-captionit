@@ -280,7 +280,28 @@ export function segmentWordsToCaptions(
     };
   });
 
-  return clampNonOverlappingCaptions(captions, videoDuration);
+  return repairCaptionLeadCutoffs(clampNonOverlappingCaptions(captions, videoDuration));
+}
+
+/** Give back any word time taken by the next caption's automatic 50 ms lead. */
+export function repairCaptionLeadCutoffs(captions: Caption[]): Caption[] {
+  let repaired = captions;
+  for (let i = 1; i < captions.length; i++) {
+    const previous = repaired[i - 1];
+    const next = repaired[i];
+    if (previous.end !== next.start || !previous.words?.length || !next.words?.length) continue;
+
+    const firstWordStart = next.words.reduce((start, word) => Math.min(start, word.start), Infinity);
+    const lastWordEnd = previous.words.reduce((end, word) => Math.max(end, word.end), 0);
+    const autoStart = Number(Math.max(0, firstWordStart - 0.05).toFixed(2));
+    if (next.start !== autoStart || lastWordEnd <= previous.end ||
+        lastWordEnd > firstWordStart || lastWordEnd >= next.end) continue;
+
+    if (repaired === captions) repaired = [...captions];
+    repaired[i - 1] = { ...previous, end: lastWordEnd };
+    repaired[i] = { ...next, start: lastWordEnd };
+  }
+  return repaired;
 }
 
 /**
