@@ -25,10 +25,13 @@ npm run build:server
 # Build frontend/backend bundles and run the native Electron desktop window
 npm run desktop
 
-# Package a Windows installer into dist-desktop/. scripts/bump-version.ts first raises the patch number
-# (1.2.0 -> 1.2.1) when an installer for the current version is already there, or when the app installed
-# on this PC already has this version or a newer one (built from another folder/branch), so every
-# install is an upgrade (logic in src/utils/versioning.ts, tested).
+# Package the official Windows NSIS installer (`dist-desktop/Husnexa Captionit Setup <version>.exe`).
+# IMPORTANT FOR ALL AGENTS: When asked to "ready the build", "rebuild", or "build the desktop app",
+# ALWAYS run `npm run desktop:exe` (or `npm.cmd run desktop:exe` in PowerShell). NEVER build a portable
+# exe, pass `--dir`, or stop at `predesktop` / `win-unpacked`.
+# scripts/bump-version.ts first raises the patch number (1.2.0 -> 1.2.1) when an installer for the
+# current version is already there, or when the app installed on this PC already has this version or
+# a newer one (built from another folder/branch), so every install is an upgrade (logic in src/utils/versioning.ts, tested).
 # For a bigger step set it yourself first: npm version 1.3.0 --no-git-tag-version
 npm run desktop:exe
 
