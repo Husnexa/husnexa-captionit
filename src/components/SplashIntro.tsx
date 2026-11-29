@@ -93,12 +93,39 @@ export const SplashIntro: React.FC = () => {
           style={{ background: 'rgba(14, 165, 233, 0.25)' }}
         />
 
-        {/* Logo with a diagonal sheen masked to its silhouette */}
+        {/* Logo with animated clapper arm, slate recoil, impact flash, and diagonal sheen */}
         <div
           className="ucs-splash-logo relative"
           style={{ filter: 'drop-shadow(0 16px 40px rgba(14, 165, 233, 0.38))' }}
         >
-          <img src={BRAND_LOGO_SRC} alt="" draggable={false} className="block w-[240px] sm:w-[288px] h-auto" />
+          {/* Invisible sizing base so layout dimensions match the full logo */}
+          <img src={BRAND_LOGO_SRC} alt="" draggable={false} className="block w-[240px] sm:w-[288px] h-auto opacity-0" />
+
+          {/* Bottom slate body */}
+          <img
+            src={BRAND_LOGO_SRC}
+            alt=""
+            draggable={false}
+            className="ucs-splash-slate pointer-events-none absolute inset-0 h-full w-full"
+            style={{ clipPath: 'polygon(0% 42%, 4% 41.5%, 50% 29%, 100% 18%, 100% 100%, 0% 100%)' }}
+          />
+
+          {/* Top clapper arm hinged at the left corner */}
+          <img
+            src={BRAND_LOGO_SRC}
+            alt=""
+            draggable={false}
+            className="ucs-splash-arm pointer-events-none absolute inset-0 h-full w-full"
+            style={{ clipPath: 'polygon(0% 0%, 100% 0%, 100% 18%, 50% 29%, 4% 41.5%, 0% 42%)' }}
+          />
+
+          {/* Brief light burst along the seam when the clapper snaps shut */}
+          <div
+            aria-hidden="true"
+            className="ucs-splash-clap-flash pointer-events-none absolute left-[8%] right-[6%] top-[27%] h-3 rounded-full blur-md"
+            style={{ background: 'radial-gradient(ellipse at center, rgba(255,255,255,0.95) 0%, rgba(56,189,248,0.7) 45%, transparent 75%)' }}
+          />
+
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 overflow-hidden"

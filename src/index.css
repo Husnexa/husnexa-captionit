@@ -421,15 +421,71 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 @keyframes ucs-splash-logo-in {
   0% {
     opacity: 0;
-    transform: translateY(18px) rotate(-12deg) scale(0.82);
+    transform: translateY(18px) scale(0.84);
   }
-  55% {
+  26% {
     opacity: 1;
-    transform: translateY(-3px) rotate(3deg) scale(1.04);
+    transform: translateY(0) scale(1);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) rotate(0) scale(1);
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ucs-splash-arm-clap {
+  0% {
+    transform: rotate(-4deg);
+  }
+  26% {
+    transform: rotate(-12deg);
+  }
+  40% {
+    transform: rotate(9.5deg);
+  }
+  52% {
+    transform: rotate(9.5deg);
+  }
+  72% {
+    transform: rotate(-2.5deg);
+  }
+  86%,
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes ucs-splash-slate-thud {
+  0%,
+  39% {
+    transform: translateY(0) scale(1);
+  }
+  43% {
+    transform: translateY(5px) scale(0.985);
+  }
+  56% {
+    transform: translateY(-1.5px) scale(1.005);
+  }
+  70%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ucs-splash-clap-flash {
+  0%,
+  37% {
+    opacity: 0;
+    transform: scaleX(0.4) scaleY(0.6);
+  }
+  41% {
+    opacity: 1;
+    transform: scaleX(1.08) scaleY(1.25);
+  }
+  56%,
+  100% {
+    opacity: 0;
+    transform: scaleX(1.2) scaleY(0.5);
   }
 }
 
@@ -483,8 +539,22 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 }
 
 .ucs-splash-logo {
-  transform-origin: 42% 64%;
-  animation: ucs-splash-logo-in 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: center center;
+  animation: ucs-splash-logo-in 1.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ucs-splash-arm {
+  transform-origin: 4% 34%;
+  animation: ucs-splash-arm-clap 1.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ucs-splash-slate {
+  transform-origin: 50% 60%;
+  animation: ucs-splash-slate-thud 1.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ucs-splash-clap-flash {
+  animation: ucs-splash-clap-flash 1.35s ease-out both;
 }
 
 .ucs-splash-glow {
@@ -506,6 +576,9 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 
 /* Held on the first frame (hidden, thanks to fill-mode "both") until SplashIntro adds .ucs-splash-play. */
 .ucs-splash:not(.ucs-splash-play) .ucs-splash-logo,
+.ucs-splash:not(.ucs-splash-play) .ucs-splash-arm,
+.ucs-splash:not(.ucs-splash-play) .ucs-splash-slate,
+.ucs-splash:not(.ucs-splash-play) .ucs-splash-clap-flash,
 .ucs-splash:not(.ucs-splash-play) .ucs-splash-glow,
 .ucs-splash:not(.ucs-splash-play) .ucs-splash-sheen,
 .ucs-splash:not(.ucs-splash-play) .ucs-splash-text,
@@ -515,10 +588,16 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .ucs-splash-logo,
+  .ucs-splash-arm,
+  .ucs-splash-slate,
+  .ucs-splash-clap-flash,
   .ucs-splash-glow,
   .ucs-splash-sheen,
   .ucs-splash-text,
   .ucs-splash-bar {
     animation: none !important;
+  }
+  .ucs-splash-clap-flash {
+    opacity: 0 !important;
   }
 }
