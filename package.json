@@ -1,7 +1,7 @@
 {
   "name": "husnexa-captionit",
   "private": true,
-  "version": "1.2.41",
+  "version": "1.2.42",
   "description": "Local-first video captioning studio for spoken Urdu, Punjabi, and Arabic clips with RTL Nastaliq typography, 5 Hz blinking emojis, and Retro VHS styling.",
   "author": "Husnexa Captionit",
   "main": "electron-main.cjs",
