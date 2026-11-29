@@ -26,11 +26,59 @@
         padding: 0;
         min-height: 100vh;
       }
+      html.dark, html.dark body {
+        background-color: #050608 !important;
+        color: #f1f5f9;
+      }
+      .ucs-boot-loader {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-end;
+        background: radial-gradient(circle at 50% 42%, #ffffff 0%, #eef2ff 45%, #f4f5fb 100%);
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      }
+      html.dark .ucs-boot-loader {
+        background: radial-gradient(circle at 50% 45%, #0c192c 0%, #050608 68%);
+      }
+      .ucs-boot-text {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 12vh;
+        color: #64748b;
+        font-size: 12px;
+      }
+      html.dark .ucs-boot-text {
+        color: #94a3b8;
+      }
+      .ucs-boot-spinner {
+        width: 14px;
+        height: 14px;
+        border: 2px solid rgba(148, 163, 184, 0.3);
+        border-top-color: #0ea5e9;
+        border-radius: 50%;
+        animation: ucs-spin 0.8s linear infinite;
+      }
+      html.dark .ucs-boot-spinner {
+        border-color: rgba(148, 163, 184, 0.25);
+        border-top-color: #38bdf8;
+      }
       @keyframes ucs-spin {
         0% { transform: rotate(0deg); }
         100% { transform: rotate(360deg); }
       }
     </style>
+    <script>
+      try {
+        if (localStorage.getItem('ucs.theme.v1') === 'dark') {
+          document.documentElement.classList.add('dark');
+          document.documentElement.style.backgroundColor = '#050608';
+          document.documentElement.style.colorScheme = 'dark';
+        }
+      } catch (e) {}
+    </script>
     <script>
       // Clear stale service worker or chunk caches if an asset fails to load
       window.addEventListener('error', function(e) {
@@ -53,9 +101,9 @@
   <body class="bg-app text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200">
     <div id="root">
       <!-- Same background as SplashIntro, without the logo: the logo's entrance is SplashIntro's job, so it never appears twice. -->
-      <div style="min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; background: radial-gradient(circle at 50% 42%, #ffffff 0%, #eef2ff 45%, #f4f5fb 100%); font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
-        <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12vh; color: #64748b; font-size: 12px;">
-          <div style="width: 14px; height: 14px; border: 2px solid rgba(148, 163, 184, 0.3); border-top-color: #0ea5e9; border-radius: 50%; animation: ucs-spin 0.8s linear infinite;"></div>
+      <div class="ucs-boot-loader">
+        <div class="ucs-boot-text">
+          <div class="ucs-boot-spinner"></div>
           Getting your studio ready…
         </div>
       </div>

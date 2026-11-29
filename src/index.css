@@ -538,9 +538,22 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   }
 }
 
+.ucs-splash {
+  background: radial-gradient(circle at 50% 42%, #ffffff 0%, #eef2ff 45%, #f4f5fb 100%);
+}
+
+html.dark .ucs-splash {
+  background: radial-gradient(circle at 50% 45%, #0c192c 0%, #050608 68%);
+}
+
 .ucs-splash-logo {
   transform-origin: center center;
+  filter: drop-shadow(0 16px 32px rgba(14, 165, 233, 0.22));
   animation: ucs-splash-logo-in 1.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html.dark .ucs-splash-logo {
+  filter: drop-shadow(0 16px 40px rgba(14, 165, 233, 0.38));
 }
 
 .ucs-splash-arm {
@@ -558,7 +571,44 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 }
 
 .ucs-splash-glow {
+  background: rgba(56, 189, 248, 0.22);
   animation: ucs-splash-glow-pulse 1.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html.dark .ucs-splash-glow {
+  background: rgba(14, 165, 233, 0.25);
+}
+
+.ucs-splash-title {
+  color: #0f172a;
+}
+
+html.dark .ucs-splash-title {
+  color: #ffffff;
+}
+
+.ucs-splash-brand {
+  background-image: linear-gradient(90deg, #0284c7, #2563eb, #4f46e5);
+}
+
+html.dark .ucs-splash-brand {
+  background-image: linear-gradient(90deg, #38bdf8, #60a5fa, #818cf8);
+}
+
+.ucs-splash-subtitle {
+  color: #64748b;
+}
+
+html.dark .ucs-splash-subtitle {
+  color: #94a3b8;
+}
+
+.ucs-splash-track {
+  background: rgba(148, 163, 184, 0.25);
+}
+
+html.dark .ucs-splash-track {
+  background: rgba(30, 41, 59, 0.9);
 }
 
 .ucs-splash-sheen {

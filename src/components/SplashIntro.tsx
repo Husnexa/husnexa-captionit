@@ -77,10 +77,7 @@ export const SplashIntro: React.FC = () => {
       role="status"
       aria-label={`Loading ${APP_NAME}`}
       onClick={exit}
-      style={{
-        background: 'radial-gradient(circle at 50% 42%, #ffffff 0%, #eef2ff 45%, #f4f5fb 100%)',
-        transitionDuration: `${EXIT_MS}ms`,
-      }}
+      style={{ transitionDuration: `${EXIT_MS}ms` }}
       className={`ucs-splash fixed inset-0 z-[100] flex flex-col items-center justify-center select-none transition-[opacity,scale] ease-out ${
         phase === 'wait' ? '' : 'ucs-splash-play'
       } ${phase === 'exit' ? 'opacity-0 scale-[1.03] pointer-events-none' : 'opacity-100 scale-100'}`}
@@ -90,14 +87,10 @@ export const SplashIntro: React.FC = () => {
         <div
           aria-hidden="true"
           className="ucs-splash-glow pointer-events-none absolute -inset-8 rounded-full blur-3xl"
-          style={{ background: 'rgba(56, 189, 248, 0.22)' }}
         />
 
         {/* Logo with animated clapper arm, slate recoil, impact flash, and diagonal sheen */}
-        <div
-          className="ucs-splash-logo relative"
-          style={{ filter: 'drop-shadow(0 16px 32px rgba(14, 165, 233, 0.22))' }}
-        >
+        <div className="ucs-splash-logo relative">
           {/* Invisible sizing base so layout dimensions match the full logo */}
           <img src={BRAND_LOGO_SRC} alt="" draggable={false} className="block w-[240px] sm:w-[288px] h-auto opacity-0" />
 
@@ -145,21 +138,18 @@ export const SplashIntro: React.FC = () => {
           </div>
         </div>
 
-        {/* Title, credit and progress bar. Fixed colours: the app theme flips the slate/sky scales for its light UI. */}
+        {/* Title, credit and progress bar; follows html.dark so the splash matches the active app theme. */}
         <div className="ucs-splash-text mt-6 flex flex-col items-center text-center">
-          <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight" style={{ color: '#0f172a' }}>
+          <h1 className="ucs-splash-title font-display text-xl sm:text-2xl font-bold tracking-tight">
             Husnexa{' '}
-            <span
-              className="bg-clip-text text-transparent"
-              style={{ backgroundImage: 'linear-gradient(90deg, #0284c7, #2563eb, #4f46e5)' }}
-            >
+            <span className="ucs-splash-brand bg-clip-text text-transparent">
               Captionit
             </span>
           </h1>
-          <p className="mt-1 text-[11px] font-medium tracking-wider uppercase" style={{ color: '#64748b' }}>
+          <p className="ucs-splash-subtitle mt-1 text-[11px] font-medium tracking-wider uppercase">
             by M.Husnan With ❤️
           </p>
-          <div className="mt-4 h-[3px] w-40 overflow-hidden rounded-full" style={{ background: 'rgba(148, 163, 184, 0.25)' }}>
+          <div className="ucs-splash-track mt-4 h-[3px] w-40 overflow-hidden rounded-full">
             <div
               className="ucs-splash-bar h-full w-full rounded-full"
               style={{ background: 'linear-gradient(90deg, #0ea5e9, #3b82f6, #6366f1)' }}
