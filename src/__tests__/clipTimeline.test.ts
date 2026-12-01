@@ -170,6 +170,18 @@ describe('sound', () => {
     assert.deepEqual(muted.inputs.map((i) => i.file), ['vo.wav']);
   });
 
+  it('mixes a full-length uploaded voice track when it has fades', () => {
+    const p = materialize(project('voice.wav', 8));
+    const voice = { ...p.audioClips![0], fadeIn: 2, fadeOut: 3 };
+    const plan = speechMixPlan({ ...p, audioClips: [voice] });
+    assert.equal(plan.isPlainMain, false);
+    assert.equal(plan.inputs[0].fadeCurve, 'linear');
+    assert.deepEqual(plan.inputs[0].fades, [
+      { start: 0, end: 2, direction: 'in' },
+      { start: 5, end: 8, direction: 'out' },
+    ]);
+  });
+
   it('writes the uploaded clip out on the first edit', () => {
     const p = materialize(project());
     assert.equal(p.clips!.length, 1);
@@ -232,6 +244,22 @@ describe('sound across transitions', () => {
     assert.deepEqual(footageReach([a, b], a), { lead: 0, tail: 0.5 });
     assert.deepEqual(footageReach([a, b], b), { lead: 0.5, tail: 0 });
     assert.equal(footageReach([a, { ...b, inPoint: 0.2, outPoint: 2.2 }], { ...b, inPoint: 0.2, outPoint: 2.2 }).lead, 0.2);
+  });
+
+  it('includes audible footage on both sides of a cut in the speech mix', () => {
+    const plan = speechMixPlan({
+      ...project(),
+      media: [
+        { ...stock, id: 'm', file: 'left.mp4', hasAudio: true },
+        { ...stock, id: 'n', file: 'right.mp4', hasAudio: true },
+      ],
+      clips: [a, { ...b, inPoint: 0.25, outPoint: 2.25 }],
+    });
+    assert.deepEqual(plan.inputs.map(({ start, inPoint, duration, fades, fadeCurve }) =>
+      ({ start, inPoint, duration, fades, fadeCurve })), [
+      { start: 0, inPoint: 0, duration: 4.5, fades: [{ start: 3.5, end: 4.5, direction: 'out' }], fadeCurve: 'equal-power' },
+      { start: 3.75, inPoint: 0, duration: 2.25, fades: [{ start: 3.5, end: 4.5, direction: 'in' }], fadeCurve: 'equal-power' },
+    ]);
   });
 
   it('finds the clip heard around the cut', () => {

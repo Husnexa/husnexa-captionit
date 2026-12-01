@@ -274,6 +274,14 @@ export interface SpeechMixInput {
   duration: number;
   start: number;
   volume: number;
+  fades: SoundFade[];
+  fadeCurve: 'linear' | 'equal-power';
+}
+
+interface SoundFade {
+  start: number;
+  end: number;
+  direction: 'in' | 'out';
 }
 
 /**
@@ -283,24 +291,36 @@ export interface SpeechMixInput {
 export function speechMixPlan(p: CaptionsProject): { inputs: SpeechMixInput[]; length: number; isPlainMain: boolean } {
   const media = new Map(resolveMedia(p).map((m) => [m.id, m]));
   const inputs: SpeechMixInput[] = [];
-  const footageVol = layerVolume(p.layers?.audio);
-  for (const c of resolveVideoClips(p)) {
+  const footage = resolveVideoClips(p);
+  const length = timelineLength(p);
+  for (const c of footage) {
     const m = media.get(c.mediaId);
     if (!m || m.kind !== 'video' || m.hasAudio === false) continue;
-    const volume = clamp(c.volume ?? 1, 0, 1) * footageVol;
+    const volume = videoClipGainAt(c, p.layers);
     if (volume <= 0) continue;
-    inputs.push({ file: m.file, inPoint: c.inPoint, duration: clipLength(c), start: c.start, volume });
+    const { lead, tail } = footageReach(footage, c);
+    const start = Math.max(0, c.start - lead);
+    const duration = Math.min(length, clipEnd(c) + tail) - start;
+    if (duration <= 0) continue;
+    inputs.push({
+      file: m.file, inPoint: c.inPoint + start - c.start, duration, start, volume,
+      fades: footageFades(footage, c), fadeCurve: 'equal-power',
+    });
   }
   const voiceVol = layerVolume(p.layers?.voice);
   for (const c of resolveAudioClips(p)) {
     if (c.role !== 'voice') continue;
     const m = media.get(c.mediaId);
-    if (!m) continue;
+    if (!m || m.kind === 'image' || m.hasAudio === false) continue;
     const volume = clamp(c.volume ?? 1, 0, 1) * voiceVol;
-    if (volume <= 0) continue;
-    inputs.push({ file: m.file, inPoint: c.inPoint, duration: clipLength(c), start: c.start, volume });
+    const duration = clipLength(c);
+    if (volume <= 0 || duration <= 0) continue;
+    const end = clipEnd(c);
+    const fades: SoundFade[] = [];
+    if (c.fadeIn && c.fadeIn > 0) fades.push({ start: c.start, end: c.start + c.fadeIn, direction: 'in' });
+    if (c.fadeOut && c.fadeOut > 0) fades.push({ start: end - c.fadeOut, end, direction: 'out' });
+    inputs.push({ file: m.file, inPoint: c.inPoint, duration, start: c.start, volume, fades, fadeCurve: 'linear' });
   }
-  const length = timelineLength(p);
   const main = mainMedia(p);
   const isPlainMain =
     inputs.length === 1 &&
@@ -309,6 +329,7 @@ export function speechMixPlan(p: CaptionsProject): { inputs: SpeechMixInput[]; l
     inputs[0].start === 0 &&
     inputs[0].inPoint === 0 &&
     inputs[0].volume === 1 &&
+    inputs[0].fades.length === 0 &&
     Math.abs(inputs[0].duration - main.duration) < 0.05;
   return { inputs, length, isPlainMain };
 }
@@ -458,26 +479,32 @@ export function footageClipAt(clips: VideoClip[], mediaId: string, t: number): V
   return null;
 }
 
-/**
- * Crossfade multiplier (0-1) for a footage clip's sound at time t. Equal-power curves follow the same
- * progress as the picture transition (centred on the cut), so the two sounds blend without a dip in
- * loudness. Where the neighbour is the same file the fade stays inside the clip's own half.
- */
-export function crossfadeGainAt(clips: VideoClip[], clip: VideoClip, t: number): number {
-  let g = 1;
+/** Crossfade intervals shared by playback, export, and transcription. */
+function footageFades(clips: VideoClip[], clip: VideoClip): SoundFade[] {
+  const fades: SoundFade[] = [];
   for (const cut of cutsOf(clips)) {
     if (!cut.next.transition) continue;
     const incoming = cut.next.id === clip.id;
     const outgoing = cut.prev.id === clip.id;
     if (!incoming && !outgoing) continue;
     if (isContinuous(cut.prev, cut.next)) continue;
-    const d = effectiveTransitionSeconds(cut);
+    const half = effectiveTransitionSeconds(cut) / 2;
+    if (half <= 0) continue;
     const sameFile = cut.prev.mediaId === cut.next.mediaId;
-    const p = clamp((t - (cut.at - d / 2)) / d, 0, 1);
-    if (incoming) g *= Math.sin((sameFile ? clamp((p - 0.5) * 2, 0, 1) : p) * Math.PI / 2);
-    else g *= Math.cos((sameFile ? clamp(p * 2, 0, 1) : p) * Math.PI / 2);
+    const start = sameFile && incoming ? cut.at : cut.at - half;
+    const end = sameFile && outgoing ? cut.at : cut.at + half;
+    fades.push({ start, end, direction: incoming ? 'in' : 'out' });
   }
-  return g;
+  return fades;
+}
+
+/** Equal-power gain for footage sound at time t, centred on the cut. */
+export function crossfadeGainAt(clips: VideoClip[], clip: VideoClip, t: number): number {
+  return footageFades(clips, clip).reduce((gain, fade) => {
+    const elapsed = fade.direction === 'in' ? t - fade.start : fade.end - t;
+    const level = clamp(elapsed / (fade.end - fade.start), 0, 1);
+    return gain * Math.sin(level * Math.PI / 2);
+  }, 1);
 }
 
 /** Loudness (0-1) of a footage clip's own sound at time t, including the crossfade over its cuts. */

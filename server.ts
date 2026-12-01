@@ -23,6 +23,7 @@ import {
   Word,
 } from './src/types/studio';
 import { kindFromName, speechMixPlan } from './src/utils/clipTimeline';
+import { CLEAN_VOICE_FILTER, SPEECH_SAMPLE_RATE, speechInputFilter } from './src/server/audioFilters';
 import { applyStylePack, STYLE_PACKS } from './src/utils/stylePacks';
 import { buildQuranCorpus, matchQuranLines, type QuranCorpus } from './src/utils/quranMatch';
 import {
@@ -2763,17 +2764,14 @@ async function buildSpeechMix(project: CaptionsProject, outPath: string): Promis
   plan.inputs.forEach((input, i) => {
     const mediaPath = path.join(UPLOAD_ROOT, path.basename(input.file));
     if (!fs.existsSync(mediaPath)) throw new Error(`A file used on the timeline is missing: ${input.file}`);
-    args.push('-ss', input.inPoint.toFixed(3), '-t', input.duration.toFixed(3), '-i', mediaPath);
-    const delayMs = Math.max(0, Math.round(input.start * 1000));
-    filters.push(
-      `[${i}:a]aresample=16000,aformat=channel_layouts=mono,volume=${input.volume.toFixed(3)},adelay=${delayMs}:all=1[a${i}]`
-    );
+    args.push('-ss', input.inPoint.toFixed(6), '-t', input.duration.toFixed(6), '-i', mediaPath);
+    filters.push(speechInputFilter(input, i));
   });
   const labels = plan.inputs.map((_, i) => `[a${i}]`).join('');
   filters.push(
     `${labels}amix=inputs=${plan.inputs.length}:normalize=0:dropout_transition=0,apad,atrim=0:${plan.length.toFixed(3)}[out]`
   );
-  args.push('-filter_complex', filters.join(';'), '-map', '[out]', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', outPath);
+  args.push('-filter_complex', filters.join(';'), '-map', '[out]', '-ac', '1', '-ar', String(SPEECH_SAMPLE_RATE), '-c:a', 'pcm_s16le', outPath);
   await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', args, { windowsHide: true, maxBuffer: 1024 * 1024 * 16 });
 }
 
@@ -3035,7 +3033,7 @@ app.post('/api/render/:id/finish', express.json(), async (req, res) => {
   const hasAudio = fs.existsSync(path.join(dir, 'audio.wav'));
   // "Clean up voice": FFT noise reduction, then loudness normalisation (-16 LUFS, a common level for
   // phones and social video). loudnorm resamples to 192 kHz, so go back to 48 kHz after it.
-  const cleanFilter = hasAudio && req.body?.cleanVoice === true ? ['-af', 'afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000'] : [];
+  const cleanFilter = hasAudio && req.body?.cleanVoice === true ? ['-af', CLEAN_VOICE_FILTER] : [];
   const outPath = path.join(dir, 'out.mp4');
   const fps = req.body?.fps === 60 && session?.fps === 60 ? 60 : (session?.fps || RENDER_FPS);
   // Re-encode with libx264 to guarantee standard monotonic timestamps, clean keyframe indices,
