@@ -60,6 +60,18 @@ if (!gotSingleInstanceLock) {
     return `http://127.0.0.1:${address.port}`;
   }
 
+  let updaterStarted = false;
+  /** In-app updates (dist-server/updater.cjs, bundled from desktop/updater.cjs). A failure here never stops the app. */
+  function startUpdater() {
+    if (updaterStarted) return;
+    updaterStarted = true;
+    try {
+      require(path.join(__dirname, 'dist-server', 'updater.cjs')).init(() => mainWindow);
+    } catch (err) {
+      console.error('Updates are unavailable:', err);
+    }
+  }
+
   async function createWindow() {
     const appUrl = await startBackendServer();
     mainWindow = new BrowserWindow({
@@ -75,8 +87,10 @@ if (!gotSingleInstanceLock) {
         nodeIntegration: false,
         contextIsolation: true,
         sandbox: true,
+        preload: path.join(__dirname, 'electron-preload.cjs'),
       },
     });
+    startUpdater();
 
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
       if (url.startsWith('https://') || url.startsWith('http://')) shell.openExternal(url);

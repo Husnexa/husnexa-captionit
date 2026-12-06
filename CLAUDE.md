@@ -25,7 +25,7 @@ npm run build:server
 # Build frontend/backend bundles and run the native Electron desktop window
 npm run desktop
 
-# Package the official Windows NSIS installer (`dist-desktop/Husnexa Captionit Setup <version>.exe`).
+# Package the official Windows NSIS installer (`dist-desktop/Husnexa-Captionit-Setup-<version>.exe`).
 # IMPORTANT FOR ALL AGENTS: When asked to "ready the build", "rebuild", or "build the desktop app",
 # ALWAYS run `npm run desktop:exe` (or `npm.cmd run desktop:exe` in PowerShell). NEVER build a portable
 # exe, pass `--dir`, or stop at `predesktop` / `win-unpacked`.
@@ -65,6 +65,8 @@ npm run eval
 ├── .env.example                     # GEMINI_API_KEY and APP_URL template
 ├── server.ts                        # Express backend: ASR pipeline and transliteration
 ├── electron-main.cjs                # Electron main process for standalone Windows/Desktop .exe
+├── electron-preload.cjs             # Preload: exposes window.ucsDesktop.update (check / download / install / onState) to the page
+├── desktop/updater.cjs              # In-app updates (electron-updater, GitHub Releases); bundled by esbuild into dist-server/updater.cjs
 ├── scripts/mms_align.py             # MMS forced aligner: exact word timings for Gemini's text
 ├── scripts/mms_align_setup.py       # Downloads/verifies the aligner model
 ├── scripts/eval-accuracy.ts         # npm run eval: transcribes eval/clips/* and scores them (WER, timing error)
@@ -221,6 +223,12 @@ The old Hyperframes HTML/CLI export (generated `index.html`, `render-windows.cmd
 - Motion: `.ucs-fade-in` (editor panel, keyed by tab) and every `[role='dialog']` get a short entrance in `index.css`, off with `prefers-reduced-motion`. The progress view names the language being written (`languageName`).
 - Start-up: the built app shows its first screen in ~0.2 s (measured: `/api/jobs` asked at 0.14 s); the long "Getting your studio ready" spinner is only the dev server compiling.
 - The video and the editor split the width 50/50 by default (`STAGE_PCT_DEFAULT`; the divider is remembered in `ucs.layout.stagePct`, double-click resets it).
+
+### A13. In-app updates (desktop app only)
+- **Where it shows**: a card at the bottom right (`UpdateNotice.tsx`, mounted in `main.tsx`: "A new version is ready → Update now / Later", then progress, then "Restart & install") and a "Check for updates" line in the ⋯ menu (`BeginnerKit.tsx`, `HelpAndMore`). Both use `useDesktopUpdate` / `updateLabel` in `src/utils/desktopUpdate.ts` (tested). In a browser or the dev server there is no `window.ucsDesktop`, so nothing shows; when the update link is not set up the status is `disabled` and the menu line is hidden.
+- **How it works**: `desktop/updater.cjs` (bundled to `dist-server/updater.cjs` by `build:server`; the installer has no `node_modules`) wraps `electron-updater` with `autoDownload = false`. It checks 8 s after start and every 6 h (silent: errors are not shown), or on the menu line (errors are shown). Nothing downloads or installs without the button. IPC is `ucs-update:get|check|download|install` plus the pushed `ucs-update:state`; handlers answer only the app's own page (`http://127.0.0.1:` / `localhost`). Installing uses `quitAndInstall(true, true)` (silent, reopens the app); saved clips live in `%APPDATA%\Husnexa Captionit`, so an update keeps them.
+- **Update source**: the `publish` block in `electron-builder.json` (GitHub Releases: `owner` / `repo`). `owner` is still the placeholder `YOUR-GITHUB-USERNAME`; while it is, the updater stays `disabled`. `desktop:exe` passes `--publish never` (it only builds; it never uploads) and writes `dist-desktop/latest.yml` next to the installer.
+- **To release an update**: raise the version (`npm run desktop:exe` does it), then create a GitHub Release tagged `v<version>` and upload `Husnexa-Captionit-Setup-<version>.exe`, its `.blockmap` and `latest.yml` from `dist-desktop/`. Running copies see it on their next check. The repo must be public (or the app would need a token). Updates only work from an installed app that was built with the real `owner`/`repo`.
 
 ### B. Manual Video Aspect Ratio & Framing (`VideoStageCompositor.tsx` & `StyleAndEmojiPanel.tsx`)
 - Uploaded videos default to **`original`** (preserving their exact native width & height without forced 9:16 cropping).

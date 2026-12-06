@@ -12,12 +12,14 @@ import {
   Loader2,
   MoreHorizontal,
   Redo2,
+  RefreshCw,
   Settings2,
   Undo2,
   X,
   Trash2,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { updateLabel, useDesktopUpdate } from '../utils/desktopUpdate';
 import { BATCH_RATIOS, type ExportFps, type ExportQuality } from '../utils/exportPresets';
 
 /* ------------------------------------------------------------------ */
@@ -742,6 +744,16 @@ export const HelpAndMore: React.FC<{
   const boxRef = useRef<HTMLDivElement | null>(null);
   const { isInstallable, isInstalled, install } = usePWAInstall();
   const isElectron = /electron/i.test(window.navigator.userAgent);
+  const update = useDesktopUpdate();
+  const updateBusy = update.state?.status === 'checking' || update.state?.status === 'downloading';
+
+  /** The menu line follows the update: check, then Update now, then restart. */
+  const onUpdateClick = () => {
+    const status = update.state?.status;
+    if (status === 'available') void update.download();
+    else if (status === 'ready') void update.install();
+    else void update.check();
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -861,6 +873,22 @@ export const HelpAndMore: React.FC<{
                   <Trash2 className="w-3.5 h-3.5 text-rose-400" />
                   Delete this project
                 </button>
+              </>
+            )}
+            {update.supported && (
+              <>
+                <button
+                  type="button"
+                  className={`${item} disabled:opacity-60`}
+                  disabled={updateBusy}
+                  onClick={onUpdateClick}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-emerald-300 ${updateBusy ? 'animate-spin' : ''}`} />
+                  {updateLabel(update.state)}
+                </button>
+                {update.state?.status === 'error' && update.state.message && (
+                  <p className="px-3 pb-1 text-[10px] leading-snug text-rose-400" role="status">{update.state.message}</p>
+                )}
               </>
             )}
             <p className="mt-1 border-t border-slate-800 px-3 pt-2 pb-1 text-[10px] text-slate-500">

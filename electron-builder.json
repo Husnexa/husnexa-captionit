@@ -18,9 +18,18 @@
     "scripts/mms_align.py",
     "scripts/mms_align_setup.py",
     "electron-main.cjs",
+    "electron-preload.cjs",
     "package.json",
     "!node_modules/**/*",
     "!dist/quran/**/*"
+  ],
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "YOUR-GITHUB-USERNAME",
+      "repo": "husnexa-captionit",
+      "releaseType": "release"
+    }
   ],
   "win": {
     "target": [
@@ -29,6 +38,7 @@
     "icon": "public/pwa-512x512.png"
   },
   "nsis": {
+    "artifactName": "Husnexa-Captionit-Setup-${version}.${ext}",
     "oneClick": false,
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,

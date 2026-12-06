@@ -32,7 +32,7 @@ function installedVersion(): string | null {
 }
 
 const current = readVersion();
-const builtHere = fs.existsSync(path.join(root, 'dist-desktop', `${productName} Setup ${current}.exe`));
+const builtHere = fs.existsSync(path.join(root, 'dist-desktop', `${productName.replace(/\s+/g, '-')}-Setup-${current}.exe`));
 const installed = installedVersion();
 const next = nextBuildVersion(current, { builtHere, installed });
 

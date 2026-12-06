@@ -6,9 +6,10 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const outputDir = path.resolve(projectRoot, 'dist-desktop');
 const expectedOutputDir = path.resolve(projectRoot, 'dist-desktop');
 const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
-const currentInstallerName = `Husnexa Captionit Setup ${packageJson.version}.exe`;
-// Installers from before the rename count as old versions too
-const installerPrefixes = ['Husnexa Captionit Setup ', 'Urdu Caption Studio Setup '];
+// No spaces in the name: GitHub Releases rewrites spaces, and latest.yml must name the uploaded file exactly
+const currentInstallerName = `Husnexa-Captionit-Setup-${packageJson.version}.exe`;
+// Installers from before the rename (and the old spaced name) count as old versions too
+const installerPrefixes = ['Husnexa-Captionit-Setup-', 'Husnexa Captionit Setup ', 'Urdu Caption Studio Setup '];
 const currentInstallerPath = path.resolve(outputDir, currentInstallerName);
 
 if (outputDir !== expectedOutputDir || path.dirname(currentInstallerPath) !== outputDir) {

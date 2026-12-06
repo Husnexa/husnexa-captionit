@@ -26,5 +26,5 @@ if errorlevel 1 (
 )
 
 echo.
-echo Build complete. Run the Husnexa Captionit Setup installer in dist-desktop.
+echo Build complete. Run the Husnexa-Captionit-Setup installer in dist-desktop.
 pause
