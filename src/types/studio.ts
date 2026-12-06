@@ -9,6 +9,10 @@ export interface Word {
   start: number;
   end: number;
   confidence?: number;
+  timingSource?: 'mms' | 'whisper' | 'anchored' | 'estimated' | 'manual' | 'unresolved';
+  timingReviewed?: boolean;
+  /** Source phrase index for verse-based transcription. */
+  phraseIndex?: number;
   /** Permanent key-word color emphasis (drawn in the accent color). */
   emphasis?: boolean;
 }

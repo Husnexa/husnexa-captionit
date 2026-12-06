@@ -80,10 +80,9 @@ describe('spreadPhraseWords', () => {
 });
 
 describe('refineAlignedWords', () => {
-  it('starts words a little earlier and closes small gaps', () => {
-    const out = refineAlignedWords([w('ایک', 1.0, 1.1), w('دو', 1.3, 1.4)], 10);
-    assert.equal(out[0].start, 0.96);
-    assert.equal(out[0].end, out[1].start); // the 0.2 s gap is closed
+  it('preserves sub-100 ms words and a 400 ms pause', () => {
+    const words = [w('one', 1.021, 1.10), w('two', 1.50, 1.65)];
+    assert.deepEqual(refineAlignedWords(words, 10), words);
   });
 
   it('never makes words overlap', () => {
@@ -120,10 +119,10 @@ describe('transcriptCacheKey', () => {
   it('differs by provider, language, timing and extra', () => {
     const base = { provider: 'gemini-free' as const, language: 'ur', timing: 'mms' as const };
     const key = transcriptCacheKey('abc', base);
-    assert.equal(key, 'abc:gemini-free:ur:mms:v3');
+    assert.equal(key, 'abc:gemini-free:ur:mms:v4');
     assert.notEqual(transcriptCacheKey('abc', { ...base, language: 'hi' }), key);
     assert.notEqual(transcriptCacheKey('abc', { ...base, timing: 'rough' }), key);
-    assert.equal(transcriptCacheKey('abc', { ...base, extra: 'wx' }), 'abc:gemini-free:ur:mms:v3:wx');
+    assert.equal(transcriptCacheKey('abc', { ...base, extra: 'wx' }), 'abc:gemini-free:ur:mms:v4:wx');
   });
 });
 

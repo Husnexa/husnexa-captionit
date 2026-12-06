@@ -1,3 +1,5 @@
+import { scoringTokens, wordErrorRate } from './src/utils/accuracyScore.ts';
+
 /**
  * Aligns Gemini's phrases (good Urdu text, rough times) with Whisper's word times
  * (garbled text, but real speech timing) so each caption lands where it is actually heard.
@@ -12,12 +14,14 @@ export interface GeminiPhrase {
 export interface WhisperWord {
   s: number;
   e: number;
+  text?: string;
 }
 
 export interface AlignedWord {
   text: string;
   start: number;
   end: number;
+  direct?: boolean;
 }
 
 export interface AlignResult {
@@ -42,6 +46,8 @@ export function alignPhrasesToWhisper(phrases: GeminiPhrase[], whisper: WhisperW
 
   const totalTokens = phrases.reduce((n, p) => n + p.tokens.length, 0);
   const ratio = Math.min(2, Math.max(0.5, M / Math.max(1, totalTokens)));
+  const key = (text: string) => scoringTokens(text).join(' ');
+  const whisperKeys = whisper.map((w) => key(w.text ?? ''));
 
   type Back = { kind: 'match'; a: number; j: number } | { kind: 'skip' };
   const INF = Number.POSITIVE_INFINITY;
@@ -53,6 +59,7 @@ export function alignPhrasesToWhisper(phrases: GeminiPhrase[], whisper: WhisperW
   for (let k = 0; k < K; k++) {
     const p = phrases[k];
     const n = p.tokens.length;
+    const keys = p.tokens.map(key);
     const expected = ratio * n;
     const maxLen = Math.max(2, Math.ceil(expected * 2) + 2);
 
@@ -76,7 +83,8 @@ export function alignPhrasesToWhisper(phrases: GeminiPhrase[], whisper: WhisperW
       for (let len = 1; len <= maxLen && a + len <= M; len++) {
         const b = a + len;
         const timeCost = Math.abs(whisper[a].s - p.start) + Math.abs(whisper[b - 1].e - p.end);
-        const cost = best[a] + timeCost + COUNT_WEIGHT * Math.abs(len - expected);
+        const exactSequence = len === n && keys.every((word, i) => word && word === whisperKeys[a + i]);
+        const cost = best[a] + timeCost + COUNT_WEIGHT * Math.abs(len - expected) - (exactSequence ? 2 : 0);
         if (cost < dp[k + 1][b]) {
           dp[k + 1][b] = cost;
           back[k + 1][b] = { kind: 'match', a, j: bestJ[a] };
@@ -116,7 +124,22 @@ export function alignPhrasesToWhisper(phrases: GeminiPhrase[], whisper: WhisperW
   for (let k = 0; k < K; k++) {
     const r = ranges[k];
     if (!r) continue;
-    result.words[k] = spreadTokens(phrases[k].tokens, whisper, r.a, r.b);
+    const phrase = phrases[k];
+    const tokens = phrase.tokens.map(key);
+    const candidate = whisperKeys.slice(r.a, r.b);
+    const nearby = whisperKeys.slice(
+      Math.max(0, r.a - tokens.length),
+      Math.min(M, r.b + tokens.length)
+    );
+    const mapped = spreadTokens(phrase.tokens, whisper, r.a, r.b);
+    for (const match of wordErrorRate(tokens, candidate).pairs) {
+      const token = tokens[match.ref];
+      if (!match.same || !token || tokens.filter((w) => w === token).length !== 1 ||
+          nearby.filter((w) => w === token).length !== 1) continue;
+      const word = whisper[r.a + match.hyp];
+      mapped[match.ref] = { text: phrase.tokens[match.ref], start: word.s, end: word.e, direct: true };
+    }
+    result.words[k] = mapped;
     result.matched[k] = true;
   }
   return result;
@@ -156,8 +179,8 @@ function spreadTokens(tokens: string[], whisper: WhisperWord[], a: number, b: nu
 
     out.push({
       text: tokens[i],
-      start: Number(start.toFixed(2)),
-      end: Number(Math.max(end, start + 0.12).toFixed(2)),
+      start,
+      end,
     });
   }
   return out;

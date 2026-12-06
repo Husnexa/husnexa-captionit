@@ -256,9 +256,19 @@ def combine(per_pass, texts):
     # median (a pass that could not place the word counts against it)
     need = max(2, int(np.ceil(MAJORITY * len(per_pass))))
     agree_flags = []
-    for m in known:
+    word_evidence = {}
+    for wj, m in enumerate(med):
+        if m is None:
+            continue
         starts = [g[0] for g in m[3]]
-        agree_flags.append(sum(1 for x in starts if abs(x - m[0]) <= AGREE_TOLERANCE_SEC) >= need)
+        ends = [g[1] for g in m[3]]
+        agrees = sum(1 for x in starts if abs(x - m[0]) <= AGREE_TOLERANCE_SEC) >= need
+        agree_flags.append(agrees)
+        word_evidence[wj] = {
+            "measured": agrees and m[2] >= MIN_SCORE,
+            "onsetSpread": round(max(starts) - min(starts), 3),
+            "offsetSpread": round(max(ends) - min(ends), 3),
+        }
     agree = sum(agree_flags) / len(agree_flags)
     score = float(np.mean([m[2] for m in known]))
     monotonic = all(filled[j][0] <= filled[j + 1][0] + 1e-3 for j in range(n - 1))
@@ -266,7 +276,9 @@ def combine(per_pass, texts):
         "ok": bool(monotonic and agree >= MIN_AGREE and score >= MIN_SCORE),
         "score": round(score, 3),
         "agree": round(agree, 3),
-        "words": [{"text": texts[j], "start": round(filled[j][0], 3), "end": round(filled[j][1], 3)} for j in range(n)],
+        "tokenCoverage": len(known) / n,
+        "words": [{"text": texts[j], "start": round(filled[j][0], 3), "end": round(filled[j][1], 3),
+                   **word_evidence.get(j, {"measured": False})} for j in range(n)],
     }
 
 

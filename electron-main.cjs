@@ -1,4 +1,4 @@
-/** Husnexa Captionit (formerly Captionit / Urdu Caption Studio) — desktop application main process. */
+/** Husnexa Captionit (formerly Urdu Caption Studio) — desktop application main process. */
 
 const { app, BrowserWindow, dialog, safeStorage, shell } = require('electron');
 const path = require('path');
@@ -6,7 +6,7 @@ const fs = require('fs');
 
 const APP_NAME = 'Husnexa Captionit';
 // Saved clips, captions, settings and the encrypted API keys live in %APPDATA%\Husnexa Captionit.
-// Kept separate from Captionit / Urdu Caption Studio so both apps can be installed side-by-side.
+// Kept separate from the older Urdu Caption Studio so both apps can be installed side-by-side.
 app.setPath('userData', path.join(app.getPath('appData'), 'Husnexa Captionit'));
 app.setName(APP_NAME);
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -31,7 +31,7 @@ if (!gotSingleInstanceLock) {
     }
 
     process.env.NODE_ENV = 'production';
-    // Separate default port from Captionit (47321) so both apps can run side-by-side
+    // Separate default port from the older Urdu Caption Studio (47321) so both apps can run side-by-side
     // without sharing browser origin preferences; falls back to any free port if busy
     process.env.PORT = '47322';
     process.env.UCS_PORT_FALLBACK = '1';

@@ -304,9 +304,16 @@ export function useMediaEngine(
     }
   }, []);
 
-  /** While playing, the playing footage is the clock (keeps lips and captions in step). */
+  /** Prefer the single audible voice-over when the picture has no audible sound. */
   const clockFrom = useCallback((t: number, previous: number): number | null => {
-    const clip = clipAt(latest.current.videoClips, previous) ?? clipAt(latest.current.videoClips, t);
+    const { project: p, videoClips: footage, audioClips: audio, mediaById: byId } = latest.current;
+    const video = clipAt(footage, previous) ?? clipAt(footage, t);
+    const footageHasSound = video && byId.get(video.mediaId)?.kind === 'video' &&
+      byId.get(video.mediaId)?.hasAudio !== false && footageGainAt(footage, video, t, p.layers) > 0;
+    const voices = footageHasSound ? [] : audio.filter((c) =>
+      c.role === 'voice' && c.start <= previous && t < clipEnd(c) && audioClipGainAt(c, t, p.layers, false) > 0
+    );
+    const clip = voices.length === 1 ? voices[0] : video;
     if (!clip) return null;
     const el = elements.current.get(clip.mediaId);
     if (!el) return null;

@@ -3,7 +3,7 @@ import { normalizeUrduText } from './urduSegmenter.ts';
 
 /**
  * Scores a transcript against a hand-corrected reference: word error rate (which words are wrong)
- * and timing error (how far off the start times of correct words are). Pure, so it runs in tests
+ * and timing error (how far off the boundaries of correct words are). Pure, so it runs in tests
  * and in scripts/eval-accuracy.ts.
  */
 
@@ -118,15 +118,16 @@ export function wordErrorRate(reference: string[], hypothesis: string[]): WerRes
 export interface TimedToken {
   token: string;
   start: number;
+  end: number;
   /** Index of the Word this token came from. */
   word: number;
 }
 
-/** Splits timed words into scoring tokens; each token keeps its word's start time. */
+/** Splits timed words into scoring tokens that inherit the word's boundaries. */
 export function timedTokens(words: Word[]): TimedToken[] {
   const out: TimedToken[] = [];
   words.forEach((w, word) => {
-    for (const token of scoringTokens(w.text)) out.push({ token, start: Number(w.start) || 0, word });
+    for (const token of scoringTokens(w.text)) out.push({ token, start: w.start, end: w.end, word });
   });
   return out;
 }
@@ -138,18 +139,42 @@ export interface TimingResult {
   meanSec: number | null;
   /** 90th percentile absolute start-time difference in seconds (null when nothing matched). */
   p90Sec: number | null;
+  medianSec: number | null;
+  biasSec: number | null;
+  offsetMedianSec: number | null;
+  offsetP90Sec: number | null;
+  coverage: number | null;
+  thirds: { matched: number; biasSec: number | null; p90Sec: number | null }[];
 }
 
-/** Start-time error over the pairs that are the same word (substitutions are left out). */
-export function timingError(ref: TimedToken[], hyp: TimedToken[], pairs: AlignedPair[]): TimingResult {
-  const diffs = pairs
-    .filter((p) => p.same && ref[p.ref] && hyp[p.hyp])
-    .map((p) => Math.abs(ref[p.ref].start - hyp[p.hyp].start))
-    .sort((a, b) => a - b);
-  if (diffs.length === 0) return { matched: 0, meanSec: null, p90Sec: null };
-  const mean = diffs.reduce((sum, d) => sum + d, 0) / diffs.length;
-  const p90 = diffs[Math.max(0, Math.ceil(diffs.length * 0.9) - 1)];
-  return { matched: diffs.length, meanSec: round3(mean), p90Sec: round3(p90) };
+export function timingError(ref: TimedToken[], hyp: TimedToken[], pairs: AlignedPair[], duration?: number): TimingResult {
+  const mean = (values: number[]) => values.length ? round3(values.reduce((sum, value) => sum + value, 0) / values.length) : null;
+  const abs = (values: number[]) => values.map(Math.abs).sort((a, b) => a - b);
+  const median = (sorted: number[]) => sorted.length
+    ? round3((sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2)
+    : null;
+  const p90 = (sorted: number[]) => sorted.length ? round3(sorted[Math.ceil(sorted.length * 0.9) - 1]) : null;
+  const extent = duration ?? ref.reduce((end, token) => Math.max(end, token.end), 0);
+  const signed: number[] = [];
+  const offsets: number[] = [];
+  const thirds: number[][] = [[], [], []];
+  for (const p of pairs) {
+    const r = ref[p.ref], h = hyp[p.hyp];
+    if (!p.same || !r || !h || !Number.isFinite(h.start) || !Number.isFinite(h.end) || h.end <= h.start) continue;
+    const error = h.start - r.start;
+    signed.push(error);
+    offsets.push(h.end - r.end);
+    const third = extent > 0 ? Math.max(0, Math.min(2, Math.floor(3 * r.start / extent))) : 0;
+    thirds[third].push(error);
+  }
+  const onsets = abs(signed);
+  const ends = abs(offsets);
+  return {
+    matched: signed.length, meanSec: mean(onsets), p90Sec: p90(onsets), medianSec: median(onsets),
+    biasSec: mean(signed), offsetMedianSec: median(ends), offsetP90Sec: p90(ends),
+    coverage: ref.length ? round3(signed.length / ref.length) : null,
+    thirds: thirds.map((values) => ({ matched: values.length, biasSec: mean(values), p90Sec: p90(abs(values)) })),
+  };
 }
 
 export interface TranscriptScore extends Omit<WerResult, 'pairs'> {
@@ -157,6 +182,7 @@ export interface TranscriptScore extends Omit<WerResult, 'pairs'> {
   hypothesisWords: number;
   /** Share of hypothesis words whose timing confidence is below 0.7 ("rough timing"). */
   roughShare: number;
+  timingSources: Partial<Record<NonNullable<Word['timingSource']> | 'unknown', number>>;
   /** Every wrong, missing and extra word, in order, with the time it was heard. */
   mistakes: { kind: 'wrong' | 'missing' | 'extra'; at: number; reference?: string; heard?: string }[];
 }
@@ -176,17 +202,23 @@ function listMistakes(ref: TimedToken[], hyp: TimedToken[], pairs: AlignedPair[]
 }
 
 /** Everything the eval script reports for one clip. */
-export function scoreTranscript(reference: Word[], hypothesis: Word[]): TranscriptScore {
+export function scoreTranscript(reference: Word[], hypothesis: Word[], duration?: number): TranscriptScore {
   const ref = timedTokens(reference);
   const hyp = timedTokens(hypothesis);
   const { pairs, ...wer } = wordErrorRate(ref.map((t) => t.token), hyp.map((t) => t.token));
   const rough = hypothesis.filter((w) => typeof w.confidence === 'number' && w.confidence < 0.7).length;
+  const timingSources: TranscriptScore['timingSources'] = {};
+  for (const word of hypothesis) {
+    const source = word.timingSource ?? 'unknown';
+    timingSources[source] = (timingSources[source] ?? 0) + 1;
+  }
   return {
     ...wer,
     wer: round3(wer.wer),
-    timing: timingError(ref, hyp, pairs),
+    timing: timingError(ref, hyp, pairs, duration),
     hypothesisWords: hypothesis.length,
     roughShare: hypothesis.length ? round3(rough / hypothesis.length) : 0,
+    timingSources,
     mistakes: listMistakes(ref, hyp, pairs),
   };
 }

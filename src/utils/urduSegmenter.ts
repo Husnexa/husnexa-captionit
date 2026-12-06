@@ -550,7 +550,8 @@ export function parseSrtOrVtt(content: string, videoDuration = 42.0): Caption[] 
           text: tok,
           start: Number((currentStart! + idx * step).toFixed(2)),
           end: Number((currentStart! + (idx + 0.9) * step).toFixed(2)),
-          confidence: 0.95,
+          confidence: 0.5,
+          timingSource: 'estimated',
         }));
 
         captions.push({
@@ -615,13 +616,7 @@ function extractTimedWords(sortedCaptions: Caption[]): ExtractedWord[] {
         const w = c.words[i];
         entries.push({
           origIdx,
-          word: {
-            text: tokens[i],
-            start: w.start,
-            end: w.end,
-            ...(w.confidence !== undefined ? { confidence: w.confidence } : {}),
-            ...(w.emphasis === true ? { emphasis: true } : {}),
-          },
+          word: { ...w, text: tokens[i] },
         });
       }
       continue;
@@ -637,7 +632,8 @@ function extractTimedWords(sortedCaptions: Caption[]): ExtractedWord[] {
           text: tokens[i],
           start: Number((start + i * step).toFixed(2)),
           end: Number((start + (i + 1) * step).toFixed(2)),
-          confidence: c.words?.[0]?.confidence ?? 0.5,
+          confidence: 0.5,
+          timingSource: 'estimated',
         },
       });
     }

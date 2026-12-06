@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { activeWordIndex } from '../utils/wordTiming';
 import {
   Play,
   Pause,
@@ -785,24 +786,6 @@ function drawTitleCard(
   ctx.restore();
 }
 
-/** Which word of the caption is being spoken right now (by word timing when it matches, else evenly). */
-function activeWordIndex(caption: Caption, tokenCount: number, t: number): number {
-  if (tokenCount <= 0) return -1;
-  const words = caption.words;
-  if (words && words.length === tokenCount) {
-    const found = words.findIndex((w) => t >= w.start && t <= w.end);
-    if (found >= 0) return found;
-    // between words: keep the last one that already started
-    let last = -1;
-    words.forEach((w, i) => {
-      if (t > w.end) last = i;
-    });
-    return Math.max(0, last);
-  }
-  const span = Math.max(0.01, caption.end - caption.start);
-  return Math.min(tokenCount - 1, Math.max(0, Math.floor(((t - caption.start) / span) * tokenCount)));
-}
-
 interface VideoStageCompositorProps {
   projectId: string;
   project: CaptionsProject;
@@ -923,6 +906,9 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
   /** Progress of a frame-by-frame save (null when none is running). */
   const [frameExport, setFrameExport] = useState<{ progress: number; phase: string } | null>(null);
   const recordStopTimerRef = useRef<number | null>(null);
+  const recordFrameRef = useRef<((time: number) => void) | null>(null);
+  const playingRef = useRef(isPlaying);
+  playingRef.current = isPlaying;
   const exportUrlsRef = useRef<Set<string>>(new Set());
 
   const [overlayOnlyPreview, setOverlayOnlyPreview] = useState<boolean>(false);
@@ -1165,6 +1151,16 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     // outside (a click on the timeline, the slider, the arrow keys), so playback jumps there.
     const recent: number[] = [Number(currentTime.toFixed(3))];
 
+    let timer: number | undefined;
+    const queueFrame = () => {
+      if (recordFrameRef.current) {
+        const interval = 1_000 / exportFpsRef.current;
+        const delay = Math.max(0, interval - (performance.now() - lastTickRef.current));
+        timer = window.setTimeout(() => step(performance.now()), delay);
+      } else {
+        animFrameRef.current = requestAnimationFrame(step);
+      }
+    };
     const step = (now: number) => {
       const dt = (now - lastTickRef.current) / 1000;
       lastTickRef.current = now;
@@ -1176,7 +1172,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
         recent.length = 0;
         recent.push(Number(currentLocalTime.toFixed(3)));
         engine.sync(currentLocalTime, true, true);
-        animFrameRef.current = requestAnimationFrame(step);
+        queueFrame();
         return;
       }
 
@@ -1188,32 +1184,40 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           recent.length = 0;
           recent.push(outside);
           engine.sync(currentLocalTime, true, true);
-          animFrameRef.current = requestAnimationFrame(step);
+          queueFrame();
           return;
         }
       }
 
-      // The playing footage is the clock when there is one; otherwise real time
+      // Follow the media clock when available and use elapsed time between clips.
       const next = currentLocalTime + Math.min(dt, 0.25);
       currentLocalTime = engine.clockFrom(next, currentLocalTime) ?? next;
 
       if (currentLocalTime >= duration) {
+        if (recorderRef.current?.state === 'recording') {
+          recorderRef.current.stop();
+          engine.pauseAll();
+          onTimeUpdate(duration);
+          return;
+        }
         currentLocalTime = 0;
       }
       engine.sync(currentLocalTime, true);
+      recordFrameRef.current?.(currentLocalTime);
 
       const reported = Number(currentLocalTime.toFixed(3));
       recent.push(reported);
       if (recent.length > 30) recent.shift();
       onTimeUpdate(reported);
-      animFrameRef.current = requestAnimationFrame(step);
+      queueFrame();
     };
 
-    animFrameRef.current = requestAnimationFrame(step);
+    queueFrame();
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [isPlaying, duration, onTimeUpdate, engine.clockFrom, engine.sync]);
+  }, [isPlaying, duration, onTimeUpdate, engine.clockFrom, engine.sync, engine.pauseAll]);
 
   const renderFrame = useCallback(
     (ctx: CanvasRenderingContext2D, t: number, transparentMode: boolean, source?: FrameSource) => {
@@ -2007,8 +2011,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [dims.width, dims.height, project, sampleType, isRecordingBrowser, fitMode, zoom, panX, panY, blurPadding, video, duration, cropEditing, isPlaying]
   );
+  const renderFrameRef = useRef(renderFrame);
+  renderFrameRef.current = renderFrame;
 
   useEffect(() => {
+    if (recordFrameRef.current) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -2431,10 +2438,12 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     setIsRecordingBrowser(true);
 
     // Restart from 0s so full clip is captured cleanly
+    seekTargetRef.current = 0;
     onTimeUpdate(0);
     engine.sync(0, false);
 
-    const canvasStream = canvas.captureStream(exportFpsRef.current);
+    const canvasStream = canvas.captureStream(0);
+    const videoTrack = canvasStream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
     // Record the same sound mix you hear: footage, voice-over and music with their volumes and fades
     if (mode === 'composite' && engine.videoClips.length + engine.audioClips.length > 0) {
       try {
@@ -2449,6 +2458,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     try {
       recorder = new MediaRecorder(canvasStream, { mimeType, videoBitsPerSecond: 6_000_000 });
     } catch {
+      videoTrack.stop();
       onExportStateChange?.({
         recording: false,
         converting: false,
@@ -2465,6 +2475,13 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
     };
 
     recorder.onstop = async () => {
+      recordFrameRef.current = null;
+      videoTrack.stop();
+      if (playingRef.current) onTogglePlay();
+      if (recordStopTimerRef.current !== null) {
+        window.clearTimeout(recordStopTimerRef.current);
+        recordStopTimerRef.current = null;
+      }
       const blob = new Blob(chunks, { type: mimeType });
       setIsRecordingBrowser(false);
       const save = (href: string, fileName: string) => {
@@ -2501,11 +2518,18 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       save(url, mode === 'overlay' ? 'overlay_alpha.webm' : 'urdu_captioned_video.webm');
     };
 
+    const ctx = canvas.getContext('2d');
+    recordFrameRef.current = (time) => {
+      if (ctx) renderFrameRef.current(ctx, time, mode === 'overlay');
+      videoTrack.requestFrame();
+    };
     recorder.start(250);
+    recordFrameRef.current(0);
     onExportStateChange?.({ recording: true, converting: false });
-    if (!isPlaying) onTogglePlay();
+    if (!playingRef.current) onTogglePlay();
 
-    const recordDurationMs = Math.max(3000, Math.round(duration * 1000));
+    // Stop on timeline completion. The timer bounds a recording if playback is suspended.
+    const recordDurationMs = Math.max(3000, Math.round(duration * 1000)) + 5000;
     recordStopTimerRef.current = window.setTimeout(() => {
       if (recorder.state === 'recording') {
         recorder.stop();

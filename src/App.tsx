@@ -574,6 +574,10 @@ export default function App() {
 
   const handleUpdateProject = useCallback(
     (nextProject: CaptionsProject, opts?: { record?: boolean }) => {
+      const previous = activeProjectRef.current;
+      if (nextProject.captions !== previous.captions && nextProject.words === previous.words) {
+        nextProject = { ...nextProject, words: nextProject.captions.flatMap((caption) => caption.words ?? []) };
+      }
       if (opts?.record !== false) {
         const h = historyRef.current;
         if (h.jobId !== activeJob.id) {
@@ -926,7 +930,7 @@ export default function App() {
       setActiveTab('captions');
       setFlowStage('edit');
       showMessage(
-        `Done! ${data.project.captions.length} captions are ready. Press Play to check them, then click Next.`
+        data.statusMessage || `${data.project.captions.length} captions are ready.`
       );
     } catch (err: any) {
       showMessage(err?.message || 'Could not transcribe audio', 'error');

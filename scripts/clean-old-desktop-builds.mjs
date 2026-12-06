@@ -8,7 +8,7 @@ const expectedOutputDir = path.resolve(projectRoot, 'dist-desktop');
 const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
 const currentInstallerName = `Husnexa Captionit Setup ${packageJson.version}.exe`;
 // Installers from before the rename count as old versions too
-const installerPrefixes = ['Husnexa Captionit Setup ', 'Captionit Setup ', 'Urdu Caption Studio Setup '];
+const installerPrefixes = ['Husnexa Captionit Setup ', 'Urdu Caption Studio Setup '];
 const currentInstallerPath = path.resolve(outputDir, currentInstallerName);
 
 if (outputDir !== expectedOutputDir || path.dirname(currentInstallerPath) !== outputDir) {

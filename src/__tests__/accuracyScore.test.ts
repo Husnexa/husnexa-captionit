@@ -89,21 +89,24 @@ describe('timingError', () => {
 
   it('leaves substituted words out and reports the 90th percentile', () => {
     const ref = words(TEN.join(' '));
-    const hyp = ref.map((w, i) => ({ ...w, start: w.start + (i === 9 ? 2 : 0.1) }));
+    const hyp = ref.map((w, i) => ({ ...w, start: w.start + (i === 9 ? 2 : 0.1), end: w.end + (i === 9 ? 2 : 0.1) }));
     hyp[0] = { ...hyp[0], text: 'ہم', start: 50 };
     const score = scoreTranscript(ref, hyp);
     assert.equal(score.timing.matched, 9);
     // 9 values: the 90th percentile is the 9th (largest) one
     assert.equal(score.timing.p90Sec, 2);
     // with 10 matched words, one outlier stays above the 90th percentile
-    const ten = scoreTranscript(ref, ref.map((w, i) => ({ ...w, start: w.start + (i === 9 ? 2 : 0.1) })));
+    const ten = scoreTranscript(ref, ref.map((w, i) => ({ ...w, start: w.start + (i === 9 ? 2 : 0.1), end: w.end + (i === 9 ? 2 : 0.1) })));
     assert.equal(ten.timing.p90Sec, 0.1);
     assert.equal(score.timing.meanSec, Math.round(((8 * 0.1 + 2) / 9) * 1000) / 1000);
   });
 
   it('nothing matched gives null', () => {
     const t = timingError([], [], []);
-    assert.deepEqual(t, { matched: 0, meanSec: null, p90Sec: null });
+    assert.equal(t.matched, 0);
+    assert.equal(t.meanSec, null);
+    assert.equal(t.offsetP90Sec, null);
+    assert.equal(t.coverage, null);
   });
 });
 

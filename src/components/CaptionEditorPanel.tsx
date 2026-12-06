@@ -22,6 +22,7 @@ import { MyWordsPanel } from './MyWordsPanel';
 import { TightenClipPanel } from './TightenClipPanel';
 import { LanguageTracksBar } from './LanguageTracksBar';
 import { addMyWord } from '../utils/myWords';
+import { needsTimingReview, updateCaptionText } from '../utils/wordTiming';
 import {
   CAPTION_TRACK_LABELS,
   CAPTION_TRACK_ORDER,
@@ -51,13 +52,13 @@ type EditorTool = 'keyboard' | 'find' | 'words' | 'tighten' | null;
 
 /** A line needs a human check when any of its word times were only roughly estimated. */
 export function captionNeedsCheck(c: Caption): boolean {
-  return !!c.words && c.words.length > 0 && c.words.some((w) => (w.confidence ?? 1) < 0.7);
+  return c.words?.some(needsTimingReview) ?? false;
 }
 
 /** The person has checked this line's timing by hand, so it is no longer "rough". */
 function markTimingChecked(c: Caption): Caption {
   if (!captionNeedsCheck(c)) return c;
-  return { ...c, words: c.words!.map((w) => ((w.confidence ?? 1) < 0.7 ? { ...w, confidence: 0.95 } : w)) };
+  return { ...c, words: c.words!.map((w) => (needsTimingReview(w) ? { ...w, timingReviewed: true } : w)) };
 }
 
 /** 75.3 -> "1:15.30" so long clips are easy to read at a glance. */
@@ -311,28 +312,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
   const handleTextChange = (id: string, newText: string) => {
     const next = captions.map((c) => {
       if (c.id !== id) return c;
-      const updatedTokens = newText.trim().split(/\s+/).filter(Boolean);
-      let updatedWords: Word[] | undefined = c.words;
-
-      if (updatedTokens.length === 0) {
-        updatedWords = [];
-      } else if (c.words && c.words.length === updatedTokens.length) {
-        // Same number of words: keep the real speech timings and just swap the text.
-        updatedWords = c.words.map((w, idx) => ({ ...w, text: updatedTokens[idx] }));
-      } else {
-        // Word count changed: spread the new words evenly across this caption's time range
-        // so word chips and highlight timings stay aligned with the visible text.
-        const span = Math.max(0.1, c.end - c.start);
-        const step = span / updatedTokens.length;
-        updatedWords = updatedTokens.map((text, idx) => ({
-          text,
-          start: Number((c.start + idx * step).toFixed(2)),
-          end: Number((c.start + (idx + 1) * step).toFixed(2)),
-          confidence: c.words?.[0]?.confidence,
-        }));
-      }
-
-      return { ...c, text: newText, words: updatedWords };
+      return updateCaptionText(c, newText);
     });
     onUpdateCaptions(next);
   };
@@ -435,14 +415,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
       const next = captions.map((c) => {
         const tokens = normalizeUrduText(c.text).split(/\s+/).filter(Boolean);
         const replacedTokens = tokens.map((t) => (t === originalWord ? cleanNewWord : t));
-        const nextWords = c.words?.map((w) =>
-          w.text === originalWord ? { ...w, text: cleanNewWord, confidence: 0.99 } : w
-        );
-        return {
-          ...c,
-          text: replacedTokens.join(' '),
-          words: nextWords,
-        };
+        return updateCaptionText(c, replacedTokens.join(' '));
       });
       onUpdateCaptions(next);
     } else {
@@ -452,14 +425,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
         if (wordIdx >= 0 && wordIdx < tokens.length) {
           tokens[wordIdx] = cleanNewWord;
         }
-        const nextWords = c.words?.map((w, wI) =>
-          wI === wordIdx ? { ...w, text: cleanNewWord, confidence: 0.99 } : w
-        );
-        return {
-          ...c,
-          text: tokens.join(' '),
-          words: nextWords,
-        };
+        return updateCaptionText(c, tokens.join(' '));
       });
       onUpdateCaptions(next);
     }
@@ -474,20 +440,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
       const tokens = normalizeUrduText(c.text).split(/\s+/).filter(Boolean);
       if (wordIdx < 0 || wordIdx >= tokens.length) return c;
 
-      let baseWords: Word[];
-      if (c.words && c.words.length === tokens.length) {
-        baseWords = c.words;
-      } else {
-        const span = Math.max(0.1, c.end - c.start);
-        const step = span / tokens.length;
-        const fallbackConf = c.words?.[0]?.confidence;
-        baseWords = tokens.map((text, wI) => ({
-          text,
-          start: Number((c.start + wI * step).toFixed(2)),
-          end: Number((c.start + (wI + 1) * step).toFixed(2)),
-          ...(fallbackConf !== undefined ? { confidence: fallbackConf } : {}),
-        }));
-      }
+      const baseWords = c.words?.length === tokens.length ? c.words : updateCaptionText(c, c.text).words!;
 
       const wasEmphasized = c.words?.[wordIdx]?.emphasis === true;
       const nextWords = baseWords.map((w, wI) => {
@@ -533,12 +486,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
       const parts = c.text.split(target);
       count += parts.length - 1;
       const newText = parts.join(replacement);
-      const nextWords = c.words?.map((w) =>
-        w.text.includes(target)
-          ? { ...w, text: w.text.split(target).join(replacement), confidence: 0.99 }
-          : w
-      );
-      return { ...c, text: newText, words: nextWords };
+      return updateCaptionText(c, newText);
     });
 
     onUpdateCaptions(next);

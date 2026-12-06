@@ -1,6 +1,6 @@
 import express from 'express';
 import multer from 'multer';
-import { alignPhrasesToWhisper, WhisperWord } from './alignment';
+import { WhisperWord } from './alignment';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -22,7 +22,7 @@ import {
   Caption,
   Word,
 } from './src/types/studio';
-import { kindFromName, speechMixPlan } from './src/utils/clipTimeline';
+import { kindFromName, speechMixPlan, withTimelineLength } from './src/utils/clipTimeline';
 import { CLEAN_VOICE_FILTER, SPEECH_SAMPLE_RATE, speechInputFilter } from './src/server/audioFilters';
 import { applyStylePack, STYLE_PACKS } from './src/utils/stylePacks';
 import { buildQuranCorpus, matchQuranLines, type QuranCorpus } from './src/utils/quranMatch';
@@ -51,6 +51,10 @@ import {
   parsePipePhrases,
   RawPhrase,
   refineAlignedWords,
+  resolvePhraseTiming,
+  mmsWord,
+  measuredWord,
+  type MmsPhraseResult,
   spreadPhraseWords,
   transcriptCacheKey,
   upgradeLegacyConfidence,
@@ -446,9 +450,6 @@ function alignerEnv(): NodeJS.ProcessEnv {
     PYTHONIOENCODING: 'utf-8',
   };
 }
-
-/** One phrase from scripts/mms_align.py. "anchored": not trusted, but placed between its trusted neighbours. */
-type MmsPhraseResult = { ok: boolean; anchored?: boolean; score: number; words: { text: string; start: number; end: number }[] };
 
 /**
  * Runs scripts/mms_align.py: finds when every word of the given phrases is spoken.
@@ -941,6 +942,7 @@ function loadExistingJobsFromDisk(): void {
         }
         removeStaleTimingAudio(loadedJob);
         if (loadedJob.project) {
+          loadedJob.project = withTimelineLength(loadedJob.project);
           const confidenceChanged = upgradeLegacyConfidence(loadedJob.project);
           const captions = loadedJob.project.captions;
           const repaired = Array.isArray(captions) ? repairCaptionLeadCutoffs(captions) : captions;
@@ -965,36 +967,6 @@ function loadExistingJobsFromDisk(): void {
           persistJobFiles(loadedJob);
         }
         jobsMap.set(loadedJob.id, loadedJob);
-        // Index any non-empty word transcript by the video file's SHA-256 hash
-        if (loadedJob.project?.words?.length > 0 && loadedJob.project?.video?.file) {
-          const mediaPath = path.join(UPLOAD_ROOT, loadedJob.project.video.file);
-          const hash = getFileSha256(mediaPath);
-          if (hash && !containsDevanagari(loadedJob.project.words.map((word) => word.text).join(' '))) {
-            transcriptHashCache.set(hash, loadedJob.project.words);
-          }
-        }
-      }
-    }
-
-    // Backfill any identical uploaded files (e.g. duplicate Sample.mp4 uploads) that had empty captions due to 503
-    for (const job of jobsMap.values()) {
-      if (job.project.captions.length === 0 && job.project.video?.file) {
-        const mediaPath = path.join(UPLOAD_ROOT, job.project.video.file);
-        const hash = getFileSha256(mediaPath);
-        const cachedWords = hash ? transcriptHashCache.get(hash) : undefined;
-        if (cachedWords && cachedWords.length > 0 && !containsDevanagari(cachedWords.map((word) => word.text).join(' '))) {
-          job.project.words = cachedWords;
-          job.project.captions = segmentWordsToCaptions(cachedWords, job.project.video.duration);
-          job.project.emojiSegments = detectSilentGapsForEmojis(
-            job.project.captions,
-            job.project.video.duration,
-            job.project.style.emojis
-          );
-          job.status = 'completed';
-          job.progress = 100;
-          job.statusMessage = `Created ${job.project.captions.length} Urdu captions (${cachedWords.length} words)`;
-          persistJobFiles(job);
-        }
       }
     }
   } catch {}
@@ -1441,9 +1413,8 @@ const geminiFreeAsrProvider: AsrProvider = {
     const fileHash = hashTarget ? getFileSha256(hashTarget) : null;
     const alignerReady = isAlignerReady();
     const customWords = myWords();
-    // The MMS aligner replaces Whisper as the timing source whenever it is installed.
-    const whisperModelReady = !alignerReady && process.env.ASR_WHISPER !== 'off' && (process.env.ASR_WHISPER === 'on' ||
-      (fs.existsSync(bundledWhisperPython) && isWhisperModelCached()));
+    const whisperModelReady = process.env.ASR_WHISPER !== 'off' &&
+      (process.env.ASR_WHISPER === 'on' || isWhisperModelCached());
     const expectedTiming = alignerReady ? 'mms' : whisperModelReady ? 'whisper' : 'rough';
     const cacheKeyFor = (timing: 'mms' | 'whisper' | 'rough') =>
       fileHash ? transcriptCacheKey(fileHash, { provider: 'gemini-free', language: opts.language, timing, extra: myWordsTag(customWords) }) : null;
@@ -1542,23 +1513,20 @@ ${transcribed}`;
     const whisperTimeout = Number(process.env.WHISPER_TIMEOUT_MS) > 0
       ? Math.max(1_000, Number(process.env.WHISPER_TIMEOUT_MS))
       : Math.min(120_000, Math.max(12_000, Math.round(opts.durationSec * 1_500)));
-    const whisperController = new AbortController();
-    let whisperTimer: ReturnType<typeof setTimeout> | undefined;
-    const whisperPromise: Promise<WhisperWord[] | null> =
-      audioOrVideoPath && whisperModelReady
-        ? Promise.race([
-            runWhisperWords(opts.timingAudioPath || audioOrVideoPath, whisperLanguage(opts.language), undefined, undefined, whisperController.signal),
-            new Promise<null>((resolve) => {
-              whisperTimer = setTimeout(() => {
-                whisperController.abort();
-                resolve(null);
-              }, whisperTimeout);
-            }),
-          ]).finally(() => {
-            if (whisperTimer) clearTimeout(whisperTimer);
-            whisperController.abort();
-          })
-        : Promise.resolve(null);
+    const runTimingWhisper = async () => {
+      if (!audioOrVideoPath || !whisperModelReady) return null;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), whisperTimeout);
+      try {
+        opts.onStatus?.('Checking word timings with local Whisper.', 96);
+        return await runWhisperWords(opts.timingAudioPath || audioOrVideoPath, whisperLanguage(opts.language), undefined, undefined, controller.signal);
+      } catch (error) {
+        console.warn('Whisper timing fallback failed:', error);
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
 
     // Split long audio into parts of about 30 s, cut inside silences where possible, so timestamps
     // stay accurate, no word is cut in half, and the whole clip is covered.
@@ -1677,7 +1645,7 @@ ${transcribed}`;
 
     // Some models treat the first voice as t=0 even when the clip starts with silence.
     // FFmpeg detects a true silent lead-in during extraction; use it to correct that global offset.
-    if (opts.leadingSilenceSec && opts.leadingSilenceSec >= 0.4 && phrases.length > 0) {
+    if (plan.length <= 1 && opts.leadingSilenceSec && opts.leadingSilenceSec >= 0.4 && phrases.length > 0) {
       const firstStart = phrases[0].start;
       if (firstStart < opts.leadingSilenceSec - 0.25) {
         const offset = opts.leadingSilenceSec - firstStart;
@@ -1710,95 +1678,22 @@ ${transcribed}`;
     // Set ASR_TIMING_OFFSET_SEC explicitly only when a measured source-specific offset exists.
     const envOffset = Number(process.env.ASR_TIMING_OFFSET_SEC);
     const timingOffset = Number.isFinite(envOffset) && process.env.ASR_TIMING_OFFSET_SEC ? envOffset : 0;
-    const shiftWord = (w: Word): Word => ({
-      ...w,
-      start: Number(clampTime(w.start + timingOffset, opts.durationSec).toFixed(2)),
-      end: Number(clampTime(w.end + timingOffset, opts.durationSec).toFixed(2)),
-    });
-
-    let aligned: Word[];
-    let whisperUsable = false;
-    let mmsPlaced = 0;
-    let mmsAnchored = 0;
-    if (fallbackWords) {
-      aligned = fallbackWords.map(shiftWord);
-    } else {
-      opts.onStatus?.('Finding exact word timing...', 86);
-      // Preferred timing source: the MMS forced aligner times Gemini's own words directly.
-      const mmsResults = alignerReady && audioOrVideoPath && phrases.length > 0
-        ? await runMmsAlign(opts.timingAudioPath || audioOrVideoPath, phrases, opts.language, opts.durationSec, opts.onStatus)
-        : null;
-      const whisperWords = await whisperPromise;
-      whisperUsable = !!whisperWords && whisperWords.length > 0;
-      const result = whisperUsable
-        ? alignPhrasesToWhisper(
-            phrases.map((p) => ({
-              start: p.start,
-              end: p.end,
-              tokens: normalizeUrduText(p.text).split(/\s+/).filter(Boolean),
-            })),
-            whisperWords!
-          )
-        : null;
-      aligned = [];
-      let matchedCount = 0;
-      phrases.forEach((p, i) => {
-        const mms = mmsResults?.[i];
-        if (mms?.ok && mms.words.length > 0) {
-          mmsPlaced++;
-          aligned.push(
-            ...refineAlignedWords(
-              mms.words.map((w) => ({
-                text: w.text,
-                start: Number(clampTime(w.start, opts.durationSec).toFixed(2)),
-                end: Number(clampTime(w.end, opts.durationSec).toFixed(2)),
-                confidence: 0.95, // measured against the audio by the aligner
-              })),
-              opts.durationSec
-            )
-          );
-        } else if (mms?.anchored && mms.words.length > 0) {
-          // Placed inside the gap between trusted phrases: much closer than an even spread, but
-          // still flagged rough timing so the person checks it.
-          mmsAnchored++;
-          aligned.push(
-            ...refineAlignedWords(
-              mms.words.map((w) => ({
-                text: w.text,
-                start: Number(clampTime(w.start, opts.durationSec).toFixed(2)),
-                end: Number(clampTime(w.end, opts.durationSec).toFixed(2)),
-                // 0.55, not 0.6-0.7: upgradeLegacyConfidence turns those into "measured" on load.
-                confidence: 0.55,
-              })),
-              opts.durationSec
-            )
-          );
-        } else if (result?.matched[i]) {
-          matchedCount++;
-          for (const w of result.words[i]) {
-            aligned.push({
-              text: w.text,
-              start: Number(clampTime(w.start, opts.durationSec).toFixed(2)),
-              end: Number(clampTime(w.end, opts.durationSec).toFixed(2)),
-              confidence: 0.95,
-            });
-          }
-        } else {
-          aligned.push(...spreadPhraseWords(p, opts.durationSec).map(shiftWord));
-        }
-      });
-      aligned.sort((a, b) => a.start - b.start);
-      console.log(
-        alignerReady
-          ? `MMS timing: ${mmsResults ? `placed ${mmsPlaced} of ${phrases.length} phrases, anchored ${mmsAnchored}` : 'failed, used Gemini times'}`
-          : `Whisper timing: ${whisperUsable ? `placed ${matchedCount} of ${phrases.length} phrases` : 'not available, used Gemini times'}`
-      );
-    }
-
-    // Save a complete result for instant retries, but only when the timing source we expected
-    // actually worked (a failed aligner run should be tried again next time, not remembered).
-    const actualTiming = mmsPlaced > 0 ? 'mms' : whisperModelReady && whisperUsable ? 'whisper' : 'rough';
-    if (cacheKey && aligned.length > 0 && complete && actualTiming === expectedTiming) {
+    const mmsResults = !fallbackWords && alignerReady && audioOrVideoPath && phrases.length > 0
+      ? await runMmsAlign(opts.timingAudioPath || audioOrVideoPath, phrases, opts.language, opts.durationSec, opts.onStatus)
+      : null;
+    const aligned = fallbackWords
+      ? refineAlignedWords(fallbackWords.map((w): Word => ({
+          ...w,
+          start: w.start + timingOffset, end: w.end + timingOffset,
+          timingSource: 'estimated', confidence: 0.5,
+        })), opts.durationSec)
+      : await resolvePhraseTiming(phrases, mmsResults, runTimingWhisper, opts.durationSec, timingOffset);
+    const estimated = aligned.filter((w) => !measuredWord(w)).length;
+    if (alignerReady && !mmsResults) opts.warnings?.push('MMS word alignment was unavailable.');
+    if (estimated > 0) opts.warnings?.push(`Review ${estimated} estimated word timings.`);
+    // Store only completed runs that achieved the requested timing source throughout.
+    const hasExpectedTiming = expectedTiming === 'rough' || aligned.every((w) => w.timingSource === expectedTiming);
+    if (cacheKey && aligned.length > 0 && complete && hasExpectedTiming) {
       transcriptHashCache.set(cacheKey, aligned);
       if (isArabicVerseMode(opts.language)) transcriptPhraseCache.set(cacheKey, phrases.map((p) => ({ ...p })));
     }
@@ -1847,61 +1742,43 @@ const localWhisperAsrProvider: AsrProvider = {
       const start = Number(word.s);
       const end = Number(word.e);
       return text && Number.isFinite(start) && Number.isFinite(end) && end > start
-        ? [{ text, start: Math.max(0, start), end: Math.min(opts.durationSec, end), confidence: 0.9 }]
+        ? [{ text, start, end, confidence: 0.9, timingSource: 'whisper' as const }]
         : [];
     });
     if (words.length === 0) throw new Error('Whisper recognized speech but returned no usable word timings. Please try again.');
     if ((opts.language === 'ur' || opts.language === 'pa-Arab') && containsDevanagari(words.map((word) => word.text).join(' '))) {
       throw new Error('Whisper detected Hindi script for this clip. Choose Hindi or Auto in the language menu, or select Punjabi Shahmukhi if the speaker is using Punjabi.');
     }
-    let actualTiming: 'mms' | 'whisper' = 'whisper';
     if (alignerReady) {
       const groups = wordsToPhrases(words);
       const mms = await runMmsAlign(
-        opts.timingAudioPath || audioPath,
-        groups.map((g) => ({ start: g.start, end: g.end, text: g.text })),
-        opts.language,
-        opts.durationSec,
-        opts.onStatus
+        opts.timingAudioPath || audioPath, groups, opts.language, opts.durationSec, opts.onStatus
       );
-      if (mms) {
-        let placed = 0;
-        words = groups.flatMap((g, i) => {
-          const r = mms[i];
-          if (!r?.ok || r.words.length !== g.words.length) return g.words; // keep Whisper's own times
-          placed++;
-          return refineAlignedWords(
-            r.words.map((w, j) => ({
-              text: g.words[j].text,
-              start: Number(clampTime(w.start, opts.durationSec).toFixed(2)),
-              end: Number(clampTime(w.end, opts.durationSec).toFixed(2)),
-              confidence: 0.95,
-            })),
-            opts.durationSec
-          );
+      words = groups.flatMap((g, i) => {
+        const r = mms?.[i];
+        if (!r?.ok || r.words.length !== g.words.length) return g.words;
+        return g.words.map((w, j) => {
+          const aligned = r.words[j];
+          return aligned.measured ? { ...mmsWord(aligned), text: w.text } : w;
         });
-        words.sort((a, b) => a.start - b.start);
-        if (placed > 0) actualTiming = 'mms';
-        console.log(`MMS timing (offline Whisper): placed ${placed} of ${groups.length} phrases`);
-      } else {
-        console.log('MMS timing (offline Whisper): failed, used Whisper times');
-      }
+      });
+      if (!mms) opts.warnings?.push('MMS word alignment was unavailable. Using local Whisper timings.');
     }
+    words = refineAlignedWords(words, opts.durationSec);
+    const hasExpectedTiming = words.every((w) => w.timingSource === expectedTiming);
     if (opts.language === 'quran' && words.length > 0) {
       const corpus = loadQuranCorpus();
       if (!corpus) {
         opts.warnings?.push('The Quran text file is missing, so these verses are as Whisper heard them.');
       } else {
-        const grouped = wordsToPhrases(words, 12, 0.7).map((g) => ({
-          start: g.start,
-          end: g.end,
-          text: g.text,
-        }));
+        const groups = wordsToPhrases(words, 12, 0.7);
+        words = groups.flatMap((g, phraseIndex) => g.words.map((w) => ({ ...w, phraseIndex })));
+        const grouped = groups.map(({ start, end, text }) => ({ start, end, text }));
         const matched = matchQuranLines(corpus, grouped);
         const missed = matched.filter((m) => !m.matched).length;
         const resolvedPhrases: RawPhrase[] = matched.map(({ matched: _m, ...p }) => p);
         opts.onPhrases?.(resolvedPhrases.map((p) => ({ ...p })));
-        if (cacheKey && actualTiming === expectedTiming) {
+        if (cacheKey && hasExpectedTiming) {
           transcriptPhraseCache.set(cacheKey, resolvedPhrases.map((p) => ({ ...p })));
         }
         console.log(`Quran text (offline Whisper): ${matched.length - missed} of ${matched.length} lines found in the Tanzil text.`);
@@ -1912,7 +1789,7 @@ const localWhisperAsrProvider: AsrProvider = {
         }
       }
     }
-    if (cacheKey && actualTiming === expectedTiming) transcriptHashCache.set(cacheKey, words);
+    if (cacheKey && hasExpectedTiming) transcriptHashCache.set(cacheKey, words);
     return words;
   },
 };
@@ -3084,7 +2961,7 @@ app.get('/api/media-audio/:file', async (req, res) => {
   try {
     const { stdout } = (await execFileAsync(
       process.env.FFMPEG_PATH || 'ffmpeg',
-      ['-v', 'error', '-i', mediaPath, '-map', '0:a:0?', '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 'wav', '-'],
+      ['-v', 'error', '-i', mediaPath, '-map', '0:a:0?', '-vn', '-af', 'aresample=48000:async=1:first_pts=0', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 'wav', '-'],
       { encoding: 'buffer', maxBuffer: 1024 * 1024 * 1024, timeout: 5 * 60 * 1000, windowsHide: true } as any
     )) as unknown as { stdout: Buffer };
     // A WAV header alone (no samples) means the file has no sound track
@@ -3430,6 +3307,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
 
     // A project with added footage or voice-over is captioned from the mix of their speech
     const mixPlan = speechMixPlan(job.project);
+    const duration = mixPlan.length;
     let sourceMediaPath = uploadedMediaPath;
     if (!mixPlan.isPlainMain) {
       job.statusMessage = 'Mixing the speech from your footage and voice-over...';
@@ -3448,7 +3326,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
           '-i',
           sourceMediaPath,
           '-af',
-          'silencedetect=noise=-42dB:d=0.25',
+          'aresample=16000:async=1:first_pts=0,silencedetect=noise=-42dB:d=0.25',
           '-vn',
           '-ac',
           '1',
@@ -3458,6 +3336,8 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
           '48k',
           mp3OutPath,
           '-vn',
+          '-af',
+          'aresample=16000:async=1:first_pts=0',
           '-ac',
           '1',
           '-ar',
@@ -3466,7 +3346,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
           'pcm_s16le',
           timingWavPath,
         ], { windowsHide: true });
-        silences = parseSilenceLog(audioPreparationLog, job.project.video.duration);
+        silences = parseSilenceLog(audioPreparationLog, duration);
         leadingSilenceSec = leadingSilence(silences);
         if (fs.existsSync(mp3OutPath)) {
           mediaForAsr = mp3OutPath;
@@ -3493,7 +3373,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       warnings,
       modelsUsed,
       language,
-      durationSec: job.project.video.duration,
+      durationSec: duration,
       promptHint: promptHint || job.title,
       originalVideoPath: fs.existsSync(sourceMediaPath) ? sourceMediaPath : undefined,
       leadingSilenceSec,
@@ -3537,11 +3417,15 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
 
     let captions: Caption[];
     if (isArabicVerseMode(language) && quranPhrases.length > 0) {
-      const verses = [...quranPhrases].sort((a, b) => a.start - b.start);
+      const verses = quranPhrases;
       // Each timed word goes to the verse whose span holds its middle (else the nearest one), so the
       // aligner's exact times never drop a word or give it to two verses.
       const byVerse: Word[][] = verses.map(() => []);
       for (const w of words) {
+        if (w.phraseIndex !== undefined && byVerse[w.phraseIndex]) {
+          byVerse[w.phraseIndex].push(w);
+          continue;
+        }
         const mid = (w.start + w.end) / 2;
         let best = 0;
         let bestDist = Infinity;
@@ -3567,7 +3451,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
         const displayTokens = normalizeUrduText(mainText).split(/\s+/).filter(Boolean);
         const verseWords =
           own.length > 0 && own.length === displayTokens.length
-            ? own
+            ? own.map((word, i) => ({ ...word, text: displayTokens[i] }))
             : spreadPhraseWords(
                 {
                   ...p,
@@ -3575,7 +3459,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
                   start: own.length > 0 ? Math.min(...own.map((w) => w.start)) : p.start,
                   end: own.length > 0 ? Math.max(...own.map((w) => w.end)) : p.end,
                 },
-                job.project.video.duration
+                duration
               );
         const start = own.length > 0 ? Math.min(...own.map((w) => w.start)) : p.start;
         const end = own.length > 0 ? Math.max(...own.map((w) => w.end)) : p.end;
@@ -3623,7 +3507,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
             : language === 'ur' || language === 'pa' || language === 'pa-Arab'
               ? 'ur'
               : 'other';
-      captions = segmentWordsToCaptions(words, job.project.video.duration);
+      captions = segmentWordsToCaptions(words, duration);
       job.project.style.sourceTrack = sourceTrack;
       const requestedTracks = normalizeTrackList(req.body?.captionTracks);
       if (requestedTracks) {
@@ -3691,11 +3575,12 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     }
     const emojiSegments = detectSilentGapsForEmojis(
       captions,
-      job.project.video.duration,
+      duration,
       job.project.style.emojis
     );
 
-    job.project.words = words;
+    job.project.words = captions.flatMap((caption) => caption.words ?? []);
+    job.project.video.duration = duration;
     job.project.captions = captions;
     job.project.emojiSegments = emojiSegments;
     job.status = 'completed';
@@ -3712,6 +3597,9 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       : language === 'en'
       ? `Created ${captions.length} English captions (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`
       : `Created ${captions.length} Urdu captions (${words.length} words)${warnings.length ? ` — Warning: ${warnings.join(' ')}` : ''}`;
+    const measured = job.project.words.filter(measuredWord).length;
+    const approximate = job.project.words.length - measured;
+    job.statusMessage += ` Timing: ${measured} measured, ${approximate} estimated.`;
     job.updatedAt = new Date().toISOString();
 
     persistJobFiles(job);

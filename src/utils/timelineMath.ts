@@ -275,7 +275,7 @@ export function dragWordBoundary(caption: Pick<Caption, 'start' | 'end' | 'words
 
 /**
  * Moves the boundary before word `idx` of caption `capId` to t: the word before ends there, word idx
- * starts there, and both count as checked against the audio (confidence 0.95). A boundary that did
+ * starts there, and both are labelled as manually timed. A boundary that did
  * not move (a click on the tick) changes nothing and returns the same array.
  */
 export function setWordBoundary<C extends Caption>(captions: C[], capId: string, idx: number, t: number): C[] {
@@ -283,14 +283,14 @@ export function setWordBoundary<C extends Caption>(captions: C[], capId: string,
   const at = c ? dragWordBoundary(c, idx, t) : null;
   if (!c || at === null || !c.words) return captions;
   if (Math.abs(c.words[idx].start - at) < 0.005 && Math.abs(c.words[idx - 1].end - at) < 0.005) return captions;
-  const checked = (conf: number | undefined) => Math.max(conf ?? 0, 0.95);
+  const manual = { timingSource: 'manual' as const, timingReviewed: true };
   return captions.map((x) =>
     x.id !== capId || !x.words
       ? x
       : {
           ...x,
           words: x.words.map((w, i) =>
-            i === idx - 1 ? { ...w, end: at, confidence: checked(w.confidence) } : i === idx ? { ...w, start: at, confidence: checked(w.confidence) } : w
+            i === idx - 1 ? { ...w, end: at, ...manual } : i === idx ? { ...w, start: at, ...manual } : w
           ),
         }
   );

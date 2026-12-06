@@ -98,9 +98,11 @@ function loadReference(refPath: string): Word[] {
   const list: any[] = Array.isArray(raw) ? raw : fromCaptions.length ? fromCaptions : Array.isArray(project?.words) ? project.words : [];
   const words = list
     .filter((w) => w && typeof w.text === 'string' && w.text.trim())
-    .map((w) => ({ text: String(w.text), start: Number(w.start) || 0, end: Number(w.end) || 0, confidence: w.confidence }))
+    .map((w) => ({ text: w.text, start: w.start, end: w.end, confidence: w.confidence }))
     .sort((a, b) => a.start - b.start);
   if (words.length === 0) throw new Error(`${path.basename(refPath)} has no words (expected captions[].words, words[], or a word array).`);
+  const invalid = words.find((w) => !Number.isFinite(w.start) || !Number.isFinite(w.end) || w.start < 0 || w.end <= w.start);
+  if (invalid) throw new Error(`${path.basename(refPath)} has an invalid word interval for "${invalid.text}".`);
   return words;
 }
 
@@ -197,7 +199,7 @@ async function runClip(clip: Clip, opts: Options): Promise<ClipResult> {
       clip: clip.name,
       durationSec: Number(durationSec.toFixed(2)),
       referenceWords: reference.length,
-      score: scoreTranscript(reference, hypothesis),
+      score: scoreTranscript(reference, hypothesis, durationSec),
       statusMessage: job?.statusMessage,
       model: job?.asrModel,
       captions: (job?.project?.captions || []).map((c: any) => ({ start: c.start, end: c.end, text: c.text })),
@@ -215,7 +217,7 @@ const sec = (x: number | null | undefined) => (x == null ? '—' : `${x.toFixed(
 
 function printTable(results: ClipResult[]): void {
   const rows = [
-    ['Clip', 'Words', 'WER', 'Sub/Del/Ins', 'Timing mean', 'Timing p90', 'Rough'],
+    ['Clip', 'Words', 'WER', 'Sub/Del/Ins', 'Onset mean', 'Onset bias', 'Onset p90', 'End p90', 'Coverage', 'Rough'],
     ...results.map((r) =>
       r.score
         ? [
@@ -224,10 +226,13 @@ function printTable(results: ClipResult[]): void {
             pct(r.score.wer),
             `${r.score.substitutions}/${r.score.deletions}/${r.score.insertions}`,
             sec(r.score.timing.meanSec),
+            sec(r.score.timing.biasSec),
             sec(r.score.timing.p90Sec),
+            sec(r.score.timing.offsetP90Sec),
+            pct(r.score.timing.coverage),
             pct(r.score.roughShare),
           ]
-        : [r.clip, '—', 'error', '', '', '', '']
+        : [r.clip, '-', 'error', '', '', '', '', '', '', '']
     ),
   ];
   const widths = rows[0].map((_, c) => Math.max(...rows.map((row) => row[c].length)));

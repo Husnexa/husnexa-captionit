@@ -168,7 +168,8 @@ describe('word boundary drag', () => {
   it('moves the boundary and marks both words checked', () => {
     const caps = [cap('x'), cap('y')];
     const next = setWordBoundary(caps, 'x', 2, 2.5);
-    assert.deepEqual(next[0].words!.map((w) => [w.start, w.end, w.confidence]), [[1, 1.5, 0.5], [1.5, 2.5, 0.95], [2.5, 3, 0.95]]);
+    assert.deepEqual(next[0].words!.map((w) => [w.start, w.end, w.confidence]), [[1, 1.5, 0.5], [1.5, 2.5, 0.5], [2.5, 3, 0.5]]);
+    assert.deepEqual(next[0].words!.map((w) => ('timingSource' in w ? w.timingSource : undefined)), [undefined, 'manual', 'manual']);
     assert.equal(next[1], caps[1]);
   });
 
