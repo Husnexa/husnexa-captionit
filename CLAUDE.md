@@ -1,4 +1,4 @@
-# CLAUDE.md — Urdu Caption Studio Handover & Architecture Guide
+# CLAUDE.md — Husnexa Captionit Architecture Guide
 
 > **Project**: Husnexa Captionit, formerly Urdu Caption Studio (package `urdu-caption-studio`). The desktop app still keeps its data in `%APPDATA%\Urdu Caption Studio` (`app.setPath('userData', …)` in `electron-main.cjs`) so the rename lost nothing; keep `appId` unchanged so new installers upgrade old installs. The header and opening splash use `public/logo.png`. The Windows and web app icons use `public/pwa-*.png` and `public/favicon.ico`.
 > **Theme**: light. `src/index.css` `@theme` turns the slate and accent scales around (step 500 stays put), so the dark-era class names render light; use `bg-app` / `bg-panel` / `bg-panel-2` / `text-ink` / `text-on-accent` (text on orange buttons) for new UI, never fixed dark hex colours.
@@ -59,7 +59,7 @@ npm run eval
 ## 3. Repository File Map
 
 ```text
-├── CLAUDE.md                        # This handover & architecture guide for Claude Code
+├── CLAUDE.md                        # This architecture guide for Claude Code
 ├── package.json                     # Scripts, dependencies, Electron entry ("main": "electron-main.cjs")
 ├── .npmrc                           # legacy-peer-deps=true for clean Windows npm installs
 ├── .env.example                     # GEMINI_API_KEY and APP_URL template
