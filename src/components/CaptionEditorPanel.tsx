@@ -1206,7 +1206,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                     )}
 
                     <div
-                      className="flex items-center bg-app border border-slate-800 rounded-md px-1.5 py-0.5"
+                      className="flex items-center bg-app border border-slate-800 rounded-md px-1.5 py-0.5 focus-within:border-amber-500 focus-within:ring-1 focus-within:ring-amber-500/50"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
@@ -1237,7 +1237,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                     <span className="text-slate-500">to</span>
 
                     <div
-                      className="flex items-center bg-app border border-slate-800 rounded-md px-1.5 py-0.5"
+                      className="flex items-center bg-app border border-slate-800 rounded-md px-1.5 py-0.5 focus-within:border-amber-500 focus-within:ring-1 focus-within:ring-amber-500/50"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
@@ -1478,7 +1478,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                                     setEditingWordChip(null);
                                   }
                                 }}
-                                className="w-24 px-1.5 py-0.5 text-sm font-urdu bg-app text-ink rounded focus:outline-none"
+                                className="w-24 px-1.5 py-0.5 text-sm font-urdu bg-app text-ink rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
                               />
                               <button
                                 type="button"

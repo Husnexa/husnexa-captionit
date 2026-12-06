@@ -2866,7 +2866,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
       {/* One slim toolbar: frame shape on the left, framing + quick tools on the right.
           The Crop and Blur bars take its place while they are open, so the video keeps its size. */}
       <div hidden={cropEditing || stageTool === 'blur'} className="@container relative shrink-0 flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800 bg-app/80">
-        <label className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-panel pl-2 pr-1 py-0.5" title="Frame shape">
+        <label className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-panel pl-2 pr-1 py-0.5 focus-within:border-amber-500 focus-within:ring-1 focus-within:ring-amber-500/50" title="Frame shape">
           <RectangleHorizontal className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
           <span className="sr-only">Frame shape</span>
           <select

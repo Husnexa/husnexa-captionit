@@ -1036,7 +1036,7 @@ export default function App() {
       {/* Unified Single-Deck Pro Studio Header */}
       <header className="shrink-0 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5 py-2 border-b border-slate-800 bg-panel shadow-sm min-h-[48px] z-30">
         {/* Zone 1: Brand & Active Project Context */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -1179,7 +1179,7 @@ export default function App() {
 
         {/* Zone 2: Navigation Steps */}
         {!showWelcome && (
-          <div className="hidden lg:flex items-center justify-center">
+          <div className="hidden min-[1540px]:flex items-center justify-center">
             <StepBar
               step={flowStep}
               hasCaptions={hasCaptions}

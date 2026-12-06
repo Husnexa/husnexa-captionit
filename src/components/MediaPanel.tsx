@@ -435,7 +435,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                   void search(1);
                 }}
               >
-                <div className="flex min-w-[10rem] flex-1 items-center gap-1.5 rounded-md border border-slate-700 bg-app px-2">
+                <div className="flex min-w-[10rem] flex-1 items-center gap-1.5 rounded-md border border-slate-700 bg-app px-2 focus-within:border-amber-500 focus-within:ring-1 focus-within:ring-amber-500/50">
                   <Search className="h-3.5 w-3.5 text-slate-500" />
                   <input
                     value={query}
