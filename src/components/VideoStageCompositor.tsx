@@ -3505,7 +3505,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                   >
                     {!edge && (
                       <span
-                        className={`text-[9px] font-medium text-white bg-black/80 px-1.5 py-0.5 rounded whitespace-nowrap ${
+                        className={`text-[11px] font-medium text-white bg-black/80 px-1.5 py-0.5 rounded whitespace-nowrap ${
                           z.id === 'actions' ? '-rotate-90' : ''
                         }`}
                       >
@@ -3524,11 +3524,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                   height: `${safeZoneSpec_.safe.h * 100}%`,
                 }}
               >
-                <span className="absolute top-1 left-1 text-[9px] font-semibold text-white bg-black/80 border border-emerald-400/60 px-1.5 py-0.5 rounded whitespace-nowrap">
+                <span className="absolute top-1 left-1 text-[11px] font-semibold text-white bg-black/80 border border-emerald-400/60 px-1.5 py-0.5 rounded whitespace-nowrap">
                   ✓ Safe on {safeZoneSpec_.name}
                 </span>
                 {(safeHitIds.length > 0 || !safeShapeFits) && (
-                  <span className="absolute bottom-1 inset-x-1 text-center text-[10px] font-medium text-white bg-black/80 border border-amber-400/70 px-1.5 py-1 rounded">
+                  <span className="absolute bottom-1 inset-x-1 text-center text-[11px] font-medium text-white bg-black/80 border border-amber-400/70 px-1.5 py-1 rounded">
                     {safeHitIds.length > 0
                       ? `Captions run under: ${safeZoneSpec_.covered.filter((z) => safeHitIds.includes(z.id)).map((z) => z.label).join(', ')}`
                       : `${safeZoneSpec_.name} is made for ${safeZoneSpec_.shape === 'vertical' ? '9:16' : '16:9'} video`}
@@ -3591,7 +3591,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                     style={toFramePct(blurRectAt(r, currentTime))}
                     title={active ? `Area ${i + 1}${r.track ? ' (follows a face)' : ''}` : `Area ${i + 1} (not shown at this moment)`}
                   >
-                    <span className="pointer-events-none absolute left-1 top-0.5 rounded bg-slate-950/70 px-1 text-[10px] font-semibold text-amber-100">
+                    <span className="pointer-events-none absolute left-1 top-0.5 rounded bg-slate-950/70 px-1 text-[11px] font-semibold text-amber-100">
                       {i + 1}
                     </span>
                     {selected &&
@@ -3677,7 +3677,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           onClick={onTogglePlay}
           aria-label={isPlaying ? 'Pause video (Space)' : 'Play video (Space)'}
           title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
-          className={`w-[84px] py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm ${
+          className={`w-[84px] py-1.5 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm ${
             isPlaying
               ? 'bg-amber-500 hover:bg-amber-400 text-on-accent ring-2 ring-amber-400/60 ring-offset-1 ring-offset-panel shadow-amber-500/25'
               : 'bg-amber-500 hover:bg-amber-400 text-on-accent'
@@ -3788,11 +3788,11 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                 onUpdateStyle?.({ fontScale: next });
               }}
               title="Decrease font size (A-)"
-              className="px-1.5 py-0.5 rounded text-[10px] font-bold text-slate-300 hover:text-amber-400 hover:bg-slate-700/80 transition-colors"
+              className="px-2 min-h-7 rounded text-[11px] font-bold text-slate-300 hover:text-amber-400 hover:bg-slate-700/80 transition-colors"
             >
               A⁻
             </button>
-            <span className="px-1 text-[10px] font-mono font-medium text-amber-300 min-w-[32px] text-center">
+            <span className="px-1 text-[11px] font-mono font-medium text-amber-300 min-w-[32px] text-center">
               {Math.round((style.fontScale ?? 1.0) * 100)}%
             </span>
             <button
@@ -3803,7 +3803,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                 onUpdateStyle?.({ fontScale: next });
               }}
               title="Increase font size (A+)"
-              className="px-1.5 py-0.5 rounded text-[10px] font-bold text-slate-300 hover:text-amber-400 hover:bg-slate-700/80 transition-colors"
+              className="px-2 min-h-7 rounded text-[11px] font-bold text-slate-300 hover:text-amber-400 hover:bg-slate-700/80 transition-colors"
             >
               A⁺
             </button>
@@ -3831,7 +3831,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               type="button"
               onClick={() => placeAllCaptions({ position: 0.20 })}
               title="Put every caption at the top"
-              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+              className={`px-2 min-h-7 rounded text-[11px] font-semibold transition-colors ${
                 Math.abs((style.position ?? 0.58) - 0.20) < 0.05
                   ? 'bg-amber-500/30 text-amber-300'
                   : 'text-slate-400 hover:text-slate-200'
@@ -3843,7 +3843,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               type="button"
               onClick={() => placeAllCaptions({ position: 0.50 })}
               title="Put every caption in the middle"
-              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+              className={`px-2 min-h-7 rounded text-[11px] font-semibold transition-colors ${
                 Math.abs((style.position ?? 0.58) - 0.50) < 0.05
                   ? 'bg-amber-500/30 text-amber-300'
                   : 'text-slate-400 hover:text-slate-200'
@@ -3855,7 +3855,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
               type="button"
               onClick={() => placeAllCaptions({ position: 0.75 })}
               title="Put every caption at the bottom"
-              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+              className={`px-2 min-h-7 rounded text-[11px] font-semibold transition-colors ${
                 Math.abs((style.position ?? 0.58) - 0.75) < 0.05
                   ? 'bg-amber-500/30 text-amber-300'
                   : 'text-slate-400 hover:text-slate-200'
@@ -3868,7 +3868,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
           {/* This caption has its own spot: send it back, or use the spot for every caption */}
           {activeCaption && (activeCaption.posX !== undefined || activeCaption.posY !== undefined) && onUpdateCaptionPlacement && (
             <div className="flex items-center gap-0.5 bg-slate-800/80 rounded-lg p-0.5 border border-amber-500/40">
-              <span className="px-1 text-[10px] text-amber-300">Own spot</span>
+              <span className="px-1 text-[11px] text-amber-300">Own spot</span>
               <button
                 type="button"
                 onClick={() =>
@@ -3881,7 +3881,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                   })
                 }
                 title="Put this caption back where the others are"
-                className="px-1.5 py-0.5 rounded text-[10px] font-semibold text-slate-300 hover:text-amber-300"
+                className="px-2 min-h-7 rounded text-[11px] font-semibold text-slate-300 hover:text-amber-300"
               >
                 Reset
               </button>
@@ -3892,7 +3892,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
                   placeAllCaptions({ positionX: spot.x, position: spot.y });
                 }}
                 title="Move every caption to this caption's spot"
-                className="px-1.5 py-0.5 rounded text-[10px] font-semibold text-slate-300 hover:text-amber-300"
+                className="px-2 min-h-7 rounded text-[11px] font-semibold text-slate-300 hover:text-amber-300"
               >
                 Use for all
               </button>
@@ -3904,7 +3904,7 @@ export const VideoStageCompositor: React.FC<VideoStageCompositorProps> = ({
             <button
               type="button"
               onClick={() => onSelectTarget('style')}
-              className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 flex items-center gap-1 transition-all"
+              className="px-2 min-h-7 rounded-md text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 flex items-center gap-1 transition-colors"
               title="Open full caption style controls"
             >
               <span>More styles →</span>

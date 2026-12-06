@@ -189,7 +189,7 @@ const Swatches: React.FC<{ value: string; onChange: (hex: string) => void }> = (
         title="Custom color picker"
         className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
       />
-      <span className="text-[10px] text-slate-300 font-bold">#</span>
+      <span className="text-[11px] text-slate-300 font-bold">#</span>
     </label>
   </div>
 );
@@ -385,7 +385,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
         {/* Active Effects Pill Strip */}
         {activeBadges.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider mr-1">Active:</span>
+            <span className="text-[11px] uppercase font-bold text-slate-500 tracking-wider mr-1">Active:</span>
             {activeBadges.map((badge) => (
               <span
                 key={badge.id}
@@ -419,7 +419,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                 key={cat.id}
                 type="button"
                 onClick={() => setActiveCategory(cat.id)}
-                className={`px-2.5 py-1 text-xs rounded-lg font-medium transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                className={`px-2.5 py-1 text-xs rounded-lg font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   isSelected
                     ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
                     : 'bg-app hover:bg-slate-800 text-slate-300 border border-slate-800/80'
@@ -429,7 +429,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                 <span>{cat.label}</span>
                 {typeof cat.count === 'number' && (
                   <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                    className={`text-[11px] px-1.5 py-0.2 rounded-full font-bold ${
                       isSelected ? 'bg-black/25 text-on-accent' : 'bg-amber-500/20 text-amber-300'
                     }`}
                   >
@@ -461,7 +461,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                   key={ql.name}
                   type="button"
                   onClick={() => applyQuickLook(ql)}
-                  className="group relative text-left p-2.5 rounded-xl border border-slate-800 bg-panel hover:border-amber-500/50 hover:bg-panel-2 transition-all overflow-hidden flex flex-col justify-between min-h-[76px]"
+                  className="group relative text-left p-2.5 rounded-xl border border-slate-800 bg-panel hover:border-amber-500/50 hover:bg-panel-2 transition-colors overflow-hidden flex flex-col justify-between min-h-[76px]"
                 >
                   <div className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${ql.tint}`} />
                   <span className={`pointer-events-none absolute inset-x-0 top-0 h-0.5 ${ql.accent} opacity-65 group-hover:opacity-100 transition-opacity`} />
@@ -472,7 +472,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                     </span>
                     <span className={`ml-auto w-1.5 h-1.5 rounded-full shrink-0 ${ql.accent} opacity-75`} />
                   </div>
-                  <span className="relative z-10 text-[10px] text-slate-400 line-clamp-2 mt-1 leading-relaxed">
+                  <span className="relative z-10 text-[11px] text-slate-400 line-clamp-2 mt-1 leading-relaxed">
                     {ql.hint}
                   </span>
                 </button>
@@ -513,7 +513,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                     type="button"
                     onClick={() => patch({ filter: f.id })}
                     title={f.hint}
-                    className={`group relative text-left rounded-lg overflow-hidden border transition-all ${
+                    className={`group relative text-left rounded-lg overflow-hidden border transition-colors ${
                       isSelected
                         ? 'border-amber-500 ring-2 ring-amber-500/30 shadow-md'
                         : 'border-slate-800 hover:border-slate-600 bg-panel'
@@ -588,7 +588,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                             <button
                               type="button"
                               onClick={() => patch({ [slider.key]: 0 })}
-                              className="text-[10px] text-slate-500 hover:text-amber-400"
+                              className="text-[11px] text-slate-500 hover:text-amber-400"
                               title="Reset to 0"
                             >
                               ↺
@@ -754,7 +754,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                 <label className="p-2.5 bg-panel border border-slate-800 rounded-lg flex items-center justify-between cursor-pointer hover:border-slate-700">
                   <div>
                     <span className="block text-xs font-medium text-slate-200">Slow Zoom (Ken Burns)</span>
-                    <span className="block text-[10px] text-slate-400">Gentle motion over clip</span>
+                    <span className="block text-[11px] text-slate-400">Gentle motion over clip</span>
                   </div>
                   <input
                     type="checkbox"
@@ -767,7 +767,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                 <label className="p-2.5 bg-panel border border-slate-800 rounded-lg flex items-center justify-between cursor-pointer hover:border-slate-700">
                   <div>
                     <span className="block text-xs font-medium text-slate-200">“PLAY ▶” Label</span>
-                    <span className="block text-[10px] text-slate-400">Camcorder corner badge</span>
+                    <span className="block text-[11px] text-slate-400">Camcorder corner badge</span>
                   </div>
                   <input
                     type="checkbox"
@@ -783,7 +783,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                 <label className="flex items-center justify-between cursor-pointer">
                   <div>
                     <span className="block text-xs font-medium text-slate-200">Rounded Video Corners</span>
-                    <span className="block text-[10px] text-slate-400">Smooth rounded corners for the video frame</span>
+                    <span className="block text-[11px] text-slate-400">Smooth rounded corners for the video frame</span>
                   </div>
                   <input
                     type="checkbox"
@@ -831,7 +831,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                 <div className="flex items-center justify-between">
                   <div>
                     <span className="block text-xs font-medium text-slate-200">Progress Bar</span>
-                    <span className="block text-[10px] text-slate-400">Timeline indicator along edge</span>
+                    <span className="block text-[11px] text-slate-400">Timeline indicator along edge</span>
                   </div>
                   <input
                     type="checkbox"
@@ -1008,7 +1008,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                     type="button"
                     onClick={() => patch({ particles: p.id })}
                     title={p.hint}
-                    className={`p-2.5 rounded-xl border text-left flex items-center gap-2 transition-all ${
+                    className={`p-2.5 rounded-xl border text-left flex items-center gap-2 transition-colors ${
                       isSelected
                         ? 'border-amber-500 bg-amber-500/15 text-amber-200 font-semibold shadow-sm'
                         : 'border-slate-800 bg-panel text-slate-300 hover:border-slate-700'
@@ -1017,7 +1017,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                     <span className="text-base">{emoji}</span>
                     <div className="min-w-0">
                       <div className="text-xs truncate">{p.label}</div>
-                      <div className="text-[10px] text-slate-500 truncate leading-tight">{p.hint}</div>
+                      <div className="text-[11px] text-slate-500 truncate leading-tight">{p.hint}</div>
                     </div>
                   </button>
                 );
@@ -1065,7 +1065,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                     type="button"
                     onClick={() => patch({ frameOverlay: f.id })}
                     title={f.hint}
-                    className={`p-3 rounded-xl border text-center transition-all ${
+                    className={`p-3 rounded-xl border text-center transition-colors ${
                       isSelected
                         ? 'border-amber-500 bg-amber-500/15 text-amber-200 font-semibold shadow-sm'
                         : 'border-slate-800 bg-panel text-slate-300 hover:border-slate-700'
@@ -1073,7 +1073,7 @@ export const OverlayPanel: React.FC<OverlayPanelProps> = ({ project, onUpdatePro
                   >
                     <div className="text-xl mb-1">{icon}</div>
                     <div className="text-xs font-medium">{f.label}</div>
-                    <div className="text-[10px] text-slate-500 truncate mt-0.5">{f.hint}</div>
+                    <div className="text-[11px] text-slate-500 truncate mt-0.5">{f.hint}</div>
                   </button>
                 );
               })}

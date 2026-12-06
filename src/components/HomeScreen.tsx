@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Captions, Clock, Film, FolderOpen, Loader2, Play, Sparkles, Upload } from 'lucide-react';
+import { Captions, Clock, Film, FolderOpen, Loader2, Play, Upload } from 'lucide-react';
 import { JobRecord } from '../types/studio';
 
 const RECENT_LIMIT = 6;
@@ -124,7 +124,7 @@ export const HomeScreen: React.FC<{
         onClick={onTrySample}
         className="mt-5 inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800"
       >
-        <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+        <Film className="h-3.5 w-3.5 text-amber-400" />
         Try a sample video
       </button>
     </div>
@@ -140,10 +140,7 @@ export const HomeScreen: React.FC<{
 
   return (
     <main className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto p-4 sm:p-8">
-      <div className="mb-6 text-center sm:mb-8">
-        <h1 className="font-display text-2xl font-bold tracking-tight text-ink sm:text-3xl">Welcome back</h1>
-        <p className="mt-1.5 text-sm text-slate-400">Start a new video, or open one of your projects.</p>
-      </div>
+      <h1 className="sr-only">Start a new video, or open one of your projects</h1>
       <div className="grid w-full max-w-6xl gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         {uploadCard}
 
@@ -189,7 +186,7 @@ export const HomeScreen: React.FC<{
                       <div className="flex items-center gap-2">
                         <h3 className="truncate text-sm font-medium text-ink" title={job.title}>{job.title}</h3>
                         {isLast && (
-                          <span className="shrink-0 rounded-full bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                          <span className="shrink-0 rounded-full bg-amber-400/10 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
                             Last open
                           </span>
                         )}

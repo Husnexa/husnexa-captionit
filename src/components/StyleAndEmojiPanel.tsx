@@ -13,6 +13,7 @@ import {
   Languages,
   Lock,
   Unlock,
+  Smile,
 } from 'lucide-react';
 import {
   CaptionTrackId,
@@ -356,7 +357,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 className="w-full accent-amber-500"
                 aria-label="Emoji vertical placement"
               />
-              <div className="flex justify-between text-[10px] text-slate-500 mt-0.5">
+              <div className="flex justify-between text-[11px] text-slate-500 mt-0.5">
                 <span>Top (10%)</span>
                 <span>Center (50%)</span>
                 <span>Bottom (90%)</span>
@@ -381,7 +382,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 className="w-full accent-amber-500"
                 aria-label="Emoji horizontal placement"
               />
-              <div className="flex justify-between text-[10px] text-slate-500 mt-0.5">
+              <div className="flex justify-between text-[11px] text-slate-500 mt-0.5">
                 <span>Left (10%)</span>
                 <span>Center (50%)</span>
                 <span>Right (90%)</span>
@@ -406,7 +407,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 className="w-full accent-amber-500"
                 aria-label="Emoji size scale"
               />
-              <div className="flex justify-between text-[10px] text-slate-500 mt-0.5">
+              <div className="flex justify-between text-[11px] text-slate-500 mt-0.5">
                 <span>Small (60%)</span>
                 <span>Normal (100%)</span>
                 <span>Large (200%)</span>
@@ -529,13 +530,13 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setPickerOpenId((id) => (id === seg.id ? null : seg.id))}
-                  className={`px-2 py-1 text-xs rounded border whitespace-nowrap ${
+                  className={`px-2 py-1 text-xs rounded border whitespace-nowrap inline-flex items-center gap-1 ${
                     pickerOpenId === seg.id
                       ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
                       : 'bg-panel border-slate-700 text-slate-300 hover:bg-slate-800'
                   }`}
                 >
-                  😀 Pick
+                  <Smile className="w-3.5 h-3.5" /> Pick
                 </button>
 
                 <div className="flex items-center gap-1 text-xs font-mono">
@@ -741,7 +742,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
             </h3>
             <div className="flex flex-wrap items-center gap-2">
               {project.style.credit && (
-                <span className="text-[10px] text-amber-300 font-semibold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                <span className="text-[11px] text-amber-300 font-semibold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
                   Active on stage
                 </span>
               )}
@@ -890,7 +891,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 key={font.id}
                 type="button"
                 onClick={() => updateStyle({ fontFamily: font.id })}
-                className={`p-2.5 rounded-lg border text-left transition-all ${
+                className={`p-2.5 rounded-lg border text-left transition-colors ${
                   isSelected
                     ? 'border-amber-400 bg-amber-500/10 ring-1 ring-amber-400/40 shadow-sm'
                     : 'border-slate-800 bg-panel hover:border-slate-700'
@@ -907,7 +908,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                     {font.urdu}
                   </span>
                 </div>
-                <p className="text-[10px] text-slate-400 mt-1 truncate">{font.hint}</p>
+                <p className="text-[11px] text-slate-400 mt-1 truncate">{font.hint}</p>
               </button>
             );
           })}
@@ -916,7 +917,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
             <button
               type="button"
               onClick={() => updateStyle({ fontFamily: project.style.customFontName })}
-              className={`p-2.5 rounded-lg border text-left transition-all ${
+              className={`p-2.5 rounded-lg border text-left transition-colors ${
                 project.style.fontFamily === project.style.customFontName
                   ? 'border-amber-400 bg-amber-500/10 ring-1 ring-amber-400/40 shadow-sm'
                   : 'border-slate-800 bg-panel hover:border-slate-700'
@@ -926,11 +927,11 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 <span className="text-xs font-semibold text-amber-200 truncate">
                   {project.style.customFontName}
                 </span>
-                <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded font-medium">
+                <span className="text-[11px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded font-medium">
                   Custom
                 </span>
               </div>
-              <p className="text-[10px] text-slate-400 mt-1 truncate">User uploaded font</p>
+              <p className="text-[11px] text-slate-400 mt-1 truncate">User uploaded font</p>
             </button>
           )}
         </div>
@@ -1079,7 +1080,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                 <label className="flex items-center justify-between gap-2 p-2 rounded-md bg-app border border-slate-700 text-xs text-slate-200 cursor-pointer">
                   <div>
                     <span className="block font-medium">Place below banner</span>
-                    <span className="block text-[10px] text-slate-400">
+                    <span className="block text-[11px] text-slate-400">
                       Banner hugs only the main verse; translation sits below it
                     </span>
                   </div>
@@ -1165,7 +1166,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => updateStyle({ translationColor: undefined })}
-                      className="text-[10px] text-amber-400 hover:underline"
+                      className="text-[11px] text-amber-400 hover:underline"
                     >
                       Auto
                     </button>
@@ -1181,16 +1182,16 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                         aria-label={`Translation color ${hex}`}
                         onClick={() => updateStyle({ translationColor: hex })}
                         style={{ backgroundColor: hex }}
-                        className={`w-5 h-5 rounded-full border transition-transform ${
+                        className={`w-5 h-5 rounded-full border transition-colors ${
                           active
                             ? 'border-amber-400 ring-2 ring-amber-400/50 scale-110'
-                            : 'border-slate-600 hover:scale-105'
+                            : 'border-slate-600 hover:border-slate-400'
                         }`}
                       />
                     );
                   })}
                   <label
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] rounded border border-slate-700 bg-app text-slate-300 cursor-pointer hover:border-slate-500"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded border border-slate-700 bg-app text-slate-300 cursor-pointer hover:border-slate-500"
                     title="Pick any custom translation color"
                   >
                     <span>Custom</span>
@@ -1230,7 +1231,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                       thirdLineOutsideBanner: undefined,
                     })
                   }
-                  className="text-[10px] text-amber-400 hover:underline"
+                  className="text-[11px] text-amber-400 hover:underline"
                 >
                   Reset
                 </button>
@@ -1241,7 +1242,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
               <label className="flex items-center justify-between gap-2 p-2 rounded-md bg-app border border-slate-700 text-xs text-slate-200 cursor-pointer">
                 <div>
                   <span className="block font-medium">Place 3rd line below banner</span>
-                  <span className="block text-[10px] text-slate-400">
+                  <span className="block text-[11px] text-slate-400">
                     Keeps 1st &amp; 2nd lines inside banner while 3rd floats cleanly below
                   </span>
                 </div>
@@ -1305,7 +1306,7 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => updateStyle({ thirdLineColor: undefined })}
-                    className="text-[10px] text-amber-400 hover:underline"
+                    className="text-[11px] text-amber-400 hover:underline"
                   >
                     Auto
                   </button>
@@ -1321,16 +1322,16 @@ export const StyleAndEmojiPanel: React.FC<StyleAndEmojiPanelProps> = ({
                       aria-label={`Third line color ${hex}`}
                       onClick={() => updateStyle({ thirdLineColor: hex })}
                       style={{ backgroundColor: hex }}
-                      className={`w-5 h-5 rounded-full border transition-transform ${
+                      className={`w-5 h-5 rounded-full border transition-colors ${
                         active
                           ? 'border-amber-400 ring-2 ring-amber-400/50 scale-110'
-                          : 'border-slate-600 hover:scale-105'
+                          : 'border-slate-600 hover:border-slate-400'
                       }`}
                     />
                   );
                 })}
                 <label
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] rounded border border-slate-700 bg-app text-slate-300 cursor-pointer hover:border-slate-500"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded border border-slate-700 bg-app text-slate-300 cursor-pointer hover:border-slate-500"
                   title="Pick custom third-line color"
                 >
                   <span>Custom</span>

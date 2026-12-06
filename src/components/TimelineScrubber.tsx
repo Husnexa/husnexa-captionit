@@ -376,7 +376,7 @@ const Block = memo(function Block(p: BlockProps) {
       {!p.locked && (
         <div
           onPointerDown={(e) => p.api.down(e, p.track, p.id, 'left')}
-          className={`absolute top-0 bottom-0 left-0 z-20 flex items-center justify-center cursor-ew-resize transition-all ${
+          className={`absolute top-0 bottom-0 left-0 z-20 flex items-center justify-center cursor-ew-resize transition-opacity ${
             p.selected
               ? 'w-3 bg-amber-400 text-slate-950 shadow-md rounded-l-[5px]'
               : 'w-2 hover:w-2.5 bg-ink/10 hover:bg-amber-400/80 rounded-l-[5px]'
@@ -417,11 +417,11 @@ const Block = memo(function Block(p: BlockProps) {
             {p.label}
           </span>
         ) : (
-          <span className="w-full text-center text-[10px] text-sky-200/70 pointer-events-none">…</span>
+          <span className="w-full text-center text-[11px] text-sky-200/70 pointer-events-none">…</span>
         )
       ) : isClip ? (
         width >= 40 && (
-          <span className="absolute left-3.5 top-0.5 max-w-[calc(100%-1.75rem)] truncate rounded bg-slate-950/65 px-1 text-[10px] font-medium pointer-events-none">
+          <span className="absolute left-3.5 top-0.5 max-w-[calc(100%-1.75rem)] truncate rounded bg-slate-950/65 px-1 text-[11px] font-medium pointer-events-none">
             {p.label}
           </span>
         )
@@ -432,7 +432,7 @@ const Block = memo(function Block(p: BlockProps) {
       {!p.locked && (
         <div
           onPointerDown={(e) => p.api.down(e, p.track, p.id, 'right')}
-          className={`absolute top-0 bottom-0 right-0 z-20 flex items-center justify-center cursor-ew-resize transition-all ${
+          className={`absolute top-0 bottom-0 right-0 z-20 flex items-center justify-center cursor-ew-resize transition-opacity ${
             p.selected
               ? 'w-3 bg-amber-400 text-slate-950 shadow-md rounded-r-[5px]'
               : 'w-2 hover:w-2.5 bg-ink/10 hover:bg-amber-400/80 rounded-r-[5px]'
@@ -1537,7 +1537,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       <div
         key={t}
         style={{ left: t * pxPerSec }}
-        className="absolute top-0 bottom-0 border-l border-slate-700 pl-1 text-[10px] font-mono tabular-nums text-slate-500 flex items-center pointer-events-none"
+        className="absolute top-0 bottom-0 border-l border-slate-700 pl-1 text-[11px] font-mono tabular-nums text-slate-500 flex items-center pointer-events-none"
       >
         {formatTick(t)}
       </div>
@@ -1750,7 +1750,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   const btn =
     'px-2 py-1 text-[11px] font-medium rounded-md border border-slate-700 bg-panel text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-panel flex items-center gap-1 whitespace-nowrap';
   const iconBtn = (on: boolean) =>
-    `p-1 rounded-md transition-colors shrink-0 ${on ? 'text-amber-300 bg-amber-500/15' : 'text-slate-500 hover:text-slate-200 hover:bg-slate-800'}`;
+    `p-1 min-h-6 min-w-6 inline-flex items-center justify-center rounded-md transition-colors shrink-0 ${on ? 'text-amber-300 bg-amber-500/15' : 'text-slate-500 hover:text-slate-200 hover:bg-slate-800'}`;
 
   const header = (row: RowId) => {
     const shell = (children: React.ReactNode) => (
@@ -1791,7 +1791,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         >
           {layer.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Icon className={`w-3.5 h-3.5 ${color}`} />}
         </button>
-        {!compact && shortLabel && <span className="shrink-0 text-[10px] font-medium text-slate-400">{shortLabel}</span>}
+        {!compact && shortLabel && <span className="shrink-0 text-[11px] font-medium text-slate-400">{shortLabel}</span>}
         {!compact && (
           <input
             type="range"
@@ -1838,7 +1838,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       }
       return shell(
         <>
-          <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${
+          <span className={`px-1.5 py-0.5 rounded text-[11px] font-semibold border shrink-0 ${
             row === 'title'
               ? 'bg-amber-500/15 text-amber-400 border-amber-500/25'
               : row === 'custom'
@@ -1878,10 +1878,10 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       }
       return shell(
         <>
-          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 bg-cyan-500/15 text-cyan-400 border-cyan-500/25">💧</span>
+          <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold border shrink-0 bg-cyan-500/15 text-cyan-400 border-cyan-500/25">💧</span>
           <span className={`min-w-0 flex-1 truncate font-medium ${blurLayer.hidden ? 'text-slate-500 line-through' : ''}`}>Blur</span>
           {blurRegions.length > 0 && (
-            <span className="text-[10px] px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 font-mono">
+            <span className="text-[11px] px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 font-mono">
               {blurRegions.length}
             </span>
           )}
@@ -1905,7 +1905,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       });
       return shell(
         <>
-          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 bg-violet-500/15 text-violet-400 border-violet-500/25">🎬</span>
+          <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold border shrink-0 bg-violet-500/15 text-violet-400 border-violet-500/25">🎬</span>
           {!compact && <span className="min-w-0 flex-1 truncate font-medium">Video{making ? ' …' : ''}</span>}
           {lockBtn(!!vidLayer.locked, 'the video clips', () => setLayer({ video: { locked: !vidLayer.locked } }))}
         </>
@@ -1917,7 +1917,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     if (row === 'voc') {
       return shell(
         <>
-          <span className="px-1 py-0.5 rounded text-[10px] font-semibold border shrink-0 bg-rose-500/15 text-rose-400 border-rose-500/25">🎙️</span>
+          <span className="px-1 py-0.5 rounded text-[11px] font-semibold border shrink-0 bg-rose-500/15 text-rose-400 border-rose-500/25">🎙️</span>
           {soundControls(vocLayer, 'Voice-over', Mic, 'text-rose-400', (patch) => setLayer({ voice: patch }), 'Voice')}
           {lockBtn(!!vocLayer.locked, 'the voice-over', () => setLayer({ voice: { locked: !vocLayer.locked } }))}
         </>
@@ -1926,7 +1926,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     const duckOn = musLayer.duck !== false;
     return shell(
       <>
-        <span className="px-1 py-0.5 rounded text-[10px] font-semibold border shrink-0 bg-fuchsia-500/15 text-fuchsia-400 border-fuchsia-500/25">🎵</span>
+        <span className="px-1 py-0.5 rounded text-[11px] font-semibold border shrink-0 bg-fuchsia-500/15 text-fuchsia-400 border-fuchsia-500/25">🎵</span>
         {soundControls(musLayer, 'Music', Music, 'text-fuchsia-400', (patch) => setLayer({ music: patch }), 'Music')}
         <button
           type="button"
@@ -2224,7 +2224,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               {!compact && (
                 <>
                   <span>Split</span>
-                  <kbd className="text-[10px] font-mono px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700">S</kbd>
+                  <kbd className="text-[11px] font-mono px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700">S</kbd>
                 </>
               )}
             </button>
@@ -2245,7 +2245,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               {!compact && (
                 <>
                   <span>Duplicate</span>
-                  <kbd className="text-[9px] font-mono px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700">^D</kbd>
+                  <kbd className="text-[11px] font-mono px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700">^D</kbd>
                 </>
               )}
             </button>
@@ -2260,7 +2260,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               {!compact && (
                 <>
                   <span>{editCount > 1 ? `Delete (${editCount})` : 'Delete'}</span>
-                  <kbd className="text-[9px] font-mono px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700">Del</kbd>
+                  <kbd className="text-[11px] font-mono px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700">Del</kbd>
                 </>
               )}
             </button>
@@ -2275,7 +2275,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                 {!compact && (
                   <>
                     <span>Ripple</span>
-                    <kbd className="text-[9px] font-mono px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700">⇧Del</kbd>
+                    <kbd className="text-[11px] font-mono px-1 py-0.2 rounded bg-slate-800 text-slate-400 border border-slate-700">⇧Del</kbd>
                   </>
                 )}
               </button>
@@ -2361,7 +2361,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
             <div className="sticky top-0 z-40 flex" style={{ height: RULER_H }}>
               <div
                 style={{ width: HEADER_W }}
-                className="sticky left-0 z-50 shrink-0 border-r border-b border-slate-800 bg-app px-1.5 flex items-center text-[10px] font-mono tabular-nums text-amber-300"
+                className="sticky left-0 z-50 shrink-0 border-r border-b border-slate-800 bg-app px-1.5 flex items-center text-[11px] font-mono tabular-nums text-amber-300"
               >
                 {hoverT !== null ? formatTick(round2(hoverT)) : formatTick(round2(currentTime))}
               </div>
@@ -2445,7 +2445,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               <div className="flex">
                 <div
                   style={{ width: HEADER_W }}
-                  className="sticky left-0 z-40 shrink-0 border-r border-b border-slate-800/70 bg-app px-2 flex items-center text-[10px] font-medium text-slate-500"
+                  className="sticky left-0 z-40 shrink-0 border-r border-b border-slate-800/70 bg-app px-2 flex items-center text-[11px] font-medium text-slate-500"
                 >
                   {!compact && 'Add'}
                 </div>
@@ -2466,7 +2466,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                           key={t.id}
                           type="button"
                           onClick={() => onAddTrack(t.id)}
-                          className="inline-flex items-center gap-1 rounded-md border border-dashed border-slate-700 px-2 py-0.5 text-[10px] font-medium text-slate-400 hover:border-amber-500/50 hover:text-amber-200"
+                          className="inline-flex items-center gap-1 rounded-md border border-dashed border-slate-700 px-2 min-h-6 text-[11px] font-medium text-slate-400 hover:border-amber-500/50 hover:text-amber-200"
                           title={t.id === 'blur' ? 'Draw a blur area on the video (it gets its own row here)' : `Add ${t.label.toLowerCase()} from the Media tab`}
                         >
                           <Plus className="h-3 w-3" />

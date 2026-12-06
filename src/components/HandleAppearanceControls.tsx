@@ -113,7 +113,7 @@ export const HandleAppearanceControls: React.FC<HandleAppearanceControlsProps> =
             <button
               type="button"
               onClick={() => onUpdateStyle({ creditColor: undefined })}
-              className="text-[10px] text-amber-400 hover:underline"
+              className="text-[11px] text-amber-400 hover:underline"
             >
               Auto
             </button>
@@ -129,16 +129,16 @@ export const HandleAppearanceControls: React.FC<HandleAppearanceControlsProps> =
                 aria-label={`Handle color ${hex}`}
                 onClick={() => onUpdateStyle({ creditColor: hex })}
                 style={{ backgroundColor: hex }}
-                className={`w-5 h-5 rounded-full border transition-transform ${
+                className={`w-5 h-5 rounded-full border transition-colors ${
                   active
                     ? 'border-amber-400 ring-2 ring-amber-400/50 scale-110'
-                    : 'border-slate-600 hover:scale-105'
+                    : 'border-slate-600 hover:border-slate-400'
                 }`}
               />
             );
           })}
           <label
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] rounded border border-slate-700 bg-panel text-slate-300 cursor-pointer hover:border-slate-500"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded border border-slate-700 bg-panel text-slate-300 cursor-pointer hover:border-slate-500"
             title="Pick any custom handle color"
           >
             <span>Custom</span>
@@ -158,7 +158,7 @@ export const HandleAppearanceControls: React.FC<HandleAppearanceControlsProps> =
           <label className="flex items-center justify-between gap-2 text-xs text-slate-200 cursor-pointer">
             <div>
               <span className="block font-medium">Anchor under banner</span>
-              <span className="block text-[10px] text-slate-400">
+              <span className="block text-[11px] text-slate-400">
                 Keep your handle tucked directly beneath the paper/brush banner
               </span>
             </div>
@@ -199,7 +199,7 @@ export const HandleAppearanceControls: React.FC<HandleAppearanceControlsProps> =
               <button
                 type="button"
                 onClick={() => onUpdateStyle({ creditX: undefined, creditY: undefined })}
-                className="text-[10px] text-amber-400 hover:underline"
+                className="text-[11px] text-amber-400 hover:underline"
               >
                 Reset to default
               </button>
@@ -281,7 +281,7 @@ export const HandleAppearanceControls: React.FC<HandleAppearanceControlsProps> =
         <label className="flex items-center justify-between gap-2 text-xs text-slate-200 cursor-pointer">
           <div>
             <span className="block font-medium">2nd Moving Watermark</span>
-            <span className="block text-[10px] text-slate-400">
+            <span className="block text-[11px] text-slate-400">
               Add a second moving copy of your handle while the original stays still
             </span>
           </div>

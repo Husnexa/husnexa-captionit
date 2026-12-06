@@ -345,13 +345,13 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
               <li key={m.id} className="overflow-hidden rounded-lg border border-slate-800 bg-app">
                 <div className="relative aspect-video bg-black">
                   {thumbFor(m)}
-                  <span className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded bg-slate-950/75 px-1.5 py-0.5 text-[10px] text-slate-200">
+                  <span className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded bg-slate-950/75 px-1.5 py-0.5 text-[11px] text-slate-200">
                     {m.kind === 'video' ? <Film className="h-3 w-3" /> : m.kind === 'image' ? <ImageIcon className="h-3 w-3" /> : <Music className="h-3 w-3" />}
                     {m.kind === 'image' ? 'Picture' : formatDuration(m.duration)}
                     {m.kind === 'video' && m.hasAudio === false && ' · no sound'}
                   </span>
                   {usedIds.has(m.id) && (
-                    <span className="absolute right-1.5 top-1.5 rounded bg-emerald-500/80 px-1.5 py-0.5 text-[10px] font-semibold text-on-accent">
+                    <span className="absolute right-1.5 top-1.5 rounded bg-emerald-500/80 px-1.5 py-0.5 text-[11px] font-semibold text-on-accent">
                       On timeline
                     </span>
                   )}
@@ -361,7 +361,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                     {m.id === MAIN_MEDIA_ID ? 'Uploaded clip' : m.name}
                   </p>
                   {m.credit && (
-                    <a href={m.pageUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 truncate text-[10px] text-slate-500 hover:text-slate-300">
+                    <a href={m.pageUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 truncate text-[11px] text-slate-500 hover:text-slate-300">
                       {m.credit} <ExternalLink className="h-2.5 w-2.5" />
                     </a>
                   )}
@@ -469,7 +469,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
 
               {/* Quick Inspiration Search Pills */}
               <div className="mb-2.5 flex flex-wrap items-center gap-1">
-                <span className="text-[10px] text-slate-500 font-medium mr-0.5">Popular:</span>
+                <span className="text-[11px] text-slate-500 font-medium mr-0.5">Popular:</span>
                 {['rain poetry', 'city night', 'sad sunset', 'coffee & book', 'neon drive', 'candle light'].map((tag) => (
                   <button
                     key={tag}
@@ -478,7 +478,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                       setQuery(tag);
                       void search(1, tag);
                     }}
-                    className="text-[10px] px-2 py-0.5 rounded bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700/60 transition-colors"
+                    className="text-[11px] px-2 py-0.5 rounded bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700/60 transition-colors"
                   >
                     {tag}
                   </button>
@@ -495,13 +495,13 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                       onClick={() => setPreviewStock(r)}
                       aria-label={`Preview ${r.kind === 'video' ? 'video' : 'photo'} by ${r.credit.replace(/ on Pexels$/, '')}`}
                       title={r.kind === 'video' ? 'Preview video' : 'Preview photo'}
-                      className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white transition-colors hover:bg-black/90 focus-visible:outline-2 focus-visible:outline-amber-400"
+                      className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-black/90 focus-visible:outline-2 focus-visible:outline-amber-400"
                     >
                       {r.kind === 'video' ? <Play className="h-2.5 w-2.5 fill-current" /> : <Eye className="h-2.5 w-2.5" />}
                       <span>Preview</span>
                     </button>
                     <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-1 bg-gradient-to-t from-black/85 to-transparent p-1.5">
-                      <span className="truncate text-[10px] text-white/90">
+                      <span className="truncate text-[11px] text-white/90">
                         {r.kind === 'video' ? `${formatDuration(r.duration)} · ` : ''}
                         {r.credit.replace(/ on Pexels$/, '')}
                       </span>
@@ -509,7 +509,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                         type="button"
                         disabled={importing !== null}
                         onClick={() => void importStock(r)}
-                        className="shrink-0 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-on-accent hover:bg-amber-400 disabled:opacity-50"
+                        className="shrink-0 rounded bg-amber-500 px-1.5 py-0.5 text-[11px] font-bold text-on-accent hover:bg-amber-400 disabled:opacity-50"
                         title="Download it into this project and put it on the Video layer"
                       >
                         {importing === r.id ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Add'}
@@ -523,7 +523,7 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                   More results
                 </button>
               )}
-              <div className="mt-3 flex items-center justify-between text-[10px] text-slate-500">
+              <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
                 <a href="https://www.pexels.com" target="_blank" rel="noreferrer" className="hover:text-slate-300">
                   Photos and videos provided by Pexels
                 </a>

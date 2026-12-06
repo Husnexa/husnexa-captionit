@@ -60,7 +60,7 @@ export const StepBar: React.FC<{
                 }`}
               >
                 <span
-                  className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                  className={`w-4 h-4 rounded-full flex items-center justify-center text-[11px] font-bold ${
                     current ? 'bg-slate-950/20' : done ? 'bg-emerald-500/20' : 'bg-slate-800'
                   }`}
                 >
@@ -214,12 +214,12 @@ export const ProgressOverlay: React.FC<{
             const current = index === stepIndex;
             return (
               <li key={step.id} className={`flex min-w-0 items-start gap-2.5 rounded-lg border px-3 py-2.5 ${current ? 'border-amber-500/30 bg-amber-500/5' : 'border-slate-800 bg-app/40'}`}>
-                <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${complete ? 'bg-emerald-500/15 text-emerald-300' : current ? 'bg-amber-500/15 text-amber-300' : 'bg-slate-800 text-slate-500'}`}>
+                <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${complete ? 'bg-emerald-500/15 text-emerald-300' : current ? 'bg-amber-500/15 text-amber-300' : 'bg-slate-800 text-slate-500'}`}>
                   {complete ? <Check className="h-3 w-3" /> : current ? <Loader2 className="h-3 w-3 animate-spin" /> : index + 1}
                 </span>
                 <span className="min-w-0">
                   <span className={`block text-xs font-medium ${current ? 'text-slate-100' : 'text-slate-400'}`}>{step.label}</span>
-                  <span className="mt-0.5 block text-[10px] leading-relaxed text-slate-500">{step.detail}</span>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-500">{step.detail}</span>
                 </span>
               </li>
             );
@@ -605,7 +605,7 @@ export const ExportStep: React.FC<{
                 className="px-3 py-2.5 text-xs rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 disabled:opacity-50 text-slate-200"
               >
                 Video as WebM
-                <span className="block text-[10px] text-slate-500 mt-0.5">Plays through once while saving</span>
+                <span className="block text-[11px] text-slate-500 mt-0.5">Plays through once while saving</span>
               </button>
               <button
                 type="button"
@@ -614,7 +614,7 @@ export const ExportStep: React.FC<{
                 className="px-3 py-2.5 text-xs rounded-lg border border-slate-700 bg-panel hover:bg-slate-800 disabled:opacity-50 text-slate-200"
               >
                 Captions only (transparent)
-                <span className="block text-[10px] text-slate-500 mt-0.5">For layering in an editor</span>
+                <span className="block text-[11px] text-slate-500 mt-0.5">For layering in an editor</span>
               </button>
               <a
                 href={srtHref}
@@ -625,7 +625,7 @@ export const ExportStep: React.FC<{
                   <FileText className="w-3.5 h-3.5 text-amber-400" />
                   Caption file (.srt)
                 </span>
-                <span className="block text-[10px] text-slate-500 mt-0.5">Text and timing only</span>
+                <span className="block text-[11px] text-slate-500 mt-0.5">Text and timing only</span>
               </a>
               {hasTranslation && onDownloadBilingualSrt && (
                 <button
@@ -637,7 +637,7 @@ export const ExportStep: React.FC<{
                     <FileText className="w-3.5 h-3.5 text-amber-400" />
                     Two-language file (.srt)
                   </span>
-                  <span className="block text-[10px] text-slate-500 mt-0.5">Active language tracks (Ar / Ur / En)</span>
+                  <span className="block text-[11px] text-slate-500 mt-0.5">Active language tracks (Ar / Ur / En)</span>
                 </button>
               )}
             </div>
@@ -857,7 +857,7 @@ export const HelpAndMore: React.FC<{
             >
               <Keyboard className="w-3.5 h-3.5 text-slate-400" />
               Keyboard shortcuts
-              <kbd className="ml-auto rounded border border-slate-600 bg-slate-800 px-1 font-mono text-[10px]">?</kbd>
+              <kbd className="ml-auto rounded border border-slate-600 bg-slate-800 px-1 font-mono text-[11px]">?</kbd>
             </button>
             {onDeleteCurrentProject && (
               <>
@@ -887,15 +887,15 @@ export const HelpAndMore: React.FC<{
                   {updateLabel(update.state)}
                 </button>
                 {update.state?.status === 'error' && update.state.message && (
-                  <p className="px-3 pb-1 text-[10px] leading-snug text-rose-400" role="status">{update.state.message}</p>
+                  <p className="px-3 pb-1 text-[11px] leading-snug text-rose-400" role="status">{update.state.message}</p>
                 )}
               </>
             )}
-            <p className="mt-1 border-t border-slate-800 px-3 pt-2 pb-1 text-[10px] text-slate-500">
+            <p className="mt-1 border-t border-slate-800 px-3 pt-2 pb-1 text-[11px] text-slate-500">
               Husnexa Captionit · version {typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'}
             </p>
             {/* Required by the Tanzil licence: name the source and link to it */}
-            <p className="px-3 pb-2 text-[10px] leading-snug text-slate-500">
+            <p className="px-3 pb-2 text-[11px] leading-snug text-slate-500">
               Quran text:{' '}
               <a href="https://tanzil.net" target="_blank" rel="noreferrer" className="text-amber-400 hover:underline">
                 Tanzil Project

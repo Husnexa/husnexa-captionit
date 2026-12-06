@@ -23,7 +23,7 @@
   --color-slate-200: #1e293b;
   --color-slate-300: #334155;
   --color-slate-400: #4b5a70;
-  --color-slate-500: #64748b;
+  --color-slate-500: #5a6a80;
   --color-slate-600: #8492a6;
   --color-slate-700: #cfd8e3;
   --color-slate-800: #e3e8ef;
@@ -35,7 +35,7 @@
   --color-amber-200: #3730a3;
   --color-amber-300: #4338ca;
   --color-amber-400: #4f46e5;
-  --color-amber-500: #6366f1;
+  --color-amber-500: #5a5cee;
   --color-amber-600: #818cf8;
   --color-amber-700: #a5b4fc;
   --color-amber-800: #c7d2fe;
@@ -132,7 +132,7 @@ html.dark {
   --color-slate-200: #e2e8f0;
   --color-slate-300: #cbd5e1;
   --color-slate-400: #94a3b8;
-  --color-slate-500: #64748b;
+  --color-slate-500: #7587a0;
   --color-slate-600: #475569;
   --color-slate-700: #334155;
   --color-slate-800: #1e293b;
@@ -144,7 +144,7 @@ html.dark {
   --color-amber-200: #c7d2fe;
   --color-amber-300: #a5b4fc;
   --color-amber-400: #818cf8;
-  --color-amber-500: #6366f1;
+  --color-amber-500: #5a5cee;
   --color-amber-600: #4f46e5;
   --color-amber-700: #4338ca;
   --color-amber-800: #3730a3;
@@ -368,7 +368,8 @@ dialog[open] {
 @media (prefers-reduced-motion: reduce) {
   .ucs-fade-in,
   [role='dialog'],
-  dialog[open] {
+  dialog[open],
+  .animate-pulse {
     animation: none;
   }
 }

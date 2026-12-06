@@ -92,7 +92,7 @@ const formatBytes = (bytes: number) => {
 
 const StatusPill: React.FC<{ ready: boolean; optional?: boolean }> = ({ ready, optional }) => (
   <span
-    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
       ready
         ? 'bg-emerald-400/10 text-emerald-300'
         : optional
@@ -127,7 +127,7 @@ const RequirementRow: React.FC<{
         <StatusPill ready={ready} optional={optional} />
       </div>
       <p className="mt-1 break-words text-xs leading-relaxed text-slate-400">{detail}</p>
-      {meta && <p className="mt-1 truncate font-mono text-[10px] text-slate-500" title={meta}>{meta}</p>}
+      {meta && <p className="mt-1 truncate font-mono text-[11px] text-slate-500" title={meta}>{meta}</p>}
     </div>
     {action}
   </div>
@@ -155,7 +155,7 @@ const EngineChip: React.FC<{
           <AlertCircle className="h-3 w-3 text-amber-300" />
         )}
       </div>
-      <p className="truncate text-[10px] text-slate-500" title={detail}>{detail}</p>
+      <p className="truncate text-[11px] text-slate-500" title={detail}>{detail}</p>
     </div>
     {action}
   </div>
@@ -456,7 +456,7 @@ export const SystemSetupModal: React.FC<{
           <div>
             <div className="flex items-center gap-2 text-amber-400">
               <Settings2 className="h-4 w-4" />
-              <span className="text-[10px] font-semibold uppercase tracking-[0.16em]">System setup</span>
+              <span className="text-[11px] font-semibold uppercase tracking-[0.16em]">System setup</span>
             </div>
             <h2 id="system-setup-title" className="mt-1 text-xl font-semibold text-ink">Get your studio ready</h2>
             <p className="mt-1 text-xs text-slate-400">Check what is installed and fix anything missing in one place.</p>
@@ -522,7 +522,7 @@ export const SystemSetupModal: React.FC<{
                       <p className="text-sm font-medium text-ink">
                         {allReady ? 'Ready for offline captions' : `${missing.length} item${missing.length === 1 ? '' : 's'} need attention`}
                       </p>
-                      <span className="font-mono text-[10px] text-slate-400">{readyCount} of {requirements.length} ready</span>
+                      <span className="font-mono text-[11px] text-slate-400">{readyCount} of {requirements.length} ready</span>
                     </div>
                     <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
                       {allReady
@@ -531,7 +531,7 @@ export const SystemSetupModal: React.FC<{
                     </p>
                     <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800">
                       <div
-                        className={`h-full rounded-full transition-all ${allReady ? 'bg-emerald-400' : 'bg-amber-400'}`}
+                        className={`h-full rounded-full transition-[width,background-color] ${allReady ? 'bg-emerald-400' : 'bg-amber-400'}`}
                         style={{ width: `${readyPercent}%` }}
                       />
                     </div>
@@ -564,7 +564,7 @@ export const SystemSetupModal: React.FC<{
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-sm font-semibold text-ink">Exact word timing</h3>
                         <StatusPill ready={aligner.ready} optional />
-                        <span className="rounded bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300">
+                        <span className="rounded bg-amber-400/10 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300">
                           Recommended
                         </span>
                       </div>
@@ -584,7 +584,7 @@ export const SystemSetupModal: React.FC<{
                             <span className="font-mono text-slate-400">{alignerPercent}%</span>
                           </div>
                           <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-800">
-                            <div className="h-full rounded-full bg-amber-400 transition-all" style={{ width: `${alignerPercent}%` }} />
+                            <div className="h-full rounded-full bg-amber-400 transition-[width,background-color]" style={{ width: `${alignerPercent}%` }} />
                           </div>
                           <button
                             type="button"
@@ -607,7 +607,7 @@ export const SystemSetupModal: React.FC<{
                             <Download className="h-3.5 w-3.5" />
                             {pythonReady ? `Install exact word timing (${formatBytes(aligner.totalBytes)})` : 'Python 3 required'}
                           </button>
-                          <span className="text-[10px] text-slate-500">Works offline afterwards. Needs the Gemini key for the text.</span>
+                          <span className="text-[11px] text-slate-500">Works offline afterwards. Needs the Gemini key for the text.</span>
                         </div>
                       )}
                       {aligner.ready && (
@@ -630,7 +630,7 @@ export const SystemSetupModal: React.FC<{
                       <h3 className="text-sm font-semibold text-ink">Offline captions</h3>
                       <StatusPill ready={offlineReady && activeModelCached} />
                       {typeof status.freeDiskBytes === 'number' && (
-                        <span className="ml-auto flex items-center gap-1 text-[10px] text-slate-500">
+                        <span className="ml-auto flex items-center gap-1 text-[11px] text-slate-500">
                           <HardDrive className="h-3 w-3" /> {formatBytes(status.freeDiskBytes)} free
                         </span>
                       )}
@@ -678,7 +678,7 @@ export const SystemSetupModal: React.FC<{
                               <Icon className="h-4 w-4" />
                             </span>
                             <span
-                              className={`rounded-full px-2 py-0.5 text-[9px] font-semibold ${
+                              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                                 isPaused
                                   ? 'bg-amber-400/10 text-amber-300'
                                   : isActive
@@ -694,14 +694,14 @@ export const SystemSetupModal: React.FC<{
                           <div className="mt-2 flex flex-wrap items-center gap-1.5">
                             <span className="text-sm font-semibold text-ink">{meta.name}</span>
                             {option.id === 'large-v3-turbo' && (
-                              <span className="rounded bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300">
+                              <span className="rounded bg-amber-400/10 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300">
                                 Recommended
                               </span>
                             )}
                           </div>
-                          <p className="mt-0.5 text-[10px] leading-snug text-slate-400">{meta.tagline}</p>
+                          <p className="mt-0.5 text-[11px] leading-snug text-slate-400">{meta.tagline}</p>
                           <div className="mt-auto pt-2">
-                            <div className="flex items-center gap-1 text-[10px] text-slate-500">
+                            <div className="flex items-center gap-1 text-[11px] text-slate-500">
                               <HardDrive className="h-3 w-3" />
                               {option.cached
                                 ? `${formatBytes(option.totalBytes)} installed`
@@ -740,14 +740,14 @@ export const SystemSetupModal: React.FC<{
                             <p className="text-xs font-medium text-amber-100">{installStageLabel}</p>
                             <div className="flex items-center gap-2">
                               {installPercent !== null && (
-                                <span className="font-mono text-[10px] text-amber-200">{installPercent}%</span>
+                                <span className="font-mono text-[11px] text-amber-200">{installPercent}%</span>
                               )}
                               {install.stage === 'model' ? (
                                 <button
                                   type="button"
                                   onClick={() => void handlePause()}
                                   disabled={actionBusy}
-                                  className="inline-flex items-center gap-1 rounded-md border border-amber-400/30 bg-amber-400/10 px-2 py-1 text-[10px] font-medium text-amber-100 transition-colors hover:bg-amber-400/20 disabled:opacity-50"
+                                  className="inline-flex items-center gap-1 rounded-md border border-amber-400/30 bg-amber-400/10 px-2 py-1 text-[11px] font-medium text-amber-100 transition-colors hover:bg-amber-400/20 disabled:opacity-50"
                                   title="Pause the model download"
                                 >
                                   <Pause className="h-3 w-3" /> Pause
@@ -757,7 +757,7 @@ export const SystemSetupModal: React.FC<{
                                   type="button"
                                   onClick={() => void handleResume()}
                                   disabled={actionBusy}
-                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-400/30 bg-emerald-400/10 px-2 py-1 text-[10px] font-medium text-emerald-100 transition-colors hover:bg-emerald-400/20 disabled:opacity-50"
+                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-400/30 bg-emerald-400/10 px-2 py-1 text-[11px] font-medium text-emerald-100 transition-colors hover:bg-emerald-400/20 disabled:opacity-50"
                                   title="Resume the model download"
                                 >
                                   <Play className="h-3 w-3" /> Resume
@@ -765,7 +765,7 @@ export const SystemSetupModal: React.FC<{
                               ) : null}
                             </div>
                           </div>
-                          <p className="mt-0.5 break-all text-[10px] text-slate-400">{install.message}</p>
+                          <p className="mt-0.5 break-all text-[11px] text-slate-400">{install.message}</p>
                           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800">
                             {installPercent !== null ? (
                               <div
@@ -778,13 +778,13 @@ export const SystemSetupModal: React.FC<{
                           </div>
                           {install.stage === 'model' || install.stage === 'paused' ? (
                             install.totalBytes > 0 && (
-                              <div className="mt-1.5 flex justify-between gap-3 text-[10px] text-slate-500">
+                              <div className="mt-1.5 flex justify-between gap-3 text-[11px] text-slate-500">
                                 <span>{formatBytes(install.downloadedBytes)} downloaded</span>
                                 <span>{formatBytes(Math.max(0, install.totalBytes - install.downloadedBytes))} left</span>
                               </div>
                             )
                           ) : null}
-                          <p className="mt-1.5 text-[10px] text-slate-500">
+                          <p className="mt-1.5 text-[11px] text-slate-500">
                             {install.stage === 'paused'
                               ? 'Your progress is saved. Resume whenever you are ready.'
                               : install.stage === 'model'
@@ -798,7 +798,7 @@ export const SystemSetupModal: React.FC<{
                     <div className="mt-3 flex flex-col gap-2.5 rounded-lg border border-slate-800 bg-app p-3 sm:flex-row sm:items-center sm:justify-between">
                       <div className="min-w-0">
                         <p className="text-xs font-medium text-slate-100">{actionTitle}</p>
-                        <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">{actionHint}</p>
+                        <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{actionHint}</p>
                       </div>
                       {selectedIsActive && selectedCached && offlineReady ? (
                         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-400/20 bg-emerald-400/5 px-3 py-2 text-[11px] font-medium text-emerald-200">
@@ -830,7 +830,7 @@ export const SystemSetupModal: React.FC<{
                             href="https://www.python.org/downloads/windows/"
                             target="_blank"
                             rel="noreferrer"
-                            className="shrink-0 rounded border border-slate-700 px-2 py-1 text-[10px] text-slate-200 hover:bg-slate-800"
+                            className="shrink-0 rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
                           >
                             Get Python <ExternalLink className="ml-0.5 inline h-2.5 w-2.5" />
                           </a>
@@ -890,7 +890,7 @@ export const SystemSetupModal: React.FC<{
                           href="https://ffmpeg.org/download.html"
                           target="_blank"
                           rel="noreferrer"
-                          className="text-center text-[10px] text-slate-500 hover:text-slate-300"
+                          className="text-center text-[11px] text-slate-500 hover:text-slate-300"
                         >
                           Download manually <ExternalLink className="ml-0.5 inline h-2.5 w-2.5" />
                         </a>
@@ -935,7 +935,7 @@ export const SystemSetupModal: React.FC<{
         </div>
 
         <footer className="flex items-center justify-between gap-4 border-t border-slate-800 px-5 py-3 sm:px-6">
-          <p className="flex items-center gap-1.5 text-[10px] text-slate-500">
+          <p className="flex items-center gap-1.5 text-[11px] text-slate-500">
             <HardDriveDownload className="h-3.5 w-3.5" />
             Models are stored once under this Windows account.
           </p>

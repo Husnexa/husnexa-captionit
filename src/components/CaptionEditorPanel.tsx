@@ -17,6 +17,8 @@ import {
   BookMarked,
   Languages,
   Wrench,
+  MessageSquareText,
+  Eraser,
 } from 'lucide-react';
 import { MyWordsPanel } from './MyWordsPanel';
 import { TightenClipPanel } from './TightenClipPanel';
@@ -854,9 +856,9 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
         <div className="shrink-0 px-3 sm:px-4 py-2.5 bg-violet-500/5 border-b border-violet-500/20 space-y-2 max-h-48 overflow-y-auto">
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-semibold text-violet-300 flex items-center gap-1.5">
-              💬 Custom Captions Layer ({project.customCaptions!.length})
+              <MessageSquareText className="w-3.5 h-3.5" /> Custom Captions Layer ({project.customCaptions!.length})
             </span>
-            <span className="text-[10px] text-slate-400">Drag on stage or timeline</span>
+            <span className="text-[11px] text-slate-400">Drag on stage or timeline</span>
           </div>
           <div className="space-y-1.5">
             {project.customCaptions!.map((cc) => {
@@ -866,7 +868,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onSeek(cc.start)}
-                    className="text-[10px] font-mono text-violet-300 hover:underline shrink-0"
+                    className="text-[11px] font-mono text-violet-300 hover:underline shrink-0"
                     title="Jump to custom caption"
                   >
                     {cc.start.toFixed(1)}s–{cc.end.toFixed(1)}s
@@ -963,7 +965,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                   role="tab"
                   aria-selected={padGroup === g.id}
                   onClick={() => setPadGroup(g.id)}
-                  className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${
+                  className={`px-1.5 py-0.5 text-[11px] font-semibold rounded border ${
                     padGroup === g.id
                       ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
                       : 'border-slate-800 text-slate-400 hover:text-slate-200'
@@ -1162,7 +1164,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                       <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
                     </span>
                   )}
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-slate-500">
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-500">
                     {Math.max(0, cap.end - cap.start).toFixed(1)}s
                   </span>
                 </div>
@@ -1185,15 +1187,22 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                 {/* Row 1: Line Number, Start/End Timings & Simple Actions */}
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                   <div className="flex items-center gap-2 text-xs">
-                    <span
-                      className={`font-mono font-semibold px-2 py-0.5 rounded ${
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSeek(cap.start);
+                      }}
+                      title="Jump to this line in the video"
+                      aria-label={`Jump to line ${idx + 1} in the video`}
+                      className={`font-mono font-semibold px-2 min-h-6 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
                         isActive
                           ? 'bg-amber-500 text-on-accent'
-                          : 'bg-slate-800 text-slate-300'
+                          : 'bg-slate-800 text-slate-300 hover:text-ink'
                       }`}
                     >
                       #{idx + 1}
-                    </span>
+                    </button>
                     {cap.verseRef && (
                       <span
                         dir="rtl"
@@ -1212,7 +1221,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => handleNudge(cap.id, 'start', -0.1)}
-                        className="px-1 text-slate-400 hover:text-ink font-mono text-xs"
+                        className="px-1 min-w-6 min-h-6 text-slate-400 hover:text-ink font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded"
                         title="-0.1s"
                       >
                         −
@@ -1227,7 +1236,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => handleNudge(cap.id, 'start', 0.1)}
-                        className="px-1 text-slate-400 hover:text-ink font-mono text-xs"
+                        className="px-1 min-w-6 min-h-6 text-slate-400 hover:text-ink font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded"
                         title="+0.1s"
                       >
                         +
@@ -1243,7 +1252,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => handleNudge(cap.id, 'end', -0.1)}
-                        className="px-1 text-slate-400 hover:text-ink font-mono text-xs"
+                        className="px-1 min-w-6 min-h-6 text-slate-400 hover:text-ink font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded"
                         title="-0.1s"
                       >
                         −
@@ -1258,7 +1267,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => handleNudge(cap.id, 'end', 0.1)}
-                        className="px-1 text-slate-400 hover:text-ink font-mono text-xs"
+                        className="px-1 min-w-6 min-h-6 text-slate-400 hover:text-ink font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded"
                         title="+0.1s"
                       >
                         +
@@ -1274,10 +1283,10 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => handleCleanUrdu(cap.id)}
-                      className="px-2 py-1 text-[11px] font-medium bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded transition-colors"
+                      className="px-2 py-1 text-[11px] font-medium bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded transition-colors inline-flex items-center gap-1"
                       title="Remove tatweel (ـ) and normalize Urdu punctuation"
                     >
-                      Clean Urdu ✨
+                      <Eraser className="w-3 h-3" /> Clean Urdu
                     </button>
 
                     <button
@@ -1404,7 +1413,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                         return (
                           <div key={track} className="flex items-center gap-1.5">
                             <span
-                              className={`shrink-0 px-1.5 py-0.5 text-[10px] font-semibold rounded border ${
+                              className={`shrink-0 px-1.5 py-0.5 text-[11px] font-semibold rounded border ${
                                 activeTracks.includes(track)
                                   ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
                                   : 'border-slate-700 bg-panel text-slate-400'
@@ -1483,7 +1492,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleApplyWordChipEdit(false)}
-                                className="px-1.5 py-0.5 text-[10px] font-semibold bg-amber-500 text-on-accent rounded flex items-center gap-0.5"
+                                className="px-1.5 py-0.5 text-[11px] font-semibold bg-amber-500 text-on-accent rounded flex items-center gap-0.5"
                                 title="Save word in this line (Enter)"
                               >
                                 <Check className="w-3 h-3" />
@@ -1492,7 +1501,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleApplyWordChipEdit(true)}
-                                className="px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded"
+                                className="px-1.5 py-0.5 text-[11px] font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded"
                                 title="Replace this word in ALL lines of the song"
                               >
                                 All Lines
@@ -1501,7 +1510,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                                 type="button"
                                 aria-pressed={isEmphasized}
                                 onClick={() => handleToggleWordEmphasis(idx, wIdx)}
-                                className={`px-1.5 py-0.5 text-[10px] font-medium rounded border transition-colors flex items-center gap-0.5 ${
+                                className={`px-1.5 py-0.5 text-[11px] font-medium rounded border transition-colors flex items-center gap-0.5 ${
                                   isEmphasized
                                     ? 'bg-amber-500/25 text-amber-200 border-amber-400/60'
                                     : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-amber-500/40 hover:text-amber-200'
@@ -1524,7 +1533,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                                     .then((ok) => setMyWordNote(ok ? `Added ${word} to My words` : 'My words is full'))
                                     .catch(() => setMyWordNote('Could not save My words'));
                                 }}
-                                className="px-1.5 py-0.5 text-[10px] font-medium bg-sky-500/15 text-sky-300 border border-sky-500/40 rounded"
+                                className="px-1.5 py-0.5 text-[11px] font-medium bg-sky-500/15 text-sky-300 border border-sky-500/40 rounded"
                                 title={myWordNote || 'Add this spelling to My words, so the next transcription spells it this way'}
                               >
                                 {myWordNote.startsWith('Added') && myWordNote.includes(editingWordChip.value.trim()) ? 'In My words ✓' : '+ My words'}
@@ -1564,7 +1573,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                               }
                             >
                               {isEmphasized && (
-                                <span className="text-[10px] leading-none text-amber-300 shrink-0" aria-hidden="true">
+                                <span className="text-[11px] leading-none text-amber-300 shrink-0" aria-hidden="true">
                                   ★
                                 </span>
                               )}

@@ -331,7 +331,7 @@ export const StyleGallery: React.FC<{
           return (
             <div
               key={name}
-              className={`relative rounded-lg border transition-all ${
+              className={`relative rounded-lg border transition-colors ${
                 density === 'compact' ? 'p-1.5' : 'p-2'
               } ${
                 isSelected
@@ -550,7 +550,7 @@ export const StyleGallery: React.FC<{
             >
               <span>{name}</span>
               <span
-                className={`text-[9px] px-1 py-0.2 rounded-full ${
+                className={`text-[11px] px-1 py-0.2 rounded-full ${
                   category === name ? 'bg-black/20 text-on-accent font-bold' : 'bg-slate-700/60 text-slate-400'
                 }`}
               >
@@ -592,7 +592,7 @@ export const StyleGallery: React.FC<{
                 return (
                   <div
                     key={pack.id}
-                    className={`group relative rounded-lg border text-left transition-all ${
+                    className={`group relative rounded-lg border text-left transition-colors ${
                       density === 'compact' ? 'p-1.5' : 'p-2'
                     } ${
                       selected
@@ -650,13 +650,13 @@ export const StyleGallery: React.FC<{
 
                       {density === 'comfort' ? (
                         <>
-                          <p className="mt-0.5 line-clamp-1 text-[10px] leading-snug text-slate-400">{pack.hint}</p>
+                          <p className="mt-0.5 line-clamp-1 text-[11px] leading-snug text-slate-400">{pack.hint}</p>
                           {badges.length > 0 && (
                             <div className="mt-1 flex flex-wrap items-center gap-1">
                               {badges.map((b, idx) => (
                                 <span
                                   key={idx}
-                                  className="inline-flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-slate-700/60"
+                                  className="inline-flex items-center gap-0.5 text-[11px] font-medium px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-slate-700/60"
                                 >
                                   <span aria-hidden="true">{b.icon}</span>
                                   <span className="capitalize">{b.label}</span>
@@ -666,7 +666,7 @@ export const StyleGallery: React.FC<{
                           )}
                         </>
                       ) : (
-                        <p className="text-[10px] text-slate-400 truncate">{pack.category}</p>
+                        <p className="text-[11px] text-slate-400 truncate">{pack.category}</p>
                       )}
                     </button>
 
@@ -679,7 +679,7 @@ export const StyleGallery: React.FC<{
                         }}
                         title={isFav ? 'Remove from favorites' : 'Pin to favorites'}
                         aria-label={isFav ? `Unfavorite ${pack.name}` : `Favorite ${pack.name}`}
-                        className={`absolute right-2 top-2 rounded-full p-1 transition-all ${
+                        className={`absolute right-2 top-2 rounded-full p-1 transition-[color,background-color,opacity] ${
                           isFav
                             ? 'bg-black/75 text-amber-400 opacity-100'
                             : 'bg-black/55 text-slate-300 opacity-0 group-hover:opacity-100 hover:text-amber-300'

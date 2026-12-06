@@ -84,7 +84,7 @@ export const LanguageTracksBar: React.FC<LanguageTracksBarProps> = ({
   return (
     <div className={compact ? 'space-y-2' : 'space-y-1.5'}>
       <div className="flex flex-wrap items-center gap-1">
-        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mr-0.5">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 mr-0.5">
           Tracks
         </span>
         {visibleTrackButtons.map((track) => {
@@ -122,7 +122,7 @@ export const LanguageTracksBar: React.FC<LanguageTracksBarProps> = ({
         })}
 
         {isTranslating && (
-          <span className="inline-flex items-center gap-1 text-[10px] text-amber-300 ml-1">
+          <span className="inline-flex items-center gap-1 text-[11px] text-amber-300 ml-1">
             <Loader2 className="w-3 h-3 animate-spin" />
             {translatingLabel || 'Translating…'}
           </span>
@@ -140,7 +140,7 @@ export const LanguageTracksBar: React.FC<LanguageTracksBarProps> = ({
               onClick={() => applyTracks(preset.tracks)}
               aria-pressed={active}
               title={preset.label}
-              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors disabled:opacity-50 ${
+              className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50 ${
                 active
                   ? 'border-amber-400 bg-amber-500 text-on-accent font-semibold'
                   : 'border-slate-700/90 bg-panel text-slate-300 hover:border-slate-500'
@@ -153,7 +153,7 @@ export const LanguageTracksBar: React.FC<LanguageTracksBarProps> = ({
       </div>
 
       {missingActive.length > 0 && !onRequestTranslate && (
-        <p className="text-[10px] text-amber-300/90">
+        <p className="text-[11px] text-amber-300/90">
           Selected {missingActive.map((t) => CAPTION_TRACK_LABELS[t].label).join(' / ')} track has no lines yet — open the{' '}
           <strong>Captions</strong> tab toolbar to auto-translate it.
         </p>

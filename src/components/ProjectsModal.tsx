@@ -312,7 +312,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
           <div>
             <div className="flex items-center gap-2 text-amber-400">
               <FolderOpen className="h-4 w-4" />
-              <span className="text-[10px] font-semibold uppercase tracking-[0.16em]">Projects</span>
+              <span className="text-[11px] font-semibold uppercase tracking-[0.16em]">Projects</span>
             </div>
             <h2 id="projects-title" className="mt-1 text-xl font-semibold text-ink">Your saved clips</h2>
             <p className="mt-1 text-xs text-slate-400">Clips and caption edits are saved automatically and are here next time you open the app.</p>
@@ -479,9 +479,9 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                           ) : (
                             <div className="flex flex-wrap items-center gap-2">
                               <h3 className="truncate text-sm font-medium text-ink" title={job.title}>{job.title}</h3>
-                              {isActive && <span className="rounded-full bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300">Open now</span>}
+                              {isActive && <span className="rounded-full bg-amber-400/10 px-2 py-0.5 text-[11px] font-semibold text-amber-300">Open now</span>}
                               {missing && (
-                                <span className="rounded-full bg-rose-400/10 px-2 py-0.5 text-[10px] font-semibold text-rose-300" title="The video file is gone, so only the captions remain.">
+                                <span className="rounded-full bg-rose-400/10 px-2 py-0.5 text-[11px] font-semibold text-rose-300" title="The video file is gone, so only the captions remain.">
                                   Video file missing
                                 </span>
                               )}

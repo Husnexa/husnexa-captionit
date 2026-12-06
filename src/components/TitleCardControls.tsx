@@ -44,7 +44,7 @@ const Swatches: React.FC<{ colors: string[]; value: string; onChange: (hex: stri
         aria-label={ariaLabel}
         className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
       />
-      <span className="text-[10px] text-slate-300 font-bold">#</span>
+      <span className="text-[11px] text-slate-300 font-bold">#</span>
     </label>
   </div>
 );
@@ -150,7 +150,7 @@ export const TitleCardControls: React.FC<TitleCardControlsProps> = ({
                 <Move className="w-3.5 h-3.5 text-amber-400" />
                 <span>Bar &amp; Position</span>
               </span>
-              <span className="text-[10px] text-slate-400 font-normal">
+              <span className="text-[11px] text-slate-400 font-normal">
                 {barOn ? 'Bar On' : 'Bar Off'} · {Math.round(posX * 100)}%, {Math.round(posY * 100)}%
               </span>
             </summary>

@@ -9,7 +9,8 @@ import {
   CheckCircle2,
   Loader2,
   AlertCircle,
-  Sparkles,
+  SlidersHorizontal,
+  Wand2,
   Subtitles,
   FolderOpen,
   Clapperboard,
@@ -1350,7 +1351,7 @@ export default function App() {
           isFocusMode
             ? 'flex flex-col p-2 sm:p-4 max-w-5xl'
             : 'grid grid-cols-1 lg:grid-cols-[minmax(0,var(--stage-pct))_auto_minmax(0,1fr)] gap-4 lg:gap-x-1 p-3 sm:p-4 max-w-[1600px]'
-        } w-full mx-auto overflow-hidden transition-all duration-200`}
+        } w-full mx-auto overflow-hidden transition-[max-width,width,padding] duration-200`}
       >
         {/* Left: Video Preview Stage */}
         <div className="h-[500px] sm:h-[560px] lg:h-full min-h-0 flex flex-col overflow-hidden relative">
@@ -1464,7 +1465,7 @@ export default function App() {
                     onClick={() => {
                       setActiveTab(lastCaptionTab);
                     }}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       activeTab === 'captions' || activeTab === 'emojis'
                         ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
@@ -1474,7 +1475,7 @@ export default function App() {
                     <Subtitles className="w-3.5 h-3.5" />
                     <span>Captions &amp; Script</span>
                     <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                      className={`text-[11px] px-1.5 py-0.2 rounded-full font-bold ${
                         activeTab === 'captions' || activeTab === 'emojis'
                           ? 'bg-black/25 text-on-accent'
                           : 'bg-slate-800 text-slate-400'
@@ -1488,7 +1489,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('templates')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       activeTab === 'templates'
                         ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
@@ -1498,7 +1499,7 @@ export default function App() {
                     <Palette className="w-3.5 h-3.5" />
                     <span>Templates</span>
                     <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                      className={`text-[11px] px-1.5 py-0.2 rounded-full font-bold ${
                         activeTab === 'templates'
                           ? 'bg-black/25 text-on-accent'
                           : 'bg-slate-800 text-slate-400'
@@ -1514,14 +1515,14 @@ export default function App() {
                     onClick={() => {
                       setActiveTab(lastVisualTab);
                     }}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       activeTab === 'style' || activeTab === 'effects' || activeTab === 'brand'
                         ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
                     }`}
                     title="Urdu typography, layout, color grading, visual effects, and brand intro (Shortcut: 3)"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
                     <span>Style &amp; FX</span>
                   </button>
 
@@ -1529,7 +1530,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('media')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                       activeTab === 'media'
                         ? 'bg-amber-500 text-on-accent font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
@@ -1559,7 +1560,7 @@ export default function App() {
                       setActiveTab('style');
                       setLastVisualTab('style');
                     }}
-                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-all ${
+                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-colors ${
                       activeTab === 'style'
                         ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -1574,13 +1575,13 @@ export default function App() {
                       setActiveTab('effects');
                       setLastVisualTab('effects');
                     }}
-                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-all ${
+                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-colors ${
                       activeTab === 'effects'
                         ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
                     }`}
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <Wand2 className="w-3.5 h-3.5 text-amber-400" />
                     <span>Video Effects</span>
                   </button>
                   <button
@@ -1589,7 +1590,7 @@ export default function App() {
                       setActiveTab('brand');
                       setLastVisualTab('brand');
                     }}
-                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-all ${
+                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-colors ${
                       activeTab === 'brand'
                         ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -1609,7 +1610,7 @@ export default function App() {
                       setActiveTab('captions');
                       setLastCaptionTab('captions');
                     }}
-                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-all ${
+                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-colors ${
                       activeTab === 'captions'
                         ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -1624,7 +1625,7 @@ export default function App() {
                       setActiveTab('emojis');
                       setLastCaptionTab('emojis');
                     }}
-                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-all ${
+                    className={`px-2.5 py-1 text-xs rounded-md font-medium flex items-center gap-1.5 transition-colors ${
                       activeTab === 'emojis'
                         ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold shadow-sm'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'

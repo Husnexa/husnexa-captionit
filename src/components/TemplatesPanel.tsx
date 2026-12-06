@@ -302,11 +302,11 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
                 <span className="text-xs font-bold text-ink truncate">
                   {activePack?.name ?? activeCustomName ?? 'Custom Look'}
                 </span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-500/15 text-amber-300 font-medium shrink-0">
+                <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-amber-500/15 text-amber-300 font-medium shrink-0">
                   {activePack ? activePack.category : activeCustomEntry ? 'My Template' : 'Edited'}
                 </span>
               </div>
-              <p className="text-[10px] text-slate-400 truncate">
+              <p className="text-[11px] text-slate-400 truncate">
                 {activePack?.hint ?? 'Tweak look details below or save as your own template.'}
               </p>
             </div>
@@ -472,7 +472,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
                       }`}
                     />
                   ))}
-                  <label className="relative inline-flex items-center justify-center w-5 h-5 rounded-full border border-slate-700 bg-panel cursor-pointer text-[9px] text-slate-300 font-bold overflow-hidden">
+                  <label className="relative inline-flex items-center justify-center w-5 h-5 rounded-full border border-slate-700 bg-panel cursor-pointer text-[11px] text-slate-300 font-bold overflow-hidden">
                     <input
                       type="color"
                       value={/^#[0-9a-f]{6}$/i.test(ov.captionColor) ? ov.captionColor : '#ffffff'}
@@ -502,7 +502,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
                       }`}
                     />
                   ))}
-                  <label className="relative inline-flex items-center justify-center w-5 h-5 rounded-full border border-slate-700 bg-panel cursor-pointer text-[9px] text-slate-300 font-bold overflow-hidden">
+                  <label className="relative inline-flex items-center justify-center w-5 h-5 rounded-full border border-slate-700 bg-panel cursor-pointer text-[11px] text-slate-300 font-bold overflow-hidden">
                     <input
                       type="color"
                       value={/^#[0-9a-f]{6}$/i.test(ov.accentColor) ? ov.accentColor : '#facc15'}
@@ -548,7 +548,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
                       }`}
                     />
                   ))}
-                  <label className="relative inline-flex items-center justify-center w-5 h-5 rounded-full border border-slate-700 bg-panel cursor-pointer text-[9px] text-slate-300 font-bold overflow-hidden">
+                  <label className="relative inline-flex items-center justify-center w-5 h-5 rounded-full border border-slate-700 bg-panel cursor-pointer text-[11px] text-slate-300 font-bold overflow-hidden">
                     <input
                       type="color"
                       value={/^#[0-9a-f]{6}$/i.test(ov.bannerColor || '') ? ov.bannerColor! : '#ffffff'}
@@ -599,7 +599,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
               <details className="p-2.5 rounded-lg bg-panel border border-slate-800">
                 <summary className="text-xs font-medium text-slate-200 cursor-pointer select-none flex items-center justify-between">
                   <span>Banner Sizing &amp; Extras</span>
-                  <span className="text-[10px] text-slate-400 font-normal">
+                  <span className="text-[11px] text-slate-400 font-normal">
                     {Math.round((ov.bannerOpacity ?? defaultOpacity) * 100)}% opacity · {Math.round(ov.bannerPadding ?? defaultPad)}px pad
                   </span>
                 </summary>
@@ -700,7 +700,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
                             bannerQuoteGap: undefined,
                           })
                         }
-                        className="text-[10px] text-amber-400 hover:underline"
+                        className="text-[11px] text-amber-400 hover:underline"
                       >
                         Reset banner sizing
                       </button>
@@ -741,7 +741,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
                           <button
                             type="button"
                             onClick={() => updateStyle({ captionBadge: undefined })}
-                            className="text-[10px] text-amber-400 hover:underline"
+                            className="text-[11px] text-amber-400 hover:underline"
                           >
                             Sync to gap emojis
                           </button>
@@ -762,7 +762,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
                                 key={set.label}
                                 type="button"
                                 onClick={() => updateStyle({ captionBadge: set.emojis })}
-                                className={`px-1.5 py-0.5 text-[10px] rounded border ${
+                                className={`px-1.5 py-0.5 text-[11px] rounded border ${
                                   resolveBannerBadge(style) === set.emojis
                                     ? 'border-amber-500 bg-amber-500/15 text-amber-200'
                                     : 'border-slate-700 bg-panel text-slate-300'
@@ -819,7 +819,7 @@ export const TemplatesPanel: React.FC<TemplatesPanelProps> = ({
             <button
               type="button"
               onClick={handleResetScope}
-              className="text-[10px] text-amber-400 hover:underline font-medium"
+              className="text-[11px] text-amber-400 hover:underline font-medium"
             >
               Select all
             </button>

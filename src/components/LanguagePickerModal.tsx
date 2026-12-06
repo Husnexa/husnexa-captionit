@@ -193,9 +193,9 @@ export const LanguagePickerModal: React.FC<{
                 Caption languages to include
               </span>
               {(choice === 'quran' || choice === 'ar-dua') ? arabicTracks.includes('en') && (
-                <span className="text-[10px] text-amber-300">Auto-translates English</span>
+                <span className="text-[11px] text-amber-300">Auto-translates English</span>
               ) : speechOutputMode !== 'source' && (
-                <span className="text-[10px] text-amber-300">
+                <span className="text-[11px] text-amber-300">
                   Auto-translates {choice === 'en' ? 'Urdu' : 'English'}
                 </span>
               )}
