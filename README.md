@@ -67,6 +67,12 @@ It builds the installer, pushes the version bump and creates a GitHub Release wi
 
 React 19, TypeScript, Tailwind CSS 4 and Vite on the front end; an Express server for transcription, alignment and media work; Electron with `electron-builder` and `electron-updater` for the Windows app; WebCodecs and ffmpeg for export. A deeper architecture guide is in [CLAUDE.md](CLAUDE.md), and design notes are in [docs/](docs/).
 
+## License
+
+The code in this repository is released under the [MIT License](LICENSE). You may use, copy, modify and distribute it, including commercially, as long as the copyright notice and licence text stay with it. The software is provided "as is", without warranty.
+
+Bundled third-party material keeps its own licence: the Quran text and translation (see [public/quran/README.md](public/quran/README.md)), the UI and caption fonts (SIL Open Font License), and the MediaPipe face-detector model (Apache-2.0).
+
 ## Author
 
 Made by **M.Husnan**.
