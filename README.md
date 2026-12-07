@@ -2,6 +2,10 @@
 
 **A local-first captioning studio for Urdu, Punjabi and Arabic videos.** Drop in a clip, get word-timed captions in proper right-to-left Nastaliq, style them with one click, and save an MP4 that is ready for TikTok, Reels or Shorts.
 
+[![CI](https://github.com/Husnexa/husnexa-captionit/actions/workflows/ci.yml/badge.svg)](https://github.com/Husnexa/husnexa-captionit/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/Husnexa/husnexa-captionit)](https://github.com/Husnexa/husnexa-captionit/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/Husnexa/husnexa-captionit)](LICENSE)
+
 [**Download for Windows**](https://github.com/Husnexa/husnexa-captionit/releases/latest) · [Features](#features) · [Run from source](#run-from-source) · [Build the installer](#build-the-installer)
 
 ![The editor: video stage, caption lines and the layered timeline](docs/screenshots/02-editor.png)
@@ -66,6 +70,10 @@ It builds the installer, pushes the version bump and creates a GitHub Release wi
 ## Tech
 
 React 19, TypeScript, Tailwind CSS 4 and Vite on the front end; an Express server for transcription, alignment and media work; Electron with `electron-builder` and `electron-updater` for the Windows app; WebCodecs and ffmpeg for export. A deeper architecture guide is in [CLAUDE.md](CLAUDE.md), and design notes are in [docs/](docs/).
+
+## Contributing and support
+
+Bug reports and ideas go to [Issues](https://github.com/Husnexa/husnexa-captionit/issues/new/choose); see [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Report security problems privately as described in [SECURITY.md](SECURITY.md). Changes per version are in the [changelog](CHANGELOG.md).
 
 ## License
 
