@@ -10,6 +10,8 @@
 
 ![The editor: video stage, caption lines and the layered timeline](docs/screenshots/02-editor.png)
 
+![Captionit demo](docs/screenshots/demo.gif)
+
 ## Features
 
 - **Captions that follow the voice.** Gemini writes the text; a forced aligner (MMS) measures when every word is spoken. Lines it is unsure about are flagged "rough timing" so you know what to check. Works offline too with Whisper.
