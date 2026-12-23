@@ -2,6 +2,12 @@
 
 All notable changes to Husnexa Captionit. Versions are published as [GitHub Releases](https://github.com/Husnexa/husnexa-captionit/releases). Older history is in the git log.
 
+## 1.2.49
+
+### Added
+- Soft original music with the opening animation, timed to the clapper. It fades out when the opening ends or is skipped.
+- The logo in the top bar claps lightly every four seconds. Nothing runs in between, and it is off in hidden windows and with `prefers-reduced-motion`.
+
 ## 1.2.48
 
 - Maintenance release used to verify the in-app update path from 1.2.47.

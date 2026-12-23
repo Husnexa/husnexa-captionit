@@ -8,9 +8,9 @@
 
 [**Download for Windows**](https://github.com/Husnexa/husnexa-captionit/releases/latest) · [Features](#features) · [Run from source](#run-from-source) · [Build the installer](#build-the-installer)
 
-![The editor: video stage, caption lines and the layered timeline](docs/screenshots/02-editor.png)
+![Captionit demo: the opening animation, then captions, templates and the timeline](docs/screenshots/demo.gif)
 
-![Captionit demo](docs/screenshots/demo.gif)
+![The editor: video stage, caption lines and the layered timeline](docs/screenshots/02-editor.png)
 
 ## Features
 

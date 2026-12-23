@@ -7,6 +7,9 @@ const HOLD_MS = 2600;
 const EXIT_MS = 400;
 /** Start anyway if the logo has not loaded by then. */
 const LOAD_TIMEOUT_MS = 1500;
+/** Music timed to the animation (the clapper shuts at 0.52 s); made by scripts/make-intro-music.py. */
+const MUSIC_SRC = '/audio/intro.mp3';
+const MUSIC_VOLUME = 0.6;
 
 type Phase = 'wait' | 'enter' | 'exit' | 'done';
 
@@ -22,6 +25,7 @@ export const SplashIntro: React.FC = () => {
     return 'wait';
   });
   const timers = useRef<number[]>([]);
+  const music = useRef<HTMLAudioElement | null>(null);
 
   const later = useCallback((fn: () => void, ms: number) => {
     timers.current.push(window.setTimeout(fn, ms));
@@ -47,6 +51,30 @@ export const SplashIntro: React.FC = () => {
     return () => window.clearTimeout(fallback);
   }, [phase]);
 
+  // Music: loads while waiting, starts with the animation and fades with the splash (also when skipped).
+  useEffect(() => {
+    if (phase === 'wait' && !music.current) {
+      const audio = new Audio(MUSIC_SRC);
+      audio.preload = 'auto';
+      audio.volume = MUSIC_VOLUME;
+      music.current = audio;
+    }
+    const audio = music.current;
+    if (!audio) return;
+    if (phase === 'enter') {
+      // A normal browser blocks sound before the first click; the splash then simply plays silently.
+      audio.play().catch(() => {});
+    }
+    if (phase === 'exit') {
+      const startedAt = performance.now();
+      const fade = window.setInterval(() => {
+        audio.volume = MUSIC_VOLUME * Math.max(0, 1 - (performance.now() - startedAt) / EXIT_MS);
+      }, 20);
+      return () => window.clearInterval(fade);
+    }
+    if (phase === 'done') audio.pause();
+  }, [phase]);
+
   // Hold, then fade out.
   useEffect(() => {
     if (phase === 'enter') later(exit, HOLD_MS);
@@ -54,7 +82,13 @@ export const SplashIntro: React.FC = () => {
   }, [phase, later, exit]);
 
   // Clear every timer on unmount.
-  useEffect(() => () => timers.current.forEach((id) => window.clearTimeout(id)), []);
+  useEffect(
+    () => () => {
+      timers.current.forEach((id) => window.clearTimeout(id));
+      music.current?.pause();
+    },
+    [],
+  );
 
   // Esc / Enter / Space skip the splash, without reaching the studio's shortcuts (Space = play).
   useEffect(() => {
