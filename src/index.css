@@ -622,7 +622,7 @@ html.dark .ucs-splash-track {
 
 .ucs-splash-bar {
   transform-origin: left center;
-  animation: ucs-splash-bar-fill 1.9s cubic-bezier(0.45, 0, 0.25, 1) 0.6s both;
+  animation: ucs-splash-bar-fill 2.8s cubic-bezier(0.45, 0, 0.25, 1) 0.6s both;
 }
 
 /* Held on the first frame (hidden, thanks to fill-mode "both") until SplashIntro adds .ucs-splash-play. */

@@ -54,6 +54,7 @@ import { HomeScreen } from './components/HomeScreen';
 import { APP_NAME, BrandWordmark } from './components/BrandMark';
 import { SplashIntro } from './components/SplashIntro';
 import { ShortcutsModal } from './components/ShortcutsModal';
+import { filesNeeded, mergeImportedProject } from './utils/projectImport';
 import { OfflineIndicator, ProjectFileModal } from './components/ProjectFileModal';
 import {
   ExportStep,
@@ -129,6 +130,35 @@ function formatResetTime(iso: string): string {
   const at = iso ? new Date(iso) : null;
   if (!at || Number.isNaN(at.getTime())) return 'tomorrow';
   return at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+/** Same limit as MAX_MEDIA_BYTES in server.ts. */
+const MAX_UPLOAD_BYTES = 2 * 1024 ** 3;
+
+declare global {
+  interface Window {
+    /** Saves waiting edits and says what is still running (called by electron-main.cjs before closing). */
+    ucsBeforeClose?: () => Promise<{ saved: boolean; busy: string }>;
+  }
+}
+
+/** Length and size as the built-in player sees them, or null when it cannot open the file. */
+function probeInPlayer(file: File): Promise<{ duration: number; width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    const finish = (result: { duration: number; width: number; height: number } | null) => {
+      window.clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      resolve(result);
+    };
+    const timer = window.setTimeout(() => finish(null), 20_000);
+    video.preload = 'metadata';
+    video.onloadedmetadata = () =>
+      finish({ duration: Number.isFinite(video.duration) ? video.duration : 0, width: video.videoWidth, height: video.videoHeight });
+    video.onerror = () => finish(null);
+    video.src = url;
+  });
 }
 
 export default function App() {
@@ -233,6 +263,9 @@ export default function App() {
   const saveSequenceRef = useRef<Map<string, number>>(new Map());
   // Latest unsaved project per clip, so a retry or a window close never loses an edit.
   const pendingSavesRef = useRef<Map<string, CaptionsProject>>(new Map());
+  /** The running upload and the project being captioned, for the Cancel button. */
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const transcribingJobRef = useRef<string | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [isProjectsOpen, setIsProjectsOpen] = useState<boolean>(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
@@ -428,11 +461,13 @@ export default function App() {
     const flush = () => {
       for (const [jobId, project] of pendingSavesRef.current) {
         try {
+          const body = JSON.stringify({ project });
           void fetch(`/api/jobs/${jobId}/captions`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ project }),
-            keepalive: true,
+            body,
+            // Browsers refuse keepalive bodies over 64 KB; the desktop app saves through ucsBeforeClose instead
+            keepalive: body.length < 20_000,
           }).catch(() => {});
         } catch {}
       }
@@ -447,6 +482,53 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
+
+  // The desktop app asks this before it closes or installs an update (electron-main.cjs)
+  useEffect(() => {
+    window.ucsBeforeClose = async () => {
+      let saved = true;
+      for (const [jobId, project] of [...pendingSavesRef.current]) {
+        try {
+          const res = await fetch(`/api/jobs/${jobId}/captions`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ project }),
+          });
+          if (!res.ok) throw new Error();
+          if (pendingSavesRef.current.get(jobId) === project) pendingSavesRef.current.delete(jobId);
+        } catch {
+          saved = false;
+        }
+      }
+      const busy = isUploading
+        ? 'A video is still being added.'
+        : isTranscribing
+          ? 'Captions are still being written.'
+          : exportState.recording || exportState.converting
+            ? 'Your video is still being saved.'
+            : '';
+      return { saved, busy };
+    };
+    return () => {
+      delete window.ucsBeforeClose;
+    };
+  }, [isUploading, isTranscribing, exportState.recording, exportState.converting]);
+
+  // Captions and Save Video both need FFmpeg: on a new computer, open System setup right away
+  const ffmpegCheckedRef = useRef(false);
+  useEffect(() => {
+    if (!jobsLoaded || tourOpen || ffmpegCheckedRef.current) return;
+    ffmpegCheckedRef.current = true;
+    fetch('/api/system/ffmpeg')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((status) => {
+        if (status?.installed !== false) return;
+        setIsSystemSetupOpen(true);
+        showMessage('FFmpeg is not installed yet. The app needs it to write captions and save videos.', 'error');
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobsLoaded, tourOpen]);
 
   /** Shows or hides the built-in sample clips. Hiding them while one is open moves to your newest clip. */
   const changeHideSamples = (hide: boolean) => {
@@ -622,6 +704,18 @@ export default function App() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ project: sentProject }),
           });
+          if (res.status === 404 || res.status === 413) {
+            // Trying again cannot help: the project is gone, or too big to save
+            if (saveSequenceRef.current.get(jobId) !== sequence) return;
+            setSaveState('error');
+            showMessage(
+              res.status === 404
+                ? 'This project no longer exists, so your last changes were not saved.'
+                : 'This project is too big to save. A large logo picture is the usual reason: use a smaller one.',
+              'error'
+            );
+            return;
+          }
           if (!res.ok) throw new Error(`save failed (${res.status})`);
           const updatedJob = (await res.json()) as JobRecord;
           if (!updatedJob?.id) throw new Error('save returned no clip');
@@ -632,9 +726,9 @@ export default function App() {
           setJobs((prev) =>
             prev.map((j) => {
               if (j.id !== jobId) return j;
-              // If the user edited again after this request was sent, keep the newer local project.
-              const project = j.project === sentProject ? updatedJob.project : j.project;
-              return { ...j, ...updatedJob, project };
+              // Always keep the project on screen: the server tidies spaces in the text it stores, and
+              // taking that back would delete the space just typed and move the cursor.
+              return { ...j, ...updatedJob, project: j.project };
             })
           );
         } catch {
@@ -888,6 +982,7 @@ export default function App() {
   ) => {
     setRunningLanguage(language);
     setIsTranscribing(true);
+    transcribingJobRef.current = jobId;
     setSseStatus(null);
     // The server makes captions from the project it has, so send any edit still waiting to be saved
     // (e.g. footage or a voice-over just added).
@@ -915,6 +1010,10 @@ export default function App() {
         }),
       });
       const data = await res.json();
+      if (data.cancelled) {
+        showMessage(data.error);
+        return;
+      }
       if (!res.ok) throw new Error(data.error || 'Transcription failed');
       if (!Array.isArray(data.project?.captions) || data.project.captions.length === 0) {
         throw new Error(data.statusMessage || 'Transcription returned no captions. Check your ASR setup and try again.');
@@ -934,11 +1033,24 @@ export default function App() {
         data.statusMessage || `${data.project.captions.length} captions are ready.`
       );
     } catch (err: any) {
-      showMessage(err?.message || 'Could not transcribe audio', 'error');
+      const message = String(err?.message || 'Could not transcribe audio');
+      showMessage(message, 'error');
+      // Something still has to be installed or a key added: take the person there
+      if (message.includes('System setup')) setIsSystemSetupOpen(true);
     } finally {
       setIsTranscribing(false);
+      transcribingJobRef.current = null;
       // The free Gemini tier has a daily limit, so keep the counter in the bar current.
       refreshGeminiUsage();
+    }
+  };
+
+  /** Cancel on the progress card: stops the upload, or the caption run (the video stays). */
+  const cancelCurrentWork = () => {
+    if (transcribingJobRef.current) {
+      void fetch(`/api/jobs/${transcribingJobRef.current}/cancel-transcribe`, { method: 'POST' }).catch(() => {});
+    } else {
+      uploadAbortRef.current?.abort();
     }
   };
 
@@ -949,8 +1061,19 @@ export default function App() {
     return processFiles(Array.from(fileList));
   };
 
-  const processFiles = async (files: File[]) => {
-    if (files.length === 0) return;
+  const processFiles = async (chosen: File[]) => {
+    const files = chosen.filter((file) => file.size <= MAX_UPLOAD_BYTES);
+    const tooBig = chosen.find((file) => file.size > MAX_UPLOAD_BYTES);
+    if (tooBig) {
+      showMessage(
+        `${tooBig.name} is ${(tooBig.size / 1024 ** 3).toFixed(1)} GB. The largest file the app can take is 2 GB: make it smaller or cut it into parts first.`,
+        'error'
+      );
+    }
+    if (files.length === 0) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     // Ask what is in the video first: it decides how the captions are written
     const answer = await askLanguage(
       'upload',
@@ -970,16 +1093,15 @@ export default function App() {
 
     for (const file of files) {
       try {
-        const probeDuration = await new Promise<number>((resolve) => {
-          const tempVideo = document.createElement('video');
-          tempVideo.preload = 'metadata';
-          tempVideo.onloadedmetadata = () => {
-            URL.revokeObjectURL(tempVideo.src);
-            resolve(Number.isFinite(tempVideo.duration) ? tempVideo.duration : 42.0);
-          };
-          tempVideo.onerror = () => resolve(42.0);
-          tempVideo.src = URL.createObjectURL(file);
-        });
+        const probe = await probeInPlayer(file);
+        if (
+          !probe &&
+          !window.confirm(
+            `The preview cannot play "${file.name}": this kind of file is not supported.\n\nCaptions can still be written, but the picture may stay black here. Converting it to MP4 first works best.\n\nAdd it anyway?`
+          )
+        ) {
+          continue;
+        }
 
         const settings = await fetch('/api/app-settings').then((r) => (r.ok ? r.json() : null)).catch(() => null);
         const defaultAspect =
@@ -998,15 +1120,23 @@ export default function App() {
         const formData = new FormData();
         formData.append('video', file);
         formData.append('title', file.name);
-        formData.append('duration', String(probeDuration));
+        // The server reads length and size from the file itself; these are what the player saw
+        if (probe?.duration) formData.append('duration', String(probe.duration));
+        if (probe?.width && probe.height) {
+          formData.append('nativeWidth', String(probe.width));
+          formData.append('nativeHeight', String(probe.height));
+        }
         formData.append('asrProvider', answer.engine);
         formData.append('language', language);
         formData.append('aspect', defaultAspect);
         formData.append('credit', defaultCredit);
 
+        const abort = new AbortController();
+        uploadAbortRef.current = abort;
         const res = await fetch('/api/jobs', {
           method: 'POST',
           body: formData,
+          signal: abort.signal,
         });
         const data = await res.json();
         if (!res.ok) {
@@ -1023,7 +1153,13 @@ export default function App() {
         const provider = pickProviderForRun(answer.engine);
         if (provider) await runTranscriptionForJob(createdJob.id, provider, language, answer.captionTracks);
       } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          showMessage('Upload cancelled.');
+          break;
+        }
         showMessage(err?.message || 'Upload failed', 'error');
+      } finally {
+        uploadAbortRef.current = null;
       }
     }
 
@@ -1975,6 +2111,7 @@ export default function App() {
       </div>
 
       <ProgressOverlay
+        onCancel={cancelCurrentWork}
         visible={isUploading || isTranscribing}
         uploading={isUploading && !isTranscribing}
         stage={isTranscribing
@@ -2144,9 +2281,24 @@ export default function App() {
         onClose={() => setIsProjectFileOpen(false)}
         jobTitle={activeJob.title}
         project={activeJob.project}
-        onImportProject={(importedProject, fileName) => {
-          handleUpdateProject(importedProject);
-          showMessage(`Loaded project "${fileName}" (${importedProject.captions.length} Urdu lines).`);
+        importBlocked={
+          showWelcome || activeJob.sampleType ? 'First upload or open the video this backup belongs to' : null
+        }
+        onImportProject={async (importedProject, fileName) => {
+          const here = new Set<string>();
+          await Promise.all(
+            filesNeeded(importedProject).map(async (file) => {
+              const res = await fetch(`/media/${encodeURIComponent(file)}`, { method: 'HEAD' }).catch(() => null);
+              // A missing file is answered with the app's own page
+              if (res?.ok && !res.headers.get('content-type')?.startsWith('text/html')) here.add(file);
+            })
+          );
+          const { project, droppedMedia } = mergeImportedProject(activeProjectRef.current, importedProject, here);
+          handleUpdateProject(project);
+          showMessage(
+            `Loaded "${fileName}" (${importedProject.captions.length} lines).` +
+              (droppedMedia ? ' Its added footage and music are not on this computer, so they were left out.' : '')
+          );
         }}
       />
     </div>

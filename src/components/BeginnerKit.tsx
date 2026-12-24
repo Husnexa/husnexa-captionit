@@ -105,7 +105,8 @@ export const ProgressOverlay: React.FC<{
   videoDurationSec?: number;
   /** The language being written, e.g. "Quran Tilawat" (left out = Urdu/Punjabi). */
   languageName?: string;
-}> = ({ visible, uploading, stage, message, progress, videoDurationSec = 30, languageName }) => {
+  onCancel: () => void;
+}> = ({ visible, uploading, stage, message, progress, videoDurationSec = 30, languageName, onCancel }) => {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [stageElapsedSec, setStageElapsedSec] = useState(0);
   const startedAtRef = useRef<number | null>(null);
@@ -225,7 +226,16 @@ export const ProgressOverlay: React.FC<{
             );
           })}
         </ol>
-        <p className="mt-4 text-center text-[11px] text-slate-500">The remaining time is an estimate and may change with clip length and connection speed.</p>
+        <div className="mt-4 text-center">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-lg border border-slate-700 px-4 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+          >
+            {uploading ? 'Cancel upload' : 'Stop'}
+          </button>
+        </div>
+        <p className="mt-3 text-center text-[11px] text-slate-500">The remaining time is an estimate and may change with clip length and connection speed.</p>
       </div>
     </div>
   );

@@ -2,6 +2,29 @@
 
 All notable changes to Husnexa Captionit. Versions are published as [GitHub Releases](https://github.com/Husnexa/husnexa-captionit/releases). Older history is in the git log.
 
+## 1.2.50
+
+### Fixed
+- Typing a space in a caption and pausing no longer deletes the space or moves the cursor.
+- Typing a start or end time no longer disturbs the neighbouring captions, and Undo restores them.
+- Opening a project file asks first, keeps the open project's own video, and brings back every setting (logo, music and voice levels, added titles, mirror and more).
+- Files the player cannot open (such as AVI) are announced before they are added, and their real length is read from the file.
+- Closing the app or installing an update saves the last edit first, and asks when an upload, caption run or video export is still going. Helper programs stop with the app.
+- Long videos: export mixes the sound in pieces, keeps its frames while it runs and checks for free disk space; offline captions get more time.
+- A deleted project cannot come back, and a font upload cannot replace a font that came with the app.
+
+### Added
+- Cancel upload / Stop button on the progress card.
+- System setup opens by itself when FFmpeg is missing or an engine still needs setting up, with plain messages.
+- The update card can be hidden at every step.
+
+### Changed
+- New opening music: santoor, tanpura, soft tabla and warm strings. The opening now lasts 4 seconds (was 3) and no longer waits on an empty screen while the logo is unpacked.
+- Uploads can be up to 2 GB (was 250 MB).
+
+### Security
+- The app's local server refuses requests from other websites and from domains pointed at this computer.
+
 ## 1.2.49
 
 ### Added

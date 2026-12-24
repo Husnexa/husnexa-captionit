@@ -347,7 +347,8 @@ export function mergeCaptionWithNext(captions: Caption[], index: number, videoDu
  */
 export function clampNonOverlappingCaptions(captions: Caption[], videoDuration: number): Caption[] {
   if (captions.length === 0) return [];
-  const sorted = [...captions].sort((a, b) => a.start - b.start);
+  // Copies: the caller's captions may also be in the undo history
+  const sorted = captions.map((c) => ({ ...c })).sort((a, b) => a.start - b.start);
   const minDuration = 0.15;
   const maxTime = Math.max(0.5, videoDuration);
 

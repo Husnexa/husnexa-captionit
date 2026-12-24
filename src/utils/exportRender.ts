@@ -3,7 +3,7 @@
  * picking the browser's video encoder, packing its output for ffmpeg, and rendering the sound mix
  * offline with the same volumes, fades and ducking as the preview.
  */
-import type { CaptionsProject } from '../types/studio';
+import type { CaptionsProject, MediaItem } from '../types/studio';
 import {
   audioClipGainAt,
   clipEnd,
@@ -59,6 +59,7 @@ export async function pickVideoEncoder(
 export class EncodedVideoSink {
   private parts: BlobPart[] = [];
   private frames = 0;
+  private looseBytes = 0;
   private readonly fps: number;
   constructor(private codec: EncodedCodec, private width: number, private height: number, fps: number = EXPORT_FPS) {
     this.fps = Number.isFinite(fps) && fps > 0 ? Math.round(fps) : EXPORT_FPS;
@@ -76,6 +77,13 @@ export class EncodedVideoSink {
     }
     this.parts.push(data);
     this.frames++;
+    // Hand finished stretches to the browser's blob store, which can keep them on disk: an hour of
+    // video would not fit in the page's own memory
+    this.looseBytes += data.byteLength;
+    if (this.looseBytes > 32 * 1024 * 1024) {
+      this.parts = [new Blob(this.parts)];
+      this.looseBytes = 0;
+    }
   }
 
   toBlob(): Blob {
@@ -129,82 +137,109 @@ export async function renderSoundMix(project: CaptionsProject, duration: number)
   });
   if (jobs.length === 0) return null;
 
-  const sampleRate = 48000;
-  const ctx = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate);
-  const buffers = new Map<string, AudioBuffer | null>();
-  for (const { clip } of jobs) {
-    const m = media.get(clip.mediaId)!;
-    if (buffers.has(m.url)) continue;
-    // Uploaded files come as WAV from the server (ffmpeg reads every format; the browser does not)
-    const url = m.url.startsWith('/media/') ? `/api/media-audio/${m.url.slice('/media/'.length)}` : m.url;
-    const res = await fetch(url);
-    if (res.status === 204) {
-      buffers.set(m.url, null); // the file has no sound
-      continue;
+  const files = new Map<string, AudioBuffer | null>();
+  const totalFrames = Math.ceil(duration * SAMPLE_RATE);
+  const pieces: Blob[] = [];
+  let heard = false;
+  // Mixed a few minutes at a time, so an hour-long video does not need gigabytes of memory
+  for (let first = 0; first < totalFrames; first += PIECE_FRAMES) {
+    const frames = Math.min(PIECE_FRAMES, totalFrames - first);
+    const from = first / SAMPLE_RATE;
+    const to = (first + frames) / SAMPLE_RATE;
+    const ctx = new OfflineAudioContext(2, frames, SAMPLE_RATE);
+    for (const { clip, lead, tail, gainAt } of jobs) {
+      const clipFrom = Math.max(0, clip.start - lead);
+      const clipTo = Math.min(duration, clipEnd(clip) + tail);
+      const start = Math.max(from, clipFrom);
+      const end = Math.min(to, clipTo);
+      const length = end - start;
+      if (clipTo - clipFrom <= 0.01 || length < 1 / SAMPLE_RATE) continue;
+      const m = media.get(clip.mediaId)!;
+      const sound = await soundPiece(ctx, m, clip.inPoint + (start - clip.start), length, files);
+      if (!sound) continue;
+      const src = ctx.createBufferSource();
+      src.buffer = sound.buffer;
+      const gain = ctx.createGain();
+      const steps = Math.max(2, Math.ceil(length * GAIN_STEPS_PER_SECOND));
+      const curve = new Float32Array(steps);
+      for (let i = 0; i < steps; i++) curve[i] = Math.max(0, gainAt(start + (i / (steps - 1)) * length));
+      // (another automation event inside the curve's time span would make the browser refuse the curve)
+      gain.gain.value = curve[0];
+      gain.gain.setValueCurveAtTime(curve, start - from, length);
+      src.connect(gain).connect(ctx.destination);
+      src.start(start - from, sound.offset, length);
+      heard = true;
     }
+    pieces.push(new Blob([toPcm(await ctx.startRendering())]));
+  }
+  return heard ? new Blob([wavHeader(totalFrames * 4), ...pieces], { type: 'audio/wav' }) : null;
+}
+
+const SAMPLE_RATE = 48000;
+const PIECE_FRAMES = SAMPLE_RATE * 240;
+
+/** The sound of a file around [at, at + length] seconds, and where `at` is inside it. Null = no sound. */
+async function soundPiece(
+  ctx: OfflineAudioContext,
+  m: MediaItem,
+  at: number,
+  length: number,
+  wholeFiles: Map<string, AudioBuffer | null>
+): Promise<{ buffer: AudioBuffer; offset: number } | null> {
+  // Uploaded files come as WAV from the server (ffmpeg reads every format; the browser does not)
+  const uploaded = m.url.startsWith('/media/');
+  if (!uploaded && wholeFiles.has(m.url)) {
+    const known = wholeFiles.get(m.url);
+    return known ? { buffer: known, offset: at } : null;
+  }
+  const from = uploaded ? Math.max(0, Math.floor(at * SAMPLE_RATE)) : 0;
+  const count = Math.ceil(length * SAMPLE_RATE) + 2;
+  const res = await fetch(uploaded ? `/api/media-audio/${m.url.slice('/media/'.length)}?from=${from}&count=${count}` : m.url);
+  let buffer: AudioBuffer | null = null;
+  if (res.status !== 204) {
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Could not read the sound of ${m.name || 'a clip'}.`);
     try {
-      buffers.set(m.url, await ctx.decodeAudioData(await res.arrayBuffer()));
+      buffer = await ctx.decodeAudioData(await res.arrayBuffer());
     } catch {
       // Never save a silent video by mistake when the clip should have sound
       if (m.hasAudio) throw new Error(`Could not read the sound of ${m.name || 'a clip'}.`);
-      buffers.set(m.url, null);
     }
   }
-
-  let scheduled = 0;
-  for (const { clip, lead, tail, gainAt } of jobs) {
-    const buffer = buffers.get(media.get(clip.mediaId)!.url);
-    if (!buffer) continue;
-    const start = Math.max(0, clip.start - lead);
-    const end = Math.min(duration, clipEnd(clip) + tail);
-    const length = end - start;
-    if (length <= 0.01) continue;
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    const gain = ctx.createGain();
-    const steps = Math.max(2, Math.ceil(length * GAIN_STEPS_PER_SECOND));
-    const curve = new Float32Array(steps);
-    for (let i = 0; i < steps; i++) curve[i] = Math.max(0, gainAt(start + (i / (steps - 1)) * length));
-    // (another automation event inside the curve's time span would make the browser refuse the curve)
-    gain.gain.value = curve[0];
-    gain.gain.setValueCurveAtTime(curve, start, length);
-    src.connect(gain).connect(ctx.destination);
-    src.start(start, clip.inPoint + (start - clip.start), length);
-    scheduled++;
-  }
-  if (scheduled === 0) return null;
-  return audioBufferToWav(await ctx.startRendering());
+  if (!uploaded) wholeFiles.set(m.url, buffer);
+  return buffer ? { buffer, offset: at - from / SAMPLE_RATE } : null;
 }
 
-/** 16-bit PCM WAV. */
-export function audioBufferToWav(buffer: AudioBuffer): Blob {
-  const channels = buffer.numberOfChannels;
-  const frames = buffer.length;
-  const bytes = frames * channels * 2;
-  const view = new DataView(new ArrayBuffer(44 + bytes));
+/** Header of a 48 kHz stereo 16-bit WAV file. */
+function wavHeader(dataBytes: number): ArrayBuffer {
+  const view = new DataView(new ArrayBuffer(44));
   const text = (offset: number, s: string) => s.split('').forEach((ch, i) => view.setUint8(offset + i, ch.charCodeAt(0)));
   text(0, 'RIFF');
-  view.setUint32(4, 36 + bytes, true);
-  text(8, 'WAVE');
-  text(12, 'fmt ');
+  view.setUint32(4, 36 + dataBytes, true);
+  text(8, 'WAVEfmt ');
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true);
-  view.setUint16(22, channels, true);
-  view.setUint32(24, buffer.sampleRate, true);
-  view.setUint32(28, buffer.sampleRate * channels * 2, true);
-  view.setUint16(32, channels * 2, true);
+  view.setUint16(22, 2, true);
+  view.setUint32(24, SAMPLE_RATE, true);
+  view.setUint32(28, SAMPLE_RATE * 4, true);
+  view.setUint16(32, 4, true);
   view.setUint16(34, 16, true);
   text(36, 'data');
-  view.setUint32(40, bytes, true);
-  const data = Array.from({ length: channels }, (_, c) => buffer.getChannelData(c));
-  let offset = 44;
-  for (let i = 0; i < frames; i++) {
-    for (let c = 0; c < channels; c++) {
-      const s = Math.max(-1, Math.min(1, data[c][i]));
-      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-      offset += 2;
-    }
+  view.setUint32(40, dataBytes, true);
+  return view.buffer as ArrayBuffer;
+}
+
+/** Stereo sound as interleaved 16-bit samples. */
+function toPcm(buffer: AudioBuffer): ArrayBuffer {
+  const left = buffer.getChannelData(0);
+  const right = buffer.getChannelData(1);
+  const out = new Int16Array(buffer.length * 2);
+  const sample = (v: number) => {
+    const s = Math.max(-1, Math.min(1, v));
+    return s < 0 ? s * 0x8000 : s * 0x7fff;
+  };
+  for (let i = 0; i < buffer.length; i++) {
+    out[i * 2] = sample(left[i]);
+    out[i * 2 + 1] = sample(right[i]);
   }
-  return new Blob([view.buffer], { type: 'audio/wav' });
+  return out.buffer;
 }

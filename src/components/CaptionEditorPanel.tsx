@@ -1,4 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
+import { TimeField } from './TimeField';
 import {
   Scissors,
   Merge,
@@ -512,11 +513,9 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
     onUpdateCaptions(clampNonOverlappingCaptions(next, videoDuration));
   };
 
-  const handleTimeInput = (id: string, field: 'start' | 'end', rawValue: string) => {
-    const parsed = parseFloat(rawValue);
-    if (Number.isNaN(parsed)) return;
+  const handleTimeInput = (id: string, field: 'start' | 'end', seconds: number) => {
     const next = captions.map((c) =>
-      c.id === id ? markTimingChecked({ ...c, [field]: parsed }) : c
+      c.id === id ? markTimingChecked({ ...c, [field]: seconds }) : c
     );
     onUpdateCaptions(clampNonOverlappingCaptions(next, videoDuration));
   };
@@ -1226,12 +1225,11 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                       >
                         −
                       </button>
-                      <input
-                        type="number"
-                        step="0.1"
+                      <TimeField
                         value={cap.start}
-                        onChange={(e) => handleTimeInput(cap.id, 'start', e.target.value)}
-                        className="w-13 text-center bg-transparent text-xs font-mono tabular-nums text-slate-200 focus:outline-none"
+                        max={videoDuration}
+                        label="Caption start in seconds"
+                        onCommit={(seconds) => handleTimeInput(cap.id, 'start', seconds)}
                       />
                       <button
                         type="button"
@@ -1257,12 +1255,11 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                       >
                         −
                       </button>
-                      <input
-                        type="number"
-                        step="0.1"
+                      <TimeField
                         value={cap.end}
-                        onChange={(e) => handleTimeInput(cap.id, 'end', e.target.value)}
-                        className="w-13 text-center bg-transparent text-xs font-mono tabular-nums text-slate-200 focus:outline-none"
+                        max={videoDuration}
+                        label="Caption end in seconds"
+                        onCommit={(seconds) => handleTimeInput(cap.id, 'end', seconds)}
                       />
                       <button
                         type="button"

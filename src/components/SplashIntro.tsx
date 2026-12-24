@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { APP_NAME, BRAND_LOGO_SRC } from './BrandMark';
 
 /** How long the splash stays before fading out, counted from when the animation really starts. */
-const HOLD_MS = 2600;
+const HOLD_MS = 3500;
 /** Length of the fade-out (matches the root's transition). */
-const EXIT_MS = 400;
+const EXIT_MS = 500;
 /** Start anyway if the logo has not loaded by then. */
 const LOAD_TIMEOUT_MS = 1500;
+/** Once the file is here, how long to wait for the browser to unpack it. */
+const DECODE_TIMEOUT_MS = 200;
 /** Music timed to the animation (the clapper shuts at 0.52 s); made by scripts/make-intro-music.py. */
 const MUSIC_SRC = '/audio/intro.mp3';
 const MUSIC_VOLUME = 0.6;
@@ -44,11 +46,20 @@ export const SplashIntro: React.FC = () => {
       started = true;
       setPhase((p) => (p === 'wait' ? 'enter' : p));
     };
+    let decodeLimit = 0;
     const img = new Image();
+    img.onerror = start;
+    img.onload = () => {
+      // decode() can take over a second on a busy or hidden window: do not leave an empty screen for that long
+      decodeLimit = window.setTimeout(start, DECODE_TIMEOUT_MS);
+      img.decode().then(start, start);
+    };
     img.src = BRAND_LOGO_SRC;
-    (img.decode ? img.decode() : Promise.resolve()).then(start, start);
     const fallback = window.setTimeout(start, LOAD_TIMEOUT_MS);
-    return () => window.clearTimeout(fallback);
+    return () => {
+      window.clearTimeout(fallback);
+      window.clearTimeout(decodeLimit);
+    };
   }, [phase]);
 
   // Music: loads while waiting, starts with the animation and fades with the splash (also when skipped).

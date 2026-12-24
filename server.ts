@@ -4,7 +4,7 @@ import { WhisperWord } from './alignment';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { execFile, spawn } from 'child_process';
+import { execFile, spawn, spawnSync, type ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
@@ -23,6 +23,7 @@ import {
   Word,
 } from './src/types/studio';
 import { kindFromName, speechMixPlan, withTimelineLength } from './src/utils/clipTimeline';
+import { refusalReason } from './src/server/requestGuard';
 import { CLEAN_VOICE_FILTER, SPEECH_SAMPLE_RATE, speechInputFilter } from './src/server/audioFilters';
 import { applyStylePack, STYLE_PACKS } from './src/utils/stylePacks';
 import { buildQuranCorpus, matchQuranLines, type QuranCorpus } from './src/utils/quranMatch';
@@ -71,8 +72,35 @@ if (process.env.UCS_USER_DATA_DIR && !process.env.GEMINI_API_KEY) {
 const envGeminiApiKey = process.env.GEMINI_API_KEY?.trim() || '';
 const envPexelsApiKey = process.env.PEXELS_API_KEY?.trim() || '';
 
-const execFileAsync = promisify(execFile);
+/** Every helper program (ffmpeg, Python) still running, so none is left behind when the app closes. */
+const liveChildren = new Set<ChildProcess>();
+function trackChild<T extends ChildProcess>(child: T): T {
+  liveChildren.add(child);
+  const forget = () => liveChildren.delete(child);
+  child.once('close', forget);
+  child.once('error', forget);
+  return child;
+}
+
+const execFilePromise = promisify(execFile);
+const execFileAsync = ((...args: unknown[]) => {
+  const running = (execFilePromise as any)(...args);
+  if (running?.child) trackChild(running.child);
+  return running;
+}) as typeof execFilePromise;
+
 const app = express();
+app.use((req, res, next) => {
+  const reason = refusalReason(
+    { method: req.method, host: req.headers.host, origin: req.headers.origin },
+    { listenHost: process.env.HOST, appUrl: process.env.APP_URL }
+  );
+  if (reason) {
+    res.status(403).json({ error: reason });
+    return;
+  }
+  next();
+});
 app.use(express.json({ limit: '50mb' }));
 
 const STORAGE_BASE = process.env.UCS_USER_DATA_DIR || process.cwd();
@@ -192,18 +220,26 @@ let setupInstallState: SetupInstallState = {
 let setupChild: ReturnType<typeof spawn> | null = null;
 let setupPauseRequested = false;
 
-function stopSetupChild(): void {
+/** Stops every helper program with its own children (called when the app closes). */
+export function stopChildProcesses(): void {
+  const pids = [...liveChildren].flatMap((child) => (child.pid && child.exitCode === null ? [child.pid] : []));
+  liveChildren.clear();
+  if (pids.length === 0) return;
   try {
-    setupChild?.kill();
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/T', '/F', ...pids.flatMap((pid) => ['/PID', String(pid)])], { windowsHide: true, stdio: 'ignore', timeout: 5000 });
+    } else {
+      for (const pid of pids) process.kill(pid, 'SIGKILL');
+    }
   } catch {}
 }
-process.once('exit', stopSetupChild);
+process.once('exit', stopChildProcesses);
 process.once('SIGINT', () => {
-  stopSetupChild();
+  stopChildProcesses();
   process.exit(0);
 });
 process.once('SIGTERM', () => {
-  stopSetupChild();
+  stopChildProcesses();
   process.exit(0);
 });
 
@@ -478,11 +514,11 @@ async function runMmsAlign(
     fs.writeFileSync(phrasesPath, JSON.stringify(phrases.map((p) => ({ start: p.start, end: p.end, text: p.text }))), 'utf8');
     onStatus?.('Matching every word to the audio for exact timing…', 86);
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(alignerPython, [alignerScript, wavPath, phrasesPath, outPath, language], {
+      const child = trackChild(spawn(alignerPython, [alignerScript, wavPath, phrasesPath, outPath, language], {
         windowsHide: true,
         env: alignerEnv(),
         stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      }));
       let stderr = '';
       // CPU alignment takes roughly a second or two per second of audio at worst; allow generous headroom.
       const timeoutMs = Math.max(120_000, Math.min(30 * 60_000, durationSec * 6_000));
@@ -738,7 +774,9 @@ const fontUpload = multer({
     filename: (_req, file, cb) => {
       const ext = path.extname(file.originalname).toLowerCase();
       const base = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_');
-      cb(null, `${base}${ext}`);
+      // Never replace a font that came with the app: the captions of every project depend on it
+      const bundled = fs.existsSync(path.join(BUNDLED_FONT_ROOT, `${base}${ext}`));
+      cb(null, `${bundled ? 'custom_' : ''}${base}${ext}`);
     },
   }),
   limits: { fileSize: 40 * 1024 * 1024 },
@@ -751,6 +789,9 @@ const fontUpload = multer({
     }
   },
 });
+
+/** Largest video or sound file the app takes. The page checks the same number before it uploads (App.tsx). */
+const MAX_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
 
 const upload = multer({
   storage: multer.diskStorage({
@@ -778,26 +819,30 @@ const upload = multer({
       cb(error);
     }
   },
-  limits: { fileSize: 250 * 1024 * 1024 },
+  limits: { fileSize: MAX_MEDIA_BYTES },
 });
 
 function getGenAIClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    throw new Error(`Gemini API key is missing. Add GEMINI_API_KEY=your_key to ${envPath}, then restart Husnexa Captionit.`);
+    throw new Error('Gemini needs a free API key. Open More → System setup and paste your key there, or choose Offline Whisper.');
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+  return new GoogleGenAI({ apiKey });
+}
+
+const FFMPEG_MISSING = 'FFmpeg is not installed on this computer. Open More → System setup to install it, then restart the app.';
+
+function isFfmpegMissing(err: any): boolean {
+  return /spawn .*ffmpeg.* ENOENT/i.test(String(err?.message || err || ''));
 }
 
 function cleanErrorMessage(err: any): string {
   const raw = err?.message || String(err || 'Unknown error');
+  if (isFfmpegMissing(err)) return FFMPEG_MISSING;
+  if (err?.code === 'LIMIT_FILE_SIZE') {
+    return err.field === 'font' ? 'This font file is bigger than 40 MB.' : 'This file is bigger than 2 GB, the largest the app can take. Make it smaller or cut it into parts first.';
+  }
+  if (err?.code === 'ENOSPC') return 'This disk is full. Free some space and try again.';
   try {
     const parsed = JSON.parse(raw);
     if (parsed?.error?.message) return parsed.error.message;
@@ -861,11 +906,21 @@ function sanitizeJobOutputs(job: JobRecord): void {
 /** Writes via a temp file + rename so a crash or power cut can never leave a half-written project. */
 function writeFileAtomic(filePath: string, content: string): void {
   const tmp = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, content, 'utf-8');
+  const fd = fs.openSync(tmp, 'w');
+  try {
+    fs.writeFileSync(fd, content, 'utf-8');
+    fs.fsyncSync(fd); // on the disk before it replaces the old file
+  } finally {
+    fs.closeSync(fd);
+  }
   fs.renameSync(tmp, filePath);
 }
 
+/** Projects deleted in this session: work that finishes late must not write them back. */
+const deletedJobIds = new Set<string>();
+
 function persistJobFiles(job: JobRecord): void {
+  if (deletedJobIds.has(job.id)) return;
   const jobDir = path.join(DATA_ROOT, job.id);
   fs.mkdirSync(jobDir, { recursive: true });
   writeFileAtomic(path.join(jobDir, 'job.meta.json'), JSON.stringify(job, null, 2));
@@ -1020,7 +1075,8 @@ async function runWhisperWords(
   language = 'ur',
   onStatus?: (message: string, progress: number) => void,
   pythonOverride?: PythonCandidate,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  durationSec = 0
 ): Promise<(WhisperWord & { text?: string })[] | null> {
   if (process.env.ASR_WHISPER === 'off') return null;
   const appRoot = process.env.UCS_APP_ROOT || process.cwd();
@@ -1045,18 +1101,20 @@ async function runWhisperWords(
   const wordsPath = path.join(dir, 'whisper-my-words.json');
   try {
     if (wavPath !== audioPath) {
-      await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', ['-y', '-i', audioPath, '-vn', '-ac', '1', '-ar', '16000', wavPath]);
+      await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', ['-y', '-i', audioPath, '-vn', '-ac', '1', '-ar', '16000', wavPath], { windowsHide: true });
     }
     fs.writeFileSync(wordsPath, JSON.stringify(myWords()), 'utf8');
     onStatus?.('Loading the local Whisper model. The first run can take a few minutes.', 58);
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(python.command, [...python.args, script, wavPath, outPath, selectedWhisperModel(), language, wordsPath], {
+      const child = trackChild(spawn(python.command, [...python.args, script, wavPath, outPath, selectedWhisperModel(), language, wordsPath], {
         windowsHide: true,
         env: process.env,
         stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      }));
       let stderr = '';
-      const timeout = setTimeout(() => killProcessTree(child), Math.max(60_000, Number(process.env.WHISPER_TIMEOUT_MS) || 20 * 60_000));
+      // A large model on a slow processor can need many times the clip's length: at least 20 minutes, at most 6 hours
+      const timeoutMs = Math.max(60_000, Number(process.env.WHISPER_TIMEOUT_MS) || Math.max(20 * 60_000, Math.min(6 * 60 * 60_000, durationSec * 12_000)));
+      const timeout = setTimeout(() => killProcessTree(child), timeoutMs);
       const onAbort = () => killProcessTree(child);
       if (signal) {
         if (signal.aborted) onAbort();
@@ -1394,6 +1452,8 @@ interface AsrProvider {
       timingAudioPath?: string;
       /** Skip the saved transcript and ask the engine again. */
       force?: boolean;
+      /** Aborted when the person presses Cancel. */
+      signal?: AbortSignal;
       onProgress?: (doneParts: number, totalParts: number) => void;
       onStatus?: (message: string, progress: number) => void;
       onPhrases?: (phrases: RawPhrase[]) => void;
@@ -1528,6 +1588,8 @@ ${transcribed}`;
       }
     };
 
+    if (opts.signal?.aborted) throw new Error('Cancelled');
+    getGenAIClient(); // no key: say so at once instead of after every retry
     // Split long audio into parts of about 30 s, cut inside silences where possible, so timestamps
     // stay accurate, no word is cut in half, and the whole clip is covered.
     const audioExists = !!audioOrVideoPath && fs.existsSync(audioOrVideoPath);
@@ -1611,7 +1673,7 @@ ${transcribed}`;
       let nextChunk = 0;
       await Promise.all(
         Array.from({ length: Math.min(CONCURRENCY, chunkCount) }, async () => {
-          while (nextChunk < chunkCount) {
+          while (nextChunk < chunkCount && !opts.signal?.aborted) {
             const i = nextChunk++;
             await processChunk(i);
           }
@@ -1621,6 +1683,7 @@ ${transcribed}`;
       // Free-tier rate limits clear in seconds, so back off a little longer on each pass.
       for (let attempt = 0; attempt < 3 && failedChunks.size > 0; attempt++) {
         for (const i of [...failedChunks]) {
+          if (opts.signal?.aborted) break;
           await new Promise((r) => setTimeout(r, 5000 * (attempt + 1)));
           await processChunk(i);
         }
@@ -1679,7 +1742,7 @@ ${transcribed}`;
     const envOffset = Number(process.env.ASR_TIMING_OFFSET_SEC);
     const timingOffset = Number.isFinite(envOffset) && process.env.ASR_TIMING_OFFSET_SEC ? envOffset : 0;
     const mmsResults = !fallbackWords && alignerReady && audioOrVideoPath && phrases.length > 0
-      ? await runMmsAlign(opts.timingAudioPath || audioOrVideoPath, phrases, opts.language, opts.durationSec, opts.onStatus)
+      ? await runMmsAlign(opts.timingAudioPath || audioOrVideoPath, phrases, opts.language, opts.durationSec, opts.onStatus, opts.signal)
       : null;
     const aligned = fallbackWords
       ? refineAlignedWords(fallbackWords.map((w): Word => ({
@@ -1735,7 +1798,7 @@ const localWhisperAsrProvider: AsrProvider = {
       }
     }
     const language = whisperLanguage(opts.language);
-    const rawWords = await runWhisperWords(opts.timingAudioPath || audioPath, language, opts.onStatus, python);
+    const rawWords = await runWhisperWords(opts.timingAudioPath || audioPath, language, opts.onStatus, python, opts.signal, opts.durationSec);
     if (!rawWords?.length) throw new Error('Whisper could not recognize any words after checking with and without voice filtering. Confirm the selected language and try a clip with clearer vocals.');
     let words: Word[] = rawWords.flatMap((word) => {
       const text = normalizeUrduText(String(word.text || '').trim());
@@ -1752,7 +1815,7 @@ const localWhisperAsrProvider: AsrProvider = {
     if (alignerReady) {
       const groups = wordsToPhrases(words);
       const mms = await runMmsAlign(
-        opts.timingAudioPath || audioPath, groups, opts.language, opts.durationSec, opts.onStatus
+        opts.timingAudioPath || audioPath, groups, opts.language, opts.durationSec, opts.onStatus, opts.signal
       );
       words = groups.flatMap((g, i) => {
         const r = mms?.[i];
@@ -1859,6 +1922,16 @@ app.delete('/api/app-settings/gemini-api-key', (_req, res) => {
   }
 });
 
+/** Quick check for the first screen: without ffmpeg nothing can be captioned or saved. */
+app.get('/api/system/ffmpeg', async (_req, res) => {
+  try {
+    await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', ['-version'], { timeout: 10_000, windowsHide: true });
+    res.json({ installed: true });
+  } catch (err) {
+    res.json({ installed: !isFfmpegMissing(err) });
+  }
+});
+
 app.get('/api/system/setup', async (_req, res) => {
   try {
     res.json(await getSystemSetupStatus());
@@ -1871,7 +1944,7 @@ function runSetupChild(command: string, args: string[], stage: string, modelName
   return new Promise((resolve, reject) => {
     setupInstallState.stage = stage;
     setupInstallState.message = stage === 'installing' ? 'Installing faster-whisper and its Python packages…' : `Downloading the Whisper ${modelName} model…`;
-    const child = spawn(command, args, { windowsHide: true, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = trackChild(spawn(command, args, { windowsHide: true, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] }));
     setupChild = child;
     let outputBuffer = '';
     let errorBuffer = '';
@@ -2072,7 +2145,7 @@ app.post('/api/system/setup/install-whisper', async (req, res) => {
 function runAlignerStep(command: string, args: string[], stage: AlignerInstallState['stage'], message: string, baseBytes: number): Promise<void> {
   return new Promise((resolve, reject) => {
     alignerInstallState = { ...alignerInstallState, stage, message, downloadedBytes: baseBytes, error: undefined };
-    const child = spawn(command, args, { windowsHide: true, env: alignerEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = trackChild(spawn(command, args, { windowsHide: true, env: alignerEnv(), stdio: ['ignore', 'pipe', 'pipe'] }));
     alignerChild = child;
     let errorBuffer = '';
     let lastModelBytes = 0;
@@ -2305,7 +2378,7 @@ const mediaUpload = multer({
       cb(null, `${Date.now()}_${safeName}`);
     },
   }),
-  limits: { fileSize: 2 * 1024 * 1024 * 1024 },
+  limits: { fileSize: MAX_MEDIA_BYTES },
   fileFilter: (_req, file, cb) => {
     const ok =
       /\.(mp4|mov|webm|mkv|m4v|avi|mp3|wav|m4a|aac|ogg|oga|flac|opus|png|jpe?g|webp|gif|bmp|avif)$/i.test(file.originalname) ||
@@ -2323,28 +2396,47 @@ interface ProbedMedia {
   hasAudio: boolean;
 }
 
+/** Length of a file whose header has none (e.g. a browser recording): ffmpeg reads it through once. */
+async function measureDuration(filePath: string): Promise<number> {
+  try {
+    const { stderr } = await execFileAsync(
+      process.env.FFMPEG_PATH || 'ffmpeg',
+      ['-hide_banner', '-i', filePath, '-c', 'copy', '-f', 'null', '-'],
+      { windowsHide: true, timeout: 5 * 60_000, maxBuffer: 32 * 1024 * 1024 }
+    );
+    const last = [...String(stderr).matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)].pop();
+    return last ? Number(last[1]) * 3600 + Number(last[2]) * 60 + Number(last[3]) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** Reads a file's length, size and whether it has sound, from ffmpeg's description of it. */
 async function probeMedia(filePath: string, nameHint: string, mimeHint = ''): Promise<ProbedMedia> {
   let log = '';
   try {
     await execFileAsync(process.env.FFMPEG_PATH || 'ffmpeg', ['-hide_banner', '-i', filePath], { windowsHide: true, timeout: 30_000 });
   } catch (err: any) {
+    if (isFfmpegMissing(err)) throw err;
     // ffmpeg with no output file always "fails"; the description is on stderr
     log = String(err?.stderr || '');
   }
   const kindGuess = kindFromName(nameHint, mimeHint);
   const dur = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(log);
-  const duration = dur ? Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]) : 0;
+  let duration = dur ? Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]) : 0;
   const videoLine = /Stream #[^\n]*Video:[^\n]*/.exec(log)?.[0] || '';
   const size = /,\s*(\d{2,5})x(\d{2,5})/.exec(videoLine);
   const hasAudio = /Stream #[^\n]*Audio:/.test(log);
+  // Phone videos are often stored sideways with a "turn me" note
+  const sideways = Math.abs(Number(/rotation of (-?\d+(?:\.\d+)?) degrees/.exec(log)?.[1] ?? 0)) % 180 === 90;
+  if (!duration && kindGuess !== 'image' && (videoLine || hasAudio)) duration = await measureDuration(filePath);
   const isStill = kindGuess === 'image' || /Video:\s*(png|mjpeg|webp|gif|bmp)/i.test(videoLine) && duration < 0.2;
   const kind: MediaKind = isStill ? 'image' : videoLine ? 'video' : hasAudio ? 'audio' : kindGuess;
-  if (!log && kind !== 'image') throw new Error('Could not read this file. Is ffmpeg installed?');
+  if (!log && kind !== 'image') throw new Error('Could not read this file. It may be damaged.');
   return {
     kind,
     duration: kind === 'image' ? 0 : Number(duration.toFixed(2)),
-    ...(size ? { width: Number(size[1]), height: Number(size[2]) } : {}),
+    ...(size ? { width: Number(size[sideways ? 2 : 1]), height: Number(size[sideways ? 1 : 2]) } : {}),
     hasAudio: kind !== 'image' && hasAudio,
   };
 }
@@ -2739,6 +2831,17 @@ app.delete('/api/jobs/:id', (req, res) => {
     res.status(400).json({ error: 'Built-in reference sample clips cannot be deleted.' });
     return;
   }
+  if (runningTranscriptions.has(jobId)) {
+    res.status(409).json({ error: 'Captions are being written for this project. Cancel that first, then delete it.' });
+    return;
+  }
+  try {
+    fs.rmSync(path.join(DATA_ROOT, jobId), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  } catch {
+    res.status(500).json({ error: 'This project is still in use, so it could not be deleted. Try again in a moment.' });
+    return;
+  }
+  deletedJobIds.add(jobId);
   jobsMap.delete(jobId);
   // Clean up any connected SSE clients for this deleted job
   const clients = sseClients.get(jobId);
@@ -2758,12 +2861,6 @@ app.delete('/api/jobs/:id', (req, res) => {
     }
     sseClients.delete(jobId);
   }
-  try {
-    const jobDir = path.join(DATA_ROOT, jobId);
-    if (fs.existsSync(jobDir)) {
-      fs.rmSync(jobDir, { recursive: true, force: true });
-    }
-  } catch {}
   // Forget the cached transcript and remove the uploaded file (unless another clip still uses it),
   // so uploading the same video again starts a brand-new project instead of reviving this one
   try {
@@ -2791,17 +2888,19 @@ app.delete('/api/jobs/:id', (req, res) => {
  * ------------------------------------------------------------------------------------------------ */
 const RENDER_FPS = 30;
 const RENDER_ROOT = path.join(STORAGE_BASE, 'data', 'tmp', 'render');
-const renderSessions = new Map<string, { dir: string; created: number; fps: number }>();
+const renderSessions = new Map<string, { dir: string; lastUsed: number; fps: number }>();
 try {
   fs.rmSync(RENDER_ROOT, { recursive: true, force: true });
 } catch {}
 
 function renderSessionDir(id: string): string | null {
-  return /^[a-z0-9-]{6,40}$/.test(id) ? (renderSessions.get(id)?.dir ?? null) : null;
+  return renderSession(id)?.dir ?? null;
 }
 
-function renderSession(id: string): { dir: string; created: number; fps: number } | null {
-  return /^[a-z0-9-]{6,40}$/.test(id) ? (renderSessions.get(id) ?? null) : null;
+function renderSession(id: string): { dir: string; lastUsed: number; fps: number } | null {
+  const session = /^[a-z0-9-]{6,40}$/.test(id) ? (renderSessions.get(id) ?? null) : null;
+  if (session) session.lastUsed = Date.now();
+  return session;
 }
 
 function removeRenderSession(id: string) {
@@ -2814,9 +2913,9 @@ function removeRenderSession(id: string) {
   }
 }
 
-// Sessions left behind by a closed window are removed after two hours
+// Sessions left behind by a closed window are removed two hours after they were last used
 setInterval(() => {
-  for (const [id, s] of renderSessions) if (Date.now() - s.created > 2 * 60 * 60 * 1000) removeRenderSession(id);
+  for (const [id, s] of renderSessions) if (Date.now() - s.lastUsed > 2 * 60 * 60 * 1000) removeRenderSession(id);
 }, 10 * 60 * 1000).unref?.();
 
 app.post('/api/render/start', express.json({ limit: '1mb' }), async (req, res) => {
@@ -2837,8 +2936,13 @@ app.post('/api/render/start', express.json({ limit: '1mb' }), async (req, res) =
   const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const dir = path.join(RENDER_ROOT, id);
   fs.mkdirSync(dir, { recursive: true });
-  renderSessions.set(id, { dir, created: Date.now(), fps: requestedFps });
+  renderSessions.set(id, { dir, lastUsed: Date.now(), fps: requestedFps });
   try {
+    // The frames of a long clip need real space; say so now instead of filling the disk
+    const seconds = parsed.reduce((sum, c) => sum + c.outPoint - c.inPoint, 0);
+    const neededBytes = seconds * requestedFps * 120 * 1024 + 500 * 1024 * 1024;
+    const disk = fs.statfsSync(dir);
+    if (disk.bavail * disk.bsize < neededBytes) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
     const frames: number[] = [];
     for (let i = 0; i < parsed.length; i++) {
       const c = parsed[i];
@@ -2855,14 +2959,15 @@ app.post('/api/render/start', express.json({ limit: '1mb' }), async (req, res) =
           '-q:v', '3', '-start_number', '0',
           path.join(dir, `c${i}_%06d.jpg`),
         ],
-        { windowsHide: true, maxBuffer: 1024 * 1024 * 16, timeout: 15 * 60 * 1000 }
+        { windowsHide: true, maxBuffer: 1024 * 1024 * 16, timeout: Math.max(15 * 60_000, (c.outPoint - c.inPoint) * 3000) }
       );
+      renderSession(id); // still in use
       frames.push(fs.readdirSync(dir).filter((n) => n.startsWith(`c${i}_`)).length);
     }
     res.json({ id, fps: requestedFps, frames });
   } catch (err: any) {
     removeRenderSession(id);
-    res.status(500).json({ error: `Could not read the video frames (${cleanErrorMessage(err)}). Is ffmpeg installed?` });
+    res.status(500).json({ error: `Could not read the video frames. ${cleanErrorMessage(err)}` });
   }
 });
 
@@ -2939,7 +3044,7 @@ app.post('/api/render/:id/finish', express.json(), async (req, res) => {
         '-movflags', '+faststart',
         outPath,
       ],
-      { windowsHide: true, maxBuffer: 1024 * 1024 * 16, timeout: 15 * 60 * 1000 }
+      { windowsHide: true, maxBuffer: 1024 * 1024 * 16, timeout: 110 * 60_000 }
     );
     res.setHeader('Content-Type', 'video/mp4');
     res.sendFile(outPath, () => removeRenderSession(id));
@@ -2949,8 +3054,69 @@ app.post('/api/render/:id/finish', express.json(), async (req, res) => {
   }
 });
 
-// A file's sound as 48 kHz stereo WAV, so the page can mix it whatever the container or codec
-// (the browser itself cannot read every format, e.g. sound inside an HEVC .mp4). 204 = no sound.
+// A file's sound as 48 kHz stereo 16-bit samples, so the page can mix it whatever the container or
+// codec (the browser itself cannot read every format, e.g. sound inside an HEVC .mp4). ffmpeg writes
+// it to a temporary file once; the page asks for the piece it needs (?from=<sample>&count=<samples>),
+// so an hour of sound is never held in memory. 204 = no sound (there).
+const SOUND_ROOT = path.join(STORAGE_BASE, 'data', 'tmp', 'sound');
+const SOUND_RATE = 48000;
+const SOUND_FRAME_BYTES = 4; // stereo, 16-bit
+const soundFiles = new Map<string, { ready: Promise<string>; lastUsed: number }>();
+try {
+  fs.rmSync(SOUND_ROOT, { recursive: true, force: true });
+} catch {}
+
+function preparedSound(name: string): Promise<string> {
+  const known = soundFiles.get(name);
+  if (known) {
+    known.lastUsed = Date.now();
+    return known.ready;
+  }
+  const outPath = path.join(SOUND_ROOT, `${crypto.createHash('sha1').update(name).digest('hex')}.pcm`);
+  const ready = (async () => {
+    fs.mkdirSync(SOUND_ROOT, { recursive: true });
+    try {
+      await execFileAsync(
+        process.env.FFMPEG_PATH || 'ffmpeg',
+        ['-v', 'error', '-y', '-i', path.join(UPLOAD_ROOT, name), '-map', '0:a:0?', '-vn', '-af', 'aresample=48000:async=1:first_pts=0', '-ac', '2', '-ar', String(SOUND_RATE), '-c:a', 'pcm_s16le', '-f', 's16le', outPath],
+        { maxBuffer: 1024 * 1024 * 16, timeout: 20 * 60_000, windowsHide: true }
+      );
+    } catch (err: any) {
+      if (!/does not contain any stream/i.test(String(err?.stderr || ''))) throw err;
+      fs.writeFileSync(outPath, ''); // no sound track
+    }
+    return outPath;
+  })();
+  soundFiles.set(name, { ready, lastUsed: Date.now() });
+  ready.catch(() => soundFiles.delete(name));
+  return ready;
+}
+
+setInterval(() => {
+  for (const [name, entry] of soundFiles) {
+    if (Date.now() - entry.lastUsed < 30 * 60_000) continue;
+    soundFiles.delete(name);
+    void entry.ready.then((file) => fs.promises.rm(file, { force: true })).catch(() => {});
+  }
+}, 10 * 60_000).unref?.();
+
+function wavHeader(dataBytes: number): Buffer {
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0);
+  h.writeUInt32LE(36 + dataBytes, 4);
+  h.write('WAVEfmt ', 8);
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(2, 22);
+  h.writeUInt32LE(SOUND_RATE, 24);
+  h.writeUInt32LE(SOUND_RATE * SOUND_FRAME_BYTES, 28);
+  h.writeUInt16LE(SOUND_FRAME_BYTES, 32);
+  h.writeUInt16LE(16, 34);
+  h.write('data', 36);
+  h.writeUInt32LE(dataBytes, 40);
+  return h;
+}
+
 app.get('/api/media-audio/:file', async (req, res) => {
   const name = path.basename(String(req.params.file || ''));
   const mediaPath = path.join(UPLOAD_ROOT, name);
@@ -2959,21 +3125,24 @@ app.get('/api/media-audio/:file', async (req, res) => {
     return;
   }
   try {
-    const { stdout } = (await execFileAsync(
-      process.env.FFMPEG_PATH || 'ffmpeg',
-      ['-v', 'error', '-i', mediaPath, '-map', '0:a:0?', '-vn', '-af', 'aresample=48000:async=1:first_pts=0', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 'wav', '-'],
-      { encoding: 'buffer', maxBuffer: 1024 * 1024 * 1024, timeout: 5 * 60 * 1000, windowsHide: true } as any
-    )) as unknown as { stdout: Buffer };
-    // A WAV header alone (no samples) means the file has no sound track
-    if (stdout.length <= 44) {
+    const file = await preparedSound(name);
+    const totalFrames = Math.floor(fs.statSync(file).size / SOUND_FRAME_BYTES);
+    const from = Math.min(totalFrames, Math.max(0, Math.floor(Number(req.query.from) || 0)));
+    const wanted = Math.floor(Number(req.query.count) || 0);
+    const frames = Math.min(totalFrames - from, wanted > 0 ? wanted : totalFrames);
+    if (frames <= 0) {
       res.status(204).end();
       return;
     }
+    const bytes = frames * SOUND_FRAME_BYTES;
     res.setHeader('Content-Type', 'audio/wav');
+    res.setHeader('Content-Length', String(44 + bytes));
     res.setHeader('Cache-Control', 'no-store');
-    res.send(stdout);
+    res.write(wavHeader(bytes));
+    const start = from * SOUND_FRAME_BYTES;
+    fs.createReadStream(file, { start, end: start + bytes - 1 }).on('error', () => res.destroy()).pipe(res);
   } catch (err: any) {
-    res.status(500).json({ error: `Could not read the sound of ${name} (${cleanErrorMessage(err)})` });
+    res.status(500).json({ error: `Could not read the sound of ${name}. ${cleanErrorMessage(err)}` });
   }
 });
 
@@ -3021,7 +3190,7 @@ app.post(
         '+faststart',
         outPath,
       ],
-      { maxBuffer: 1024 * 1024 * 64 }
+      { maxBuffer: 1024 * 1024 * 64, windowsHide: true }
     );
     res.setHeader('Content-Type', 'video/mp4');
     res.send(fs.readFileSync(outPath));
@@ -3179,7 +3348,24 @@ app.post('/api/jobs/:id/translate', async (req, res) => {
 
 app.post('/api/jobs', upload.single('video'), async (req, res) => {
   try {
-    const duration = Number(req.body?.duration || 42.0);
+    // The page's own reading comes from the player, which cannot open every format; ffmpeg can.
+    let duration = Number(req.body?.duration) || 0;
+    let probed: ProbedMedia | null = null;
+    if (req.file) {
+      let problem = '';
+      try {
+        probed = await probeMedia(req.file.path, req.file.originalname, req.file.mimetype);
+        if (probed.duration > 0) duration = probed.duration;
+      } catch (err: any) {
+        problem = cleanErrorMessage(err);
+      }
+      if (!(duration > 0)) {
+        fs.rmSync(req.file.path, { force: true });
+        res.status(400).json({ error: problem || `${req.file.originalname} has no video or sound the app can read. It may be damaged.` });
+        return;
+      }
+    }
+    if (!(duration > 0)) duration = 42;
     const jobId = `job-${Date.now().toString(36)}`;
     const uploadedFile = req.file;
     const title = req.body?.title || (uploadedFile ? uploadedFile.originalname : `Urdu Clip ${jobId}`);
@@ -3192,8 +3378,8 @@ app.post('/api/jobs', upload.single('video'), async (req, res) => {
         : defaultAspect !== 'original'
         ? defaultAspect
         : 'original';
-    const nativeWidth = Number(req.body?.nativeWidth) || 1280;
-    const nativeHeight = Number(req.body?.nativeHeight) || 720;
+    const nativeWidth = Number(req.body?.nativeWidth) || probed?.width || 1280;
+    const nativeHeight = Number(req.body?.nativeHeight) || probed?.height || 720;
     const dimensions =
       aspect === 'original'
         ? { width: nativeWidth, height: nativeHeight }
@@ -3263,12 +3449,34 @@ app.post('/api/jobs', upload.single('video'), async (req, res) => {
   }
 });
 
+/** Caption runs in progress, by project, so the person can cancel one. */
+const runningTranscriptions = new Map<string, AbortController>();
+
+app.post('/api/jobs/:id/cancel-transcribe', (req, res) => {
+  const running = runningTranscriptions.get(req.params.id);
+  running?.abort();
+  res.json({ cancelled: Boolean(running) });
+});
+
 app.post('/api/jobs/:id/transcribe', async (req, res) => {
   const job = jobsMap.get(req.params.id);
   if (!job) {
     res.status(404).json({ error: 'Job not found. Please re-select or re-upload your clip.' });
     return;
   }
+  if (runningTranscriptions.has(job.id)) {
+    res.status(409).json({ error: 'Captions are already being written for this project.' });
+    return;
+  }
+  const cancel = new AbortController();
+  runningTranscriptions.set(job.id, cancel);
+  const stopIfCancelled = () => {
+    if (cancel.signal.aborted) throw new Error('Cancelled');
+  };
+  const whenCancelled = new Promise<never>((_resolve, reject) => {
+    cancel.signal.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true });
+  });
+  whenCancelled.catch(() => {});
 
   const providerId: AsrProviderId = req.body?.asrProvider === 'gemini-free' ? 'gemini-free' : 'local-whisper';
   const requestedLanguage = String(req.body?.language || 'ur');
@@ -3295,7 +3503,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
 
     const jobDir = path.join(DATA_ROOT, job.id);
     fs.mkdirSync(jobDir, { recursive: true });
-    const uploadedMediaPath = path.join(UPLOAD_ROOT, job.project.video.file);
+    const uploadedMediaPath = path.join(UPLOAD_ROOT, path.basename(job.project.video.file));
     const mp3OutPath = path.join(jobDir, 'audio.mp3');
     // Lossless 16 kHz copy of the original for the aligner, Whisper and Gemini's parts; deleted
     // when transcription ends.
@@ -3345,15 +3553,22 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
           '-c:a',
           'pcm_s16le',
           timingWavPath,
-        ], { windowsHide: true });
+        ], { windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
         silences = parseSilenceLog(audioPreparationLog, duration);
         leadingSilenceSec = leadingSilence(silences);
         if (fs.existsSync(mp3OutPath)) {
           mediaForAsr = mp3OutPath;
         }
         if (fs.existsSync(timingWavPath)) timingAudioPath = timingWavPath;
-      } catch {}
+      } catch (err: any) {
+        console.warn('Could not prepare the audio:', cleanErrorMessage(err).split('\n')[0]);
+        // A small file can still go to the engine as it is; a big one would only fail later, less clearly
+        if (fs.statSync(sourceMediaPath).size > 20 * 1024 * 1024) {
+          throw isFfmpegMissing(err) ? err : new Error('Could not read the sound of this video. It may have no sound, or the file may be damaged.');
+        }
+      }
     }
+    stopIfCancelled();
 
     job.status = 'transcribing';
     job.progress = 55;
@@ -3369,7 +3584,8 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
     const warnings: string[] = [];
     const modelsUsed: string[] = [];
     const quranPhrases: RawPhrase[] = [];
-    const words = await provider.transcribe(mediaForAsr, {
+    const work = provider.transcribe(mediaForAsr, {
+      signal: cancel.signal,
       warnings,
       modelsUsed,
       language,
@@ -3382,11 +3598,13 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       force: req.body?.force === true,
       onPhrases: (p) => quranPhrases.push(...p),
       onStatus: (message, progress) => {
+        if (cancel.signal.aborted) return;
         job.progress = progress;
         job.statusMessage = message;
         broadcastJobEvent({ jobId: job.id, stage: 'transcribing', progress, message });
       },
       onProgress: (done, total) => {
+        if (cancel.signal.aborted) return;
         const progress = 55 + Math.round((done / Math.max(1, total)) * 28);
         job.progress = progress;
         job.statusMessage = `Listening to your video... part ${Math.min(done + 1, total)} of ${total}`;
@@ -3398,6 +3616,8 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
         });
       },
     });
+    work.catch(() => {}); // after Cancel nobody waits for it any more
+    const words = await Promise.race([work, whenCancelled]);
 
     if (!Array.isArray(words) || words.length === 0) {
       throw new Error(
@@ -3570,6 +3790,7 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       }
     }
 
+    stopIfCancelled();
     if (captions.length === 0) {
       throw new Error('Transcription returned no usable caption timings. Try another clip or ASR provider.');
     }
@@ -3612,7 +3833,8 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
 
     res.json(job);
   } catch (err: any) {
-    const cleanMsg = cleanErrorMessage(err);
+    const cancelled = cancel.signal.aborted;
+    const cleanMsg = cancelled ? 'Stopped. Your video and earlier captions are kept.' : cleanErrorMessage(err);
     job.asrProvider = previousProvider;
     job.status = 'idle';
     job.progress = 0;
@@ -3624,8 +3846,9 @@ app.post('/api/jobs/:id/transcribe', async (req, res) => {
       progress: 0,
       message: cleanMsg,
     });
-    res.status(500).json({ error: cleanMsg });
+    res.status(cancelled ? 409 : 500).json({ error: cleanMsg, ...(cancelled ? { cancelled: true } : {}) });
   } finally {
+    runningTranscriptions.delete(job.id);
     for (const temp of [timingWavPath, speechMixPath]) {
       if (!temp) continue;
       try {

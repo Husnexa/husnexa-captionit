@@ -8,15 +8,17 @@ import { useDesktopUpdate } from '../utils/desktopUpdate';
  */
 export const UpdateNotice: React.FC = () => {
   const { state, download, install } = useDesktopUpdate();
-  // "Later" hides the card for that version until the app is opened again
+  // "Later" / X hides the card for that version and step; the next step (e.g. downloaded) shows it again
   const [dismissedFor, setDismissedFor] = useState<string | null>(null);
 
   if (!state) return null;
+  const cardId = `${state.status} ${state.version}`;
   const show =
-    (state.status === 'available' && dismissedFor !== state.version) ||
-    state.status === 'downloading' ||
-    state.status === 'ready' ||
-    (state.status === 'error' && state.version !== null);
+    dismissedFor !== cardId &&
+    (state.status === 'available' ||
+      state.status === 'downloading' ||
+      state.status === 'ready' ||
+      (state.status === 'error' && state.version !== null));
   if (!show) return null;
 
   return (
@@ -44,7 +46,7 @@ export const UpdateNotice: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDismissedFor(state.version)}
+                  onClick={() => setDismissedFor(cardId)}
                   className="px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 rounded-lg"
                 >
                   Later
@@ -91,16 +93,14 @@ export const UpdateNotice: React.FC = () => {
             </>
           )}
         </div>
-        {state.status === 'available' && (
-          <button
-            type="button"
-            aria-label="Hide"
-            onClick={() => setDismissedFor(state.version)}
-            className="p-1 text-slate-500 hover:text-slate-300"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        )}
+        <button
+          type="button"
+          aria-label="Hide"
+          onClick={() => setDismissedFor(cardId)}
+          className="p-1 text-slate-500 hover:text-slate-300"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
       </div>
     </div>
   );

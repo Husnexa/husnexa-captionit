@@ -35,7 +35,7 @@
 2. Run it. The installer is not code-signed yet, so Windows SmartScreen may ask you to confirm.
 3. Start Husnexa Captionit. Later versions are offered inside the app.
 
-Your clips and settings are kept in `%APPDATA%\Urdu Caption Studio` (the folder name from the app's earlier name), so updates never touch them.
+Your clips and settings are kept in `%APPDATA%\Husnexa Captionit`, so updates never touch them.
 
 ### Setting up captions
 

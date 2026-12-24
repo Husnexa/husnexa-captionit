@@ -39,7 +39,9 @@ interface ProjectFileModalProps {
   onClose: () => void;
   jobTitle: string;
   project: CaptionsProject;
-  onImportProject: (imported: CaptionsProject, fileName: string) => void;
+  /** Why a project file cannot be opened right now (no own video open), or null. */
+  importBlocked: string | null;
+  onImportProject: (imported: CaptionsProject, fileName: string) => Promise<void>;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -119,16 +121,49 @@ function sanitizeTimeline(raw: JsonRecord): Pick<CaptionsProject, 'media' | 'cli
   return out;
 }
 
+type Motion = NonNullable<StyleConfig['creditMotion']>;
+const MOTIONS: unknown[] = ['static', 'float', 'bounce', 'orbit', 'sweep', 'corners'] satisfies Motion[];
+function isMotion(value: unknown): value is Motion {
+  return MOTIONS.includes(value);
+}
+
+function sanitizeTrackScales(raw: JsonRecord): NonNullable<StyleConfig['trackScales']> {
+  const out: NonNullable<StyleConfig['trackScales']> = {};
+  for (const track of ['ar', 'ur', 'en', 'other'] as const) {
+    const scale = raw[track];
+    if (typeof scale === 'number' && Number.isFinite(scale)) out[track] = Math.min(2, Math.max(0.5, scale));
+  }
+  return out;
+}
+
 function sanitizeLayers(raw: JsonRecord): LayerSettings {
   const flags = (v: unknown) => {
     const r = asRecord(v) ?? {};
     return { hidden: r.hidden === true, locked: r.locked === true };
   };
-  const audio = asRecord(raw.audio) ?? {};
+  const sound = (v: unknown) => {
+    const r = asRecord(v) ?? {};
+    return { muted: r.muted === true, volume: Math.min(1, Math.max(0, asNumber(r.volume, 1))) };
+  };
+  const music = asRecord(raw.music);
   return {
     captions: flags(raw.captions),
     emojis: flags(raw.emojis),
-    audio: { muted: audio.muted === true, volume: Math.min(1, Math.max(0, asNumber(audio.volume, 1))) },
+    audio: sound(raw.audio),
+    ...(asRecord(raw.title) ? { title: flags(raw.title) } : {}),
+    ...(asRecord(raw.customCaptions) ? { customCaptions: flags(raw.customCaptions) } : {}),
+    ...(asRecord(raw.video) ? { video: { locked: asRecord(raw.video)!.locked === true } } : {}),
+    ...(asRecord(raw.voice) ? { voice: { ...sound(raw.voice), locked: asRecord(raw.voice)!.locked === true } } : {}),
+    ...(music
+      ? {
+          music: {
+            ...sound(music),
+            locked: music.locked === true,
+            duck: music.duck !== false,
+            ...(typeof music.duckLevel === 'number' ? { duckLevel: Math.min(1, Math.max(0, asNumber(music.duckLevel, 0.25))) } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -140,6 +175,9 @@ function asNumber(value: unknown, fallback: number): number {
 function asString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
 }
+
+type TimingSource = NonNullable<Word['timingSource']>;
+const TIMING_SOURCES: TimingSource[] = ['mms', 'whisper', 'anchored', 'estimated', 'manual', 'unresolved'];
 
 function normaliseWord(value: unknown): Word | null {
   const word = asRecord(value);
@@ -154,6 +192,9 @@ function normaliseWord(value: unknown): Word | null {
     end: Math.max(start + 0.01, end),
     ...(Number.isFinite(Number(word.confidence)) ? { confidence: Number(word.confidence) } : {}),
     ...(word.emphasis === true ? { emphasis: true } : {}),
+    ...(TIMING_SOURCES.includes(word.timingSource as TimingSource) ? { timingSource: word.timingSource as TimingSource } : {}),
+    ...(typeof word.timingReviewed === 'boolean' ? { timingReviewed: word.timingReviewed } : {}),
+    ...(Number.isInteger(word.phraseIndex) ? { phraseIndex: word.phraseIndex as number } : {}),
   };
 }
 
@@ -165,7 +206,7 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
   const rawCaptions = Array.isArray(raw.captions) ? raw.captions : null;
   if (!rawCaptions) throw new Error('This project has no caption list.');
 
-  const captions: Caption[] = rawCaptions.map((entry, index) => {
+  const readCaption = (entry: unknown, index: number): Caption => {
     const caption = asRecord(entry);
     if (!caption) throw new Error(`Caption ${index + 1} is not valid.`);
     const start = Number(caption.start);
@@ -197,7 +238,9 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
       ...(typeof caption.posY === 'number' && Number.isFinite(caption.posY) ? { posY: clampCaptionPos(caption.posY) } : {}),
       ...(words && words.length > 0 ? { words } : {}),
     };
-  });
+  };
+  const captions = rawCaptions.map(readCaption);
+  const customCaptions = Array.isArray(raw.customCaptions) ? raw.customCaptions.map(readCaption) : undefined;
 
   const rawVideo = asRecord(raw.video);
   if (!rawVideo) throw new Error('This project has no video information.');
@@ -253,14 +296,19 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
     ...(typeof rawStyle.creditOpacity === 'number' && Number.isFinite(rawStyle.creditOpacity)
       ? { creditOpacity: Math.min(1, Math.max(0.1, rawStyle.creditOpacity)) }
       : {}),
+    ...(isMotion(rawStyle.creditMotion) ? { creditMotion: rawStyle.creditMotion } : {}),
+    ...(/^(data:image\/|https?:\/\/|\/)/.test(asString(rawStyle.logoUrl)) ? { logoUrl: asString(rawStyle.logoUrl) } : {}),
+    ...(typeof rawStyle.logoX === 'number' && Number.isFinite(rawStyle.logoX) ? { logoX: Math.min(0.95, Math.max(0.05, rawStyle.logoX)) } : {}),
+    ...(typeof rawStyle.logoY === 'number' && Number.isFinite(rawStyle.logoY) ? { logoY: Math.min(0.95, Math.max(0.05, rawStyle.logoY)) } : {}),
+    ...(typeof rawStyle.logoScale === 'number' && Number.isFinite(rawStyle.logoScale) ? { logoScale: Math.min(2.5, Math.max(0.2, rawStyle.logoScale)) } : {}),
+    ...(typeof rawStyle.logoOpacity === 'number' && Number.isFinite(rawStyle.logoOpacity) ? { logoOpacity: Math.min(1, Math.max(0.1, rawStyle.logoOpacity)) } : {}),
+    ...(typeof rawStyle.emojiPosition === 'number' && Number.isFinite(rawStyle.emojiPosition) ? { emojiPosition: Math.min(0.95, Math.max(0.05, rawStyle.emojiPosition)) } : {}),
+    ...(typeof rawStyle.emojiPositionX === 'number' && Number.isFinite(rawStyle.emojiPositionX) ? { emojiPositionX: Math.min(0.95, Math.max(0.05, rawStyle.emojiPositionX)) } : {}),
+    ...(typeof rawStyle.emojiScale === 'number' && Number.isFinite(rawStyle.emojiScale) ? { emojiScale: Math.min(2.5, Math.max(0.6, rawStyle.emojiScale)) } : {}),
+    ...(asRecord(rawStyle.trackScales) ? { trackScales: sanitizeTrackScales(asRecord(rawStyle.trackScales)!) } : {}),
     ...(typeof rawStyle.credit2Enabled === 'boolean' ? { credit2Enabled: rawStyle.credit2Enabled } : {}),
     ...(asString(rawStyle.credit2) ? { credit2: asString(rawStyle.credit2).slice(0, 120) } : {}),
-    ...(rawStyle.credit2Motion === 'static' ||
-    rawStyle.credit2Motion === 'float' ||
-    rawStyle.credit2Motion === 'bounce' ||
-    rawStyle.credit2Motion === 'orbit' ||
-    rawStyle.credit2Motion === 'sweep' ||
-    rawStyle.credit2Motion === 'corners'
+    ...(isMotion(rawStyle.credit2Motion)
       ? { credit2Motion: rawStyle.credit2Motion }
       : {}),
     ...(typeof rawStyle.credit2Speed === 'number' && Number.isFinite(rawStyle.credit2Speed)
@@ -295,7 +343,7 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
     ...(asString(rawStyle.customFontName) ? { customFontName: asString(rawStyle.customFontName) } : {}),
     ...(typeof rawStyle.showTranslation === 'boolean' ? { showTranslation: rawStyle.showTranslation } : {}),
     ...(normalizeTrackList(rawStyle.captionTracks) ? { captionTracks: normalizeTrackList(rawStyle.captionTracks) } : {}),
-    ...(rawStyle.sourceTrack === 'ar' || rawStyle.sourceTrack === 'ur' || rawStyle.sourceTrack === 'other'
+    ...(rawStyle.sourceTrack === 'ar' || rawStyle.sourceTrack === 'ur' || rawStyle.sourceTrack === 'en' || rawStyle.sourceTrack === 'other'
       ? { sourceTrack: rawStyle.sourceTrack }
       : {}),
     ...(asString(rawStyle.translationLanguage) ? { translationLanguage: asString(rawStyle.translationLanguage).slice(0, 40) } : {}),
@@ -329,6 +377,8 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
         end,
         emojis: asString(segment.emojis, style.emojis),
         ...(asString(segment.reason) ? { reason: asString(segment.reason) } : {}),
+        ...(typeof segment.x === 'number' && Number.isFinite(segment.x) ? { x: Math.min(0.95, Math.max(0.05, segment.x)) } : {}),
+        ...(typeof segment.y === 'number' && Number.isFinite(segment.y) ? { y: Math.min(0.95, Math.max(0.05, segment.y)) } : {}),
       }];
     });
 
@@ -349,6 +399,7 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
       aspect,
       fitMode,
       blurPadding: rawVideo.blurPadding !== false,
+      ...(typeof rawVideo.mirror === 'boolean' ? { mirror: rawVideo.mirror } : {}),
       zoom: Math.min(2.5, Math.max(0.5, asNumber(rawVideo.zoom, 1))),
       panX: Math.min(80, Math.max(-80, asNumber(rawVideo.panX, 0))),
       panY: Math.min(80, Math.max(-80, asNumber(rawVideo.panY, 0))),
@@ -381,6 +432,8 @@ export function normaliseImportedProject(value: unknown): CaptionsProject {
     },
     style,
     captions: repairCaptionLeadCutoffs(captions),
+    ...(customCaptions ? { customCaptions } : {}),
+    ...(typeof raw.cleanVoice === 'boolean' ? { cleanVoice: raw.cleanVoice } : {}),
     emojiSegments,
     words: words.length > 0 ? words : fallbackWords,
     ...(asRecord(raw.layers) ? { layers: sanitizeLayers(asRecord(raw.layers)!) } : {}),
@@ -393,10 +446,13 @@ export const ProjectFileModal: React.FC<ProjectFileModalProps> = ({
   onClose,
   jobTitle,
   project,
+  importBlocked,
   onImportProject,
 }) => {
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  /** A project file that was read and waits for "Replace". */
+  const [waiting, setWaiting] = useState<{ project: CaptionsProject; name: string } | null>(null);
 
   if (!isOpen) return null;
 
@@ -420,8 +476,8 @@ export const ProjectFileModal: React.FC<ProjectFileModalProps> = ({
     if (!file) return;
     try {
       const imported = normaliseImportedProject(JSON.parse(await file.text()));
-      onImportProject(imported, file.name.replace(/\.ucs\.json$|\.json$/i, ''));
-      setFeedback('Project file loaded.');
+      setFeedback(null);
+      setWaiting({ project: imported, name: file.name.replace(/\.ucs\.json$|\.json$/i, '') });
     } catch (error: any) {
       setFeedback(error?.message || 'Could not open this project file.');
     } finally {
@@ -444,11 +500,34 @@ export const ProjectFileModal: React.FC<ProjectFileModalProps> = ({
             <Download className="h-4 w-4 text-amber-400" />
             <span><span className="block text-sm font-medium text-ink">Save project file</span><span className="mt-0.5 block text-xs text-slate-400">Creates a .ucs.json backup</span></span>
           </button>
-          <button type="button" onClick={() => importInputRef.current?.click()} className="flex w-full items-center gap-3 rounded-xl border border-slate-700 bg-app p-4 text-left hover:border-emerald-500/50 hover:bg-slate-900">
+          <button type="button" disabled={importBlocked !== null} onClick={() => importInputRef.current?.click()} className="flex w-full items-center gap-3 rounded-xl border border-slate-700 bg-app p-4 text-left hover:border-emerald-500/50 hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-slate-700">
             <FolderUp className="h-4 w-4 text-emerald-400" />
-            <span><span className="block text-sm font-medium text-ink">Open project file</span><span className="mt-0.5 block text-xs text-slate-400">Load a .ucs.json backup</span></span>
+            <span><span className="block text-sm font-medium text-ink">Open project file</span><span className="mt-0.5 block text-xs text-slate-400">{importBlocked ?? 'Puts a .ucs.json backup onto the open project'}</span></span>
           </button>
           <input ref={importInputRef} type="file" accept=".json,.ucs.json" onChange={handleImport} className="hidden" />
+          {waiting && (
+            <div role="alertdialog" aria-label="Replace this project's captions?" className="rounded-xl border border-amber-500/40 bg-app p-4">
+              <p className="text-sm text-ink">
+                Replace the captions, timing and style of “{jobTitle}” with “{waiting.name}” ({waiting.project.captions.length} lines)?
+              </p>
+              <p className="mt-1 text-xs text-slate-400">The video stays the same. Undo (Ctrl+Z) brings the old captions back.</p>
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWaiting(null);
+                    void onImportProject(waiting.project, waiting.name).then(() => setFeedback('Project file loaded.'));
+                  }}
+                  className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-on-accent hover:bg-amber-400"
+                >
+                  Replace
+                </button>
+                <button type="button" onClick={() => setWaiting(null)} className="rounded-lg px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
           {feedback && <p className="flex items-center gap-2 rounded-lg bg-emerald-500/10 p-3 text-xs text-emerald-200" role="status"><CheckCircle2 className="h-4 w-4 shrink-0" />{feedback}</p>}
         </div>
       </section>

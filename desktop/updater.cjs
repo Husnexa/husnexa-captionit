@@ -23,6 +23,8 @@ const PLACEHOLDER = 'YOUR-GITHUB-USERNAME';
 /** idle | checking | none | available | downloading | ready | error | disabled */
 let state = { status: 'idle', currentVersion: app.getVersion(), version: null, percent: 0, message: '' };
 let getWindow = () => null;
+/** Saves the page's last edits; false when the person wants to keep working. */
+let readyToClose = async () => true;
 let autoUpdater = null;
 let manualCheck = false;
 
@@ -34,8 +36,10 @@ function publish(patch) {
 
 /** Only the app's own page (loopback server) may drive the updater. */
 function trusted(event) {
-  const url = event?.senderFrame?.url || '';
-  return url.startsWith('http://127.0.0.1:') || url.startsWith('http://localhost:');
+  const win = getWindow();
+  const frame = event?.senderFrame;
+  if (!win || win.isDestroyed() || !frame || frame !== win.webContents.mainFrame) return false;
+  return /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(frame.url);
 }
 
 function updateConfigProblem() {
@@ -76,8 +80,9 @@ async function check(manual) {
   return state;
 }
 
-function init(windowGetter) {
+function init(windowGetter, beforeInstall) {
   getWindow = windowGetter;
+  if (beforeInstall) readyToClose = beforeInstall;
 
   ipcMain.handle('ucs-update:get', (event) => (trusted(event) ? state : null));
   ipcMain.handle('ucs-update:check', (event) => (trusted(event) ? check(true) : null));
@@ -93,8 +98,9 @@ function init(windowGetter) {
     }
     return state;
   });
-  ipcMain.handle('ucs-update:install', (event) => {
+  ipcMain.handle('ucs-update:install', async (event) => {
     if (!trusted(event) || !autoUpdater || state.status !== 'ready') return state;
+    if (!(await readyToClose())) return state;
     // Silent installer, then the new version opens by itself.
     autoUpdater.quitAndInstall(true, true);
     return state;
