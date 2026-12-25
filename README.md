@@ -77,6 +77,8 @@ React 19, TypeScript, Tailwind CSS 4 and Vite on the front end; an Express serve
 
 Questions or problems: email **[support@husnexa.pk](mailto:support@husnexa.pk)**.
 
+Website: **[husnexa.pk/apps/captionit](https://husnexa.pk/apps/captionit/)**
+
 Bug reports and ideas go to [Issues](https://github.com/Husnexa/husnexa-captionit/issues/new/choose); see [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Report security problems privately as described in [SECURITY.md](SECURITY.md). Changes per version are in the [changelog](CHANGELOG.md).
 
 ## License
