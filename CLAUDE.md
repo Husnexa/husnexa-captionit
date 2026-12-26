@@ -40,7 +40,7 @@ npm run eval
 ```
 
 ### Windows One-Click Batch Scripts
-- `Start-Urdu-Caption-Studio.bat`: Opens the packaged desktop app when available, otherwise runs the Electron desktop build from the project.
+- `Start-Captionit.bat`: Opens the packaged desktop app when available, otherwise runs the Electron desktop build from the project.
 - `Build-Windows-Desktop-EXE.bat`: Installs locked project dependencies and builds the Windows installer into `dist-desktop\`.
 
 ---
@@ -77,7 +77,7 @@ npm run eval
 ├── public/quran/                    # Tanzil Quran text (Uthmani) + ur.jalandhry translation, byte-for-byte as downloaded (.gitattributes -text); credit + link in the ⋯ menu (licence); left out of dist/ in the installer
 ├── public/fonts/                    # Bundled fonts: Noto Nastaliq Urdu (captions) and the UI fonts DM Sans, Plus Jakarta Sans, JetBrains Mono (woff2, Latin; SIL OFL), so nothing loads from Google
 ├── electron-builder.json            # Electron Builder config targeting the Windows NSIS installer
-├── Start-Urdu-Caption-Studio.bat    # Windows 1-click desktop launcher
+├── Start-Captionit.bat              # Windows 1-click desktop launcher
 ├── Build-Windows-Desktop-EXE.bat    # Windows 1-click .exe builder
 ├── vite.config.ts                   # Vite + Tailwind v4 + VitePWA configuration
 └── src/

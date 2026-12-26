@@ -89,4 +89,4 @@ Bundled third-party material keeps its own licence: the Quran text and translati
 
 ## Author
 
-Made by **M.Husnan**.
+Made by **M. Husnan**.
